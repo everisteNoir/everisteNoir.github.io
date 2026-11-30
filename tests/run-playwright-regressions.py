@@ -1,4 +1,4 @@
-"""Portable Chromium regression runner for EveristeNoir Swarm Engine v5.8.3.
+"""Portable Chromium regression runner for EveristeNoir Swarm Engine v5.8.4.
 
 Requirements:
   pip install playwright
@@ -77,7 +77,7 @@ def viewport_test(playwright, width: int, height: int, start: str) -> dict:
       metrics: EveristeNoirSwarm.metrics,
       tasks: EveristeNoirSwarm.taskStates.map(t => ({id:t.id,y:t.y,state:t.state,hidden:t.hiddenByEngine}))
     })''')
-    assert initial['version'] == '5.8.3'
+    assert initial['version'] == '5.8.4'
     assert initial['metrics']['initialViewportTaskCount'] > 0
     assert initial['metrics']['refreshCount'] == 0
     assert any(t['hidden'] and t['state'] == 'pending' for t in initial['tasks']), 'offscreen tasks should remain masked'
@@ -141,7 +141,9 @@ def typing_test(playwright) -> dict:
       const profiles = active.map(t => t.typingProfile).filter(Boolean);
       return {
         activeTextTasks: active.length,
-        inlineTypingTasks: active.filter(t => t.typingModel === 'inline-dom-character-mirror').length,
+        inlineTypingTasks: active.filter(t => t.typingModel === 'source-anchored-dom-glyphs').length,
+        sourceAnchoredTasks: active.filter(t => t.sourceLayoutCaptured && t.sourceAnchorCount > 0).length,
+        maxAnchorErrorPx: Math.max(0, ...active.map(t => t.typingAnchorErrorPx || 0)),
         inlineCaretTasks: active.filter(t => t.typingCaretInline).length,
         detachedCaretTasks: active.filter(t => t.typingCaretInline && t.caretFrontier && t.typingFrontier &&
           Math.abs(t.caretFrontier.index - t.typingFrontier.index) > 1).length,
@@ -158,6 +160,8 @@ def typing_test(playwright) -> dict:
       };
     }''')
     assert result['inlineTypingTasks'] > 0, result
+    assert result['sourceAnchoredTasks'] > 0, result
+    assert result['maxAnchorErrorPx'] < 1, result
     assert result['inlineCaretTasks'] > 0, result
     assert result['detachedCaretTasks'] == 0, result
     assert result['inlineCaretDomNodes'] > 0, result
@@ -197,7 +201,7 @@ def typing_test(playwright) -> dict:
     return {**result, **formatted, 'errors': errors}
 
 
-parser = argparse.ArgumentParser(description='Run one or all v5.8.3 Chromium regressions.')
+parser = argparse.ArgumentParser(description='Run one or all v5.8.4 Chromium regressions.')
 parser.add_argument('--only', choices=['desktop-top', 'desktop-bottom', 'mobile-top', 'mobile-bottom', 'typing', 'all'], default='desktop-bottom')
 args = parser.parse_args()
 
@@ -217,7 +221,7 @@ with sync_playwright() as playwright:
       'typing': ['wordLikeTyping'],
       'all': list(cases)
     }[args.only]
-    report = {'engine': '5.8.3'}
+    report = {'engine': '5.8.4'}
     for name in selected:
       print(f'Running {name}…', flush=True)
       report[name] = cases[name]()

@@ -1,0 +1,95 @@
+{
+  "engineVersion": "5.9.1",
+  "browser": "Chromium",
+  "cases": [
+    {
+      "case": "word-like-typing",
+      "activeCaret": {
+        "inline": true,
+        "opacity": "1",
+        "display": "inline",
+        "borderLeftWidth": "2px",
+        "height": 38,
+        "fontSize": "34px",
+        "blinking": false
+      },
+      "before500ms": {
+        "idleMs": 457,
+        "opacity": "1",
+        "blinking": false
+      },
+      "blinkOn": {
+        "opacity": "1",
+        "timing": "steps(1)"
+      },
+      "blinkOffAfter530ms": "0",
+      "blinkOnAfterNext530ms": "1",
+      "typingProfile": {
+        "paceProfile": "normal",
+        "leadMs": 0,
+        "scriptMs": 8303,
+        "typoCount": 1,
+        "errorIndex": 32,
+        "schedule": {
+          "typingMs": 8303,
+          "postTypingIdleMs": 1560,
+          "formatMs": 1440,
+          "colorMs": 720,
+          "linkMs": 0,
+          "totalMs": 12113,
+          "caretIdleWaitMs": 500,
+          "caretBlinkCycleMs": 1060
+        },
+        "audit": {
+          "keyDelayMin": 44,
+          "keyDelayMax": 88,
+          "leadTarget": 21,
+          "spacePauseMin": 81,
+          "spacePauseMax": 127,
+          "punctuationPauseMin": 272,
+          "punctuationPauseMax": 446,
+          "postTypingIdleMs": 1560,
+          "caretIdleWaitMs": 500,
+          "caretBlinkCycleMs": 1060,
+          "caretBlinkOnMs": 530,
+          "caretBlinkOffMs": 530,
+          "typoHoldMs": 180,
+          "explicitMistake": true,
+          "pageHasExplicitMistake": true,
+          "eligibleMistakeCount": 54,
+          "typoSequence": [
+            {
+              "kind": "mistake",
+              "charIndex": 32,
+              "value": "e",
+              "weight": 71,
+              "reason": ""
+            },
+            {
+              "kind": "pause",
+              "charIndex": 32,
+              "value": "",
+              "weight": 180,
+              "reason": "mistake-hold"
+            },
+            {
+              "kind": "backspace",
+              "charIndex": 32,
+              "value": "e",
+              "weight": 69,
+              "reason": ""
+            }
+          ]
+        }
+      },
+      "formatting": {
+        "formatRuns": 3,
+        "formatAppliedCount": 3,
+        "refreshCount": 0
+      },
+      "errors": []
+    }
+  ],
+  "passed": 1,
+  "errors": []
+}

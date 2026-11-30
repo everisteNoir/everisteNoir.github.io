@@ -1,0 +1,441 @@
+# EveristeNoir Swarm Engine — Consolidated Changelog (v3.1 – v5.9.1)
+
+---
+
+Complete release history consolidated from `v3.1` through `v5.9.1`.
+
+---
+
+## v3.1 — reliability and extensibility update
+
+- Fixed root resolution so `[data-site-shell]` is chosen before `main` and `body`; comma-separated selectors now behave as an ordered preference list.
+- Fixed MutationObserver target configuration: observing `body` for only attributes had replaced the earlier subtree/child-list observation when `body` was also the resolved root.
+- Refresh scheduling now retries rather than dropping an update when a previous blueprint refresh is still running.
+- Dynamic sections and text added after the initial build can reactivate the build overlay and are discovered without manually annotating every child.
+- Kept the always-moving idle geometric agents, viewport frontier, Arial-to-custom typeface transition, selection/caret script, role-based workers, adaptive scheduling, and design-studio overlay.
+
+---
+
+## v3.2 — typography and blueprint refinement
+
+- Grouped nested inline emphasis (`em`, `strong`, links, code, etc.) into the containing block-text task while preserving per-run computed styles. A heading is typed/selected once instead of spawning overlapping child tasks.
+- Captured independent Arial fallback and custom-font Range geometry so the transition can change both glyph shape and line layout without shifting the live DOM during the build.
+- Track font readiness per text run and per exact font descriptor. A typeface transition starts only after that face is actually loaded; late-loaded faces can trigger a focused transition for visible content.
+- Improved typewriter timing with grapheme-aware progression and punctuation pauses; long-form copy continues to reveal by words.
+- Re-tested continuous idle movement, dynamic content insertion during the build and after completion, mobile width, full task completion and cleanup.
+
+---
+
+## v3.3 — natural typing, anchored typeface morph and deliberate exit
+
+- Removed vertical glyph scaling from heading typing; text is revealed at full, natural glyph height from the first character.
+- Shortened the selection sweep and starts the custom-font application immediately after it (default 210 ms).
+- Fallback and custom glyphs now render into a shared interpolated rectangle and shared baseline during the cross-fade, eliminating the visible one-pixel/line-position replacement effect.
+- Added a completion state machine: workers take curved exit paths, satellites detach and dissolve as motes, studio chrome fades, and the live DOM is revealed only after the field clears.
+- Scrolling or inserting content during the departure sequence cancels it and resumes the build.
+- Fixed idle-frame throttling so the canvas respects the configured idle frame rate instead of scheduling unpainted animation frames continuously.
+
+---
+
+## v3.4.1 — typography anchor and clean swarm exit
+
+- Removed the overlapping Arial/custom glyph crossfade that could create a visible double outline. The complete text run is selected in one frame, Arial is removed immediately, and only the custom face fades in over 135 ms.
+- Both font faces are painted in the same immutable DOM range slot, with the same horizontal anchor and alphabetic baseline. Text remains at natural height; no vertical scale transform is used.
+- Selection is an atomic editor action with a short 105 ms highlight flash rather than a slow per-character sweep.
+- A requested custom face must be genuinely loaded before it can replace Arial. Unavailable fonts keep the fallback; late font loads still trigger the apply action.
+- The swarm departure duration is calculated from the last worker and detached mote lifetime. Workers leave in staggered curved paths; satellites detach and motes drift, rotate, shrink and dissolve before the live DOM is revealed.
+- Added diagnostics for the computed finish duration.
+
+---
+
+## v3.5 — Persistent ambient swarm
+- The swarm no longer destroys its overlay after the first completed build.
+- Build workers regroup into a compact constellation, then transition into a persistent ambient geometric field above the live DOM.
+- The ambient layer is transparent and pointer-events:none, so the real website remains visible and interactive.
+- Idle particles use a continuous spring/curl field and subtle proximity links; they keep moving when the visitor stops scrolling.
+- Scroll offsets are compensated so the field remains in the viewport while the document moves.
+- New or changed DOM content reactivates the blueprint builder; after the new tasks finish, workers return to ambient mode.
+- Completion is no longer tied to reaching the document bottom; all discovered tasks may complete and reveal the live page immediately.
+
+---
+
+## v3.5.1 — Ambient motion refinement
+- Slowed the persistent idle agents independently from their construction movement, giving the finished swarm a calm but continuous drift.
+- Moved the ambient field closer to the right margin and reduced its footprint to keep the main typography clearer.
+- Cleared long construction trails and re-seeded satellites around the workers at the ambient handoff.
+- Added a short finish cooldown when a user interrupts regrouping with a scroll gesture, preventing the completion animation from restarting repeatedly.
+
+---
+
+## v3.6 — Edge rulers and corner constellation
+
+- Added top/left edge rulers that slide into the composition from the viewport edges, with 8 px minor ticks, 40 px intermediate ticks and 160 px numbered major ticks.
+- Each assigned worker now pulls vertical and horizontal alignment guides out from the nearest rulers; guides meet at the layer edge/baseline and briefly linger after snapping.
+- Completed workers converge toward a compact lower-right anchor. Detached motes follow inward-curved paths into the cluster instead of dispersing.
+- Ambient motes reduced to 9–14 and confined to a tight ellipse; worker flocking uses stronger cohesion and lower separation while ambient.
+- Cluster follows the viewport on scroll and uses responsive edge insets.
+
+---
+
+## v3.6.1 — Tighter corner constellation
+
+- Worker convergence now follows deterministic eased Bezier paths to guarantee an actual arrival before ambient mode.
+- On ambient handoff, workers are re-homed to a compact lower-right cluster; the final group no longer leaves agents stranded across the viewport.
+- Ambient anchor is closer to the lower-right edge with larger footer-safe positioning on mobile.
+- Ambient point count reduced to 8–10; worker glyphs become a small selection of quiet geometric sparks without wide idle ellipses or old build trails.
+- Lowered ambient orbit radii and separation, increased cohesion, and reduced connection-line density.
+
+---
+
+## v4.1.2 — viewport stability release
+
+- Keep initialization at the visitor's current scroll position; do not auto-scroll the page to force lazy assets to load.
+- Re-anchor the persistent ambient constellation to the lower-right viewport corner after resize.
+- Preserve existing task progress where geometry is unchanged; refresh visible geometry and task eligibility after resize.
+- Maintain the three-stage lifecycle: `running → settling → ambient`.
+- Retain edge rulers, multi-scale ticks, animated alignment guides, baseline snaps, role-based geometric workers, adaptive scheduling and DOM mutation discovery.
+- Keep the canvas transparent and pointer-safe after construction so links, controls and normal page interaction continue to work.
+
+## Earlier visual milestones
+
+- Typography: Arial typewriter with caret, atomic whole-run selection and a 135 ms custom-font fade into the same measured glyph slots and baseline.
+- Construction scripts: frame, pop, type, words, media, line and shape.
+- Worker system: layout/type/media roles, flocking forces, viewport frontier, adaptive assignment and idle motion.
+- Composition studio: top/left edge rulers, pull-out guides, snap diamonds and compact measurement labels.
+- Ambient signature: workers regroup into a small lower-right constellation and continue moving after construction.
+
+---
+
+## v4.2.0 — motion accessibility and lifecycle efficiency
+
+- Respect `prefers-reduced-motion: reduce`: the live semantic page is revealed immediately, no construction canvas or worker simulation is created, and a compatible read-only/no-op runtime API remains available.
+- Add `motion: 'off'` as an explicit site-level opt-out; the operating-system reduced-motion preference always takes precedence.
+- If the visitor enables reduced motion while the page is open, the engine destroys its overlay and restores the live page immediately.
+- Cancel the pending animation frame while the document is hidden and resume with a reset frame clock when it becomes visible again.
+- Keep the existing DOM discovery, edge rulers, alignment guides, typography and lower-right ambient constellation unchanged for visitors who allow motion.
+
+## Compatibility
+
+- Static HTML/CSS/JavaScript; no framework, server, npm install or build step.
+- Existing `EveristeNoirSwarm` methods and `everiste:swarm:*` events remain available.
+- `EveristeNoirSwarm.state` is `reduced-motion` when the engine is bypassed by accessibility preference or `motion: 'off'`.
+
+---
+
+## v4.3.0 — geometry, typography and scheduling
+
+### Layout intelligence
+- Capture overflow clipping bounds from ancestor containers and clip construction strokes to the measured region.
+- Track nested scroll containers; remeasure descendants when an inner scroller moves.
+- Expose position, display, writing mode, direction, transform, z-index and scroll ancestry in task diagnostics.
+- Compute long-page bands and retain viewport/document geometry for sticky and fixed layers.
+- Index each query scope once; incrementally add/remove subtree elements from the index through MutationObserver records instead of rebuilding a full `querySelectorAll('*')` list on every scroll. Insertions preserve DOM order so content added near the beginning of a long page remains discoverable in the correct scroll window.
+- Keep a sliding discovery window capped by `maxDiscoveryNodes`, while a persistent task cache restores state when users revisit earlier page bands.
+
+### Typography
+- Extend text signatures with font stretch, kerning, optical sizing, variation/features, word spacing, direction, writing mode, text orientation, alignment and bidi settings.
+- Apply supported Canvas font kerning, direction, letter spacing, word spacing and variant settings.
+- Add RTL-aware worker entry/caret placement and a vertical-writing paint path that rotates Latin-like glyphs while preserving upright scripts.
+- Keep DOM Range client rectangles as the canonical placement source.
+
+### DOM change detection
+- Ignore unrelated attribute changes and non-semantic child mutations.
+- Build a task-ancestor index to avoid scanning every task for each attribute mutation.
+- Coalesce meaningful updates and expose mutation and refresh-cost diagnostics.
+- Preserve unaffected task states when the blueprint is refreshed.
+- Track open shadow roots as independent query scopes and incrementally index newly inserted shadow hosts.
+
+### Worker scheduling
+- Combine viewport distance, semantic priority, wait age, region fairness, role affinity and estimated task duration.
+- Bound per-worker candidate evaluation to 96 tasks per assignment.
+- Introduce `workerBudgetMs` so frame pressure reduces the number of workers receiving new assignments.
+- Expose long-page band and active worker-budget metrics.
+
+### Motion behavior
+- Remove all `prefers-reduced-motion` detection and CSS overrides. The engine intentionally runs its animation regardless of the OS preference.
+- Hidden-tab animation suspension remains in place to avoid background CPU use; this is a document visibility lifecycle optimization, not a motion-preference opt-out.
+
+## Compatibility
+- Static HTML/CSS/JavaScript; no framework, server or runtime dependency.
+- Existing lifecycle methods and `everiste:swarm:*` events remain available.
+
+---
+
+## v5.0.0 — Perceptual layout, shaped typography & hierarchical swarm
+
+### Perceptual layout reconstruction
+
+- Added visual-region classification from semantic landmarks and substantial Grid/Flex containers.
+- Added a real hierarchical supervisor tree with parent/child relationships, depth, direct and rolled-up task counters, and worker membership.
+- Added region descriptors for grid tracks, flex settings, gaps, alignment, writing direction, positioning, children and aggregate geometry.
+- Preserved the existing clipping, nested scrolling, sticky/fixed tracking and incremental long-page index.
+
+### Typography reconstruction
+
+- Replaced independent per-grapheme painting for horizontal text with grouped shaped runs by Text node, inline style and baseline.
+- Retained DOM Range placement geometry and added/recorded font stretch, ligature/numeric variants, synthesis, text rendering and text shadow metadata.
+- Applied supported Canvas properties for kerning, stretch, letter/word spacing, direction and rendering.
+- Preserved vertical writing placement and rotation behavior.
+
+### Hierarchical swarm and scheduling
+
+- Added leaf-to-root supervisor membership and status roll-ups.
+- Added supervisor continuity to worker assignment scoring.
+- Exposed supervisors, motes, supervisor paths and supervisor-depth metrics for inspection.
+- Kept candidate evaluation bounded and frame-budget-aware.
+
+### Smooth settlement and ambient handoff
+
+- Replaced independent/spring-driven exit motion with cubic paths that preserve each particle's initial velocity and ease to a zero-velocity arrival.
+- Added a subtle side arc without changing endpoint tangents.
+- Matched worker and persistent mote endpoints to the predicted ambient orbital phase.
+- Kept the same mote objects, positions and trails across the state handoff instead of spawning a new ambient cloud.
+- Synchronized worker travel duration so no agent reaches the corner early and waits while the final particles are still arriving.
+
+### Optimization and maintenance
+
+- Kept per-scope DOM indexes and incremental child-list mutation updates.
+- Bounded text-signature inspection and removed redundant text-segment traversal during discovery.
+- Added Canvas font-stretch normalization to supported enum values, avoiding browser warnings for computed percentage values.
+- Retained the explicit behavior of ignoring `prefers-reduced-motion`.
+
+---
+
+## v5.1.0 — Synchronized progressive typewriter & visual salience
+
+### Fixed
+- Replaced the type-mode averaged-alpha prefix draw with a progressive shaped-text mask.
+- Text reveal and the `|` caret now share one timeline frontier and one DOM Range-derived coordinate.
+- Kept the caret visible while graphemes are actively advancing; word-mode caret retains a slower blink.
+- Slowed the type cadence and added deterministic weights for spaces, capitalization, punctuation and dashes.
+- Recomputed text timing when a text task's content or build mode changes.
+
+### Added
+- Contrast-aware visual salience profiles for headings, interactive controls, image-backed surfaces, borders, shadows and stacking contexts.
+- Visual role counts and maximum salience in supervisor diagnostics.
+- `taskStates[].typingFrontier` diagnostic fields for checking text/caret synchronization.
+
+### Preserved
+- v5 hierarchical supervisors, cubic worker/mote handoff and continuous ambient constellation.
+- Incremental DOM discovery and long-page worker scheduling.
+- No integration with `prefers-reduced-motion`.
+
+---
+
+## v5.2.0 — Staged crossfade reveal & observer loop prevention
+
+### Fixed
+- Removed the abrupt blueprint-to-ambient render switch that could look like the whole website reloaded when the swarm converged.
+- Added a 680 ms default crossfade from the reconstruction blueprint to the live semantic DOM, with ambient particles rendered above the blend.
+- Prevented the engine's own `swarm-building` class toggle on `<html>` from scheduling a redundant task-graph refresh.
+- Mounted the transparent overlay host under `document.documentElement`, outside `body`, so body/site-shell suppression rules cannot hide the renderer.
+
+### Added
+- A dedicated `revealing` runtime phase between `settling` and `ambient`.
+- `EveristeNoirSwarm.revealing`, `revealProgress`, and the `everiste:swarm:pagerevealstart` event.
+- Configurable `revealDurationMs` (420–1200 ms; default 680 ms).
+- Runtime regression tests for unchanged DOM identity, stable scroll state, no self-triggered refresh and a monotonic reveal transition.
+
+### Preserved
+- v5.1 synchronized typewriter mask and caret frontier.
+- Perceptual visual salience, hierarchical supervisors, worker scheduling and continuous cubic mote handoff.
+- Incremental DOM indexing, long-page discovery, and complete disregard of `prefers-reduced-motion`.
+
+---
+
+## v5.4.0 — Persistent long-page bands & editor gesture choreography
+
+### Fixed
+- Added a bounded priority discovery queue for mutation-added subtrees. New nodes appended outside the current scroll window are discovered immediately rather than waiting for the visitor to scroll into their page band.
+- Measure newly created task geometry before bounded working-set ranking, preventing null `docRect` reads when a long page reaches the task cap.
+- Removed the repeated full task-graph rebuild on every scroll-band transition. Each band is discovered once, and revisits reuse its cached tasks.
+- Changed long-page discovery from a sliding replacement set to an additive graph. Previously discovered layers keep their completion state and remain available when the visitor scrolls back.
+- Separated geometry observation from content discovery. ResizeObserver now remeasures existing tasks and paint bands; MutationObserver remains responsible for genuine content/attribute changes.
+- Removed the sample site's `backface-visibility: hidden` on the full `.site-shell`, avoiding an unnecessary full-page compositing hint.
+- Bounded the accumulated live task graph by `maxTasks`, retaining active, visible and higher-priority work first.
+
+### Added
+- A document-space paint-band index. Scroll events now inspect only nearby paint buckets plus sticky/fixed tasks rather than filtering the entire task graph on every wheel event.
+- A `discoveredBands` metric and `paintBandCount` / `visibleCandidateCount` diagnostics.
+- More explicit editor-like agent choreography: stage labels (`SELECT`, `DRAG`, `TYPE`, `CROP`), pulsing transform handles, short cursor trails, live dimension/font measurements and a progress rail attached to the selection frame.
+- Text-agent I-beam and media-agent crop cursor shapes, while layout agents retain pointer cursors.
+
+### Preserved
+- v5.1 synchronized shaped-text/caret frontier.
+- v5.2 cached blueprint reveal and in-place dynamic edits.
+- Hierarchical visual-region supervisors, salience scoring, cached glow sprites, velocity-continuous mote handoff and the complete disregard of `prefers-reduced-motion`.
+
+### Validation
+- Static syntax and all 9 invariant groups pass.
+- Chromium 144 full smoke fixtures pass 39/39 checks on desktop (1440 × 900) and 39/39 on mobile (390 × 844, DPR 2), with zero page errors and zero console errors.
+- A separate site-level fixture passes 9/9 regression checks per viewport.
+- A dynamic node appended outside the current discovery window is prioritized, measured and completed without a full-page re-scan.
+- Repeated scrolls within visited bands do not increase `refreshCount`; prior task completions, root/main identity and scroll position are preserved.
+
+---
+
+## v5.5.0 — Restrained particle glow & original-line font fitting
+
+### Visual refinement
+- Reduced the default particle glow from 0.34 to 0.18 and shortened the halo radius/falloff. Particle cores remain sharp; ambient motes no longer bloom into large luminous discs.
+- Reduced caret and media scan-line shadow blur to keep guides and editing marks crisp.
+- Added the `glowIntensity` configuration option, clamped to 0.04–0.45.
+
+### Typography
+- Captures the original Arial line map with DOM Range geometry before applying a replacement font.
+- Detects single-letter orphan lines, word splitting and significant line-count drift.
+- Evaluates both wider and narrower text-box candidates within parent constraints, choosing the layout that best preserves the original line count and word-break rhythm.
+- Applies width corrections through a scoped stylesheet rule; preserves centered alignment, removes CSSOM rules on invalidation/destroy, and restores original author styling.
+- Animates the text selection frame from the old box to the fitted box. The agent approaches the text object before beginning its resize gesture; the 560 ms clock starts only after it reaches the object, then it moves to the relevant edge handle with a horizontal-resize cursor and labels the gesture `EXPAND` or `NARROW`.
+- Exposes `fontWrapFitCount` and per-task `fontWrapFit` diagnostics.
+
+### Reliability
+- Corrected centered auto-margin handling so the fitter can recognize available expansion space.
+- Added per-rule accounting so removing an unselected candidate cannot decrement the active fit count for another text box.
+- Preserved v5.4 long-page discovery, no-refresh-on-scroll, snapshot reveal, and stable DOM identity.
+
+### Regression coverage
+- Added `tests/font-wrap-regression.html` with both wide-face expansion and condensed-face narrowing cases.
+- Chromium verifies the wide face removes a one-letter final line and restores the original line count; the condensed face narrows to restore its original line count.
+
+---
+
+## v5.6.0 — Post-typing text selection & contrast-aware color review
+
+### Text editing / color decisions
+- Added a post-typing text-selection and color-review phase: select text, open palette, preview multiple swatches, apply or preserve.
+- Derives candidate swatches from the site’s existing text palette and theme colors; accepts up to 16 optional project colors through `textColorPalette`.
+- Scores candidates using contrast against the nearest opaque surface, distance from the authored color, palette reuse and restrained heading/body affinity. The original color is always available and is retained when already close to the best candidate.
+- Animates the selection highlight, swatch palette, agent cursor and APPLY COLOR / COLOR CHECKED stages on the editor overlay.
+- Applies chosen colors using scoped stylesheet rules instead of overwriting author inline styles. `destroy()` removes rules and restores original colors/attributes.
+- Exposes color-review task diagnostics, aggregate counts and the `everiste:swarm:textcolor` event.
+
+### Reliability / compatibility
+- Color marker attributes are excluded from content-significant mutation processing; a color commit cannot cause an unnecessary graph refresh.
+- Links and interactive controls remain outside broad text recoloring to preserve their distinct appearance and interaction affordances.
+- Preserves v5.5 particle glow restraint, original-line font-wrap fitting, hierarchical supervisors, incremental long-page discovery, snapshot reveal and stable worker/mote handoff.
+- Continues to ignore `prefers-reduced-motion` entirely, per project direction.
+
+### Regression coverage
+- Added `tests/text-color-review.html` for select / palette / preview / contrast / commit / destroy-restore behavior.
+- Expanded `tests/smoke.html` to 47 assertions, including frame-observed text-selection and palette stages.
+- Added a live Chromium capture of the color-review interaction.
+
+---
+
+## v5.7.0 — White-first typography & exact phrase-level color emphasis
+
+### Fixed: phrase color leaking into whole text blocks
+
+- Removed the v5.6 task-wide parent color rule. A color chosen for one word can no longer recolor its heading or paragraph.
+- Color reviews now store exact `startIndex` / `endIndex` offsets for each emphasis phrase.
+- Canvas shaping is split at phrase boundaries. Unmarked text runs always use the white construction color (`#FFFFFF` by default).
+- Live color commits use the CSS Custom Highlight API on an exact DOM Range; no text wrapper, parent color, or broad marker is added.
+- `destroy()` removes only engine-owned highlight names and stylesheet rules.
+
+### Semantic emphasis targets
+
+- Existing nested inline colors that differ from the owning block are recognized as authored emphasis (for example, an accented `<em>structure</em>`).
+- Explicit markers are supported: `data-swarm-emphasis`, `data-color-emphasis`, `data-text-accent`, and `data-swarm-accent`.
+- Same-color `<strong>` / `<b>` and ordinary paragraphs are not color-review targets.
+- Phrases spanning nested inline nodes are grouped and selected as one phrase.
+- Explicitly marked phrases that start white prefer the site's accent palette if contrast permits; existing authored accents are preserved when already suitable.
+
+### API / diagnostics
+
+- `textColorPolicy` reports `white-base-semantic-phrases-only`.
+- `taskStates[].colorReviews[]` exposes exact phrase offsets, explicit/forceAccent flags, stage, chosen color and contrast.
+- Added/retained `emphasizedPhraseCount`, review/applied/preserved counters and `everiste:swarm:textcolor` events.
+
+### Preserved from v5.6
+
+- Low-glow geometric particles, persistent long-page task graph, supervisor scheduling, stable ambient handoff, agent-editing gestures, synchronized typing caret and font-wrap EXPAND/NARROW fitting.
+
+---
+
+## v5.8.0 — Viewport-first reconstruction & Word-inspired typing
+
+### Viewport-first reconstruction
+
+- Build eligibility is gated by the current viewport rather than a single top-to-bottom document timeline.
+- The initial viewport is resolved after the browser's `pageshow`/history scroll restoration and two paint turns, so restored bottom/fragment positions can be reconstructed first.
+- The first visible viewport is built before the live page is exposed. Unfinished, offscreen task layers remain masked after that handoff.
+- Newly visible page bands are discovered incrementally and assigned only when they intersect the viewport. Completed tasks retain their state when revisited.
+- An offscreen parent dependency no longer blocks a visible child from being built.
+- Newly inserted nodes receive a one-pass discovery priority, even when inserted outside the current sampled page band.
+
+### Typing and formatting
+
+- Added a Word-inspired caret lead: the insertion bar glides ahead before the glyph reveal frontier begins, then keeps a short lead as characters appear.
+- Typing pace varies by text-box length. Long copy is faster; short labels are more deliberate.
+- Short fields can include a bounded, deterministic typo/backspace/correction sequence.
+- Characters are initially rendered upright and white. Bold, italic, decoration, variants and authored accent styles are applied in later selection/formatting passes.
+- Existing semantic phrase-level accent review and the font-wrap repair behavior are preserved.
+
+### Rendering and handoff
+
+- Keep the site DOM/CSS as the source of truth; the blueprint is a temporary reconstruction layer derived from real DOM geometry and computed style.
+- Cache a static blueprint snapshot at first viewport handoff, then render only active/morphing work in live-overlay mode.
+- Preserve progress for tasks that leave the viewport; do not reset or reconstruct a finished page band when scrolling back.
+- Reduced-motion preferences remain intentionally ignored, per project requirements.
+
+---
+
+## v5.9.0 — Inline caret mirror, WAAPI layer handoff & scroll stability
+
+### Reconstruction fidelity and Word-like typing
+
+- The page is snapshotted from its own DOM and computed styles; the engine rebuilds those existing layers rather than inventing a replacement design.
+- Full DOM indexing happens at initialization. Scrolling only advances the visible viewport frontier; it no longer rebuilds the task graph.
+- The initial frontier respects the browser-restored scroll position, so a page opened at its bottom starts there.
+- Unseen layers remain masked. Completed layers retain their state when the visitor scrolls away and returns.
+- Exact DOM layer handoff now crossfades with the Web Animations API. The live page's inline style is not mutated during the handoff, preventing false MutationObserver refreshes.
+- Text insertion uses a true inline caret in the cloned text flow: 2px wide, 1.2em high, naturally wrapping with the line.
+- Active typing keeps the caret solid. After 500ms idle it blinks with `steps(1, end)`, 1060ms total (530ms on / 530ms off).
+- Typing uses contextual random delays: 35–95ms per character, 80–140ms after spaces, 250–450ms after punctuation.
+- A text box may make one deliberate typo, wait 180ms, Backspace, then type the correct character.
+- Initial typing uses white, upright text. Bold, italic, and semantic accent styling are applied in later selection/format passes.
+
+### Compatibility notes
+
+- Open shadow roots are scanned; closed shadow roots and cross-origin iframe contents remain outside page-script access.
+- Canvas/WebGL/video content may require a snapshot/placeholder when the browser does not expose a safe frame.
+- The rebuild is a visual reconstruction, not a functional clone: original site scripts and interactive state remain in the live DOM and are revealed during per-layer morph.
+
+---
+
+## v5.9.1 — Real character-by-character typing, hyperlink tool & repeated-block copy/paste
+
+### Fixed: inline caret separation
+
+- Replaced the 2px-wide `inline-block` caret with a zero-content inline span carrying a 2px left border.
+- Removed the free-running caret transform and the preflight sweep. The caret now sits at the committed text insertion boundary and follows the same line box as the text.
+- Caret remains solid during key actions; the existing 500 ms idle gate and 1060 ms hard-blink cycle are preserved.
+
+### Changed: real character-by-character typing
+
+- Removed CSS Highlight masking as the primary text reveal mechanism.
+- Each cloned Text node now contains only the source substring whose graphemes have been committed by the typing state machine.
+- A grapheme appears when its key action lands; spaces, punctuation pauses, typo hold, Backspace and correction remain separate script events.
+- The caret no longer races ahead of the visible characters. Unsupported-browser canvas fallback still uses progressive shaped-text clipping.
+
+### Added: hyperlink editing action
+
+- Text tasks inspect semantic anchors (`<a href>`), including links nested inside headings and paragraphs.
+- During typing, the mirror temporarily removes the cloned anchor's `href` so the text begins as ordinary text.
+- A later editor-tool sequence visibly selects the link text, opens the link tool, pastes the destination and applies the hyperlink.
+- The exact DOM layer is not exposed until the link action has finished. The original live anchor remains the final interactive element.
+- Unsafe or unsupported URL schemes are ignored. Plain text URLs are not auto-linked because their intended destination is ambiguous.
+
+### Improved: repeated-frame copy / paste
+
+- Repeated sibling frames continue to use a master plus dependent copies; the copy now explicitly reuses the master's style/background recipe while it travels to the measured target slot.
+- The guide labels the action as `COPY BLOCK`, `DRAG COPY`, then `PASTE / ALIGN`.
+- Descendant text/media tasks remain dependency-gated behind the copied frame, so the swarm begins typing only after the block shell lands.
+- `data-no-swarm-duplicate` remains the opt-out marker.
+
+### Diagnostics
+
+- `taskStates` now reports `hyperlinkCount`, hyperlink progress, link-tool stage, `duplicateMaster`, `duplicateIndex`, and `parentId`.
+- `metrics` reports total hyperlink count, hyperlink task count, and repeated frame count.
+- Runtime typing model is reported as `sequential-dom-text-node-reveal-v5`.

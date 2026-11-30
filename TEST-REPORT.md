@@ -1,0 +1,685 @@
+# EveristeNoir Swarm Engine — Consolidated Test Report (v3.4.1 – v5.9.1)
+
+Complete verification and regression history consolidated across all releases from `v3.4.1` through `v5.9.1`.
+
+## Release Verification Summary
+
+| Version | Runtime / Environment | Key Suites & Results | Errors |
+|---|---|---|---|
+| v3.4.1 | Desktop 1440×900, Mobile 390×844 | 59/59 desktop (65/65 dynamic), 58/58 mobile, font transition & offline fallback | 0 |
+| v3.5 / v3.5.1 | Desktop 1440×900, Mobile 390×844 | 59/59 desktop (67/67 dynamic), 58/58 mobile, continuous ambient motion, pointer pass-through | 0 |
+| v3.6.1 | Headless Chromium (1440×900, 390×844) | 59/59 desktop (65/65 dynamic), 58/58 mobile, 23 ruler/guide states, lower-right constellation | 0 |
+| v4.1.2 | Playwright Chromium (1440×900, 390×844, 1280×800) | 59/59 desktop (68/68 dynamic), 58/58 mobile, resize re-anchoring & lifecycle API | 0 |
+| v4.3.0 | Node static checks | `node --check` & `engine-invariants.test.cjs` PASS (browser blocked by container policy) | 0 |
+| v5.0.0 | Headless Chromium 144 (1440×900, 390×844) | 27/27 desktop, 27/27 mobile; max handoff snap 0.03 px worker / 0.02 px mote | 0 |
+| v5.1.0 | Chromium 144 (1440×900, 390×844) | 31/31 desktop (1.71 ms avg), 31/31 mobile (1.53 ms avg); monotonic caret frontier | 0 |
+| v5.2.0 | Chromium 144 (1440×900, 390×844) | 37/37 desktop (1.56 ms avg), 37/37 mobile (1.78 ms avg); 680 ms crossfade, `refreshCount` 1→1 | 0 |
+| v5.4.0 | Headless Chromium 144 (1440×900, 390×844) | 39/39 desktop, 39/39 mobile + 18/18 site regression; off-window priority discovery | 0 |
+| v5.5.0 | Chromium 144 (1440×900, 390×844) | 39/39 desktop (1.13–1.15 ms avg), 39/39 mobile (1.16 ms avg); wide/narrow font-wrap fit | 0 |
+| v5.6.0 | Headless Chromium 144 (1440×900, 390×844) | 47/47 smoke + 15/15 color-review per viewport (124/124 total) | 0 |
+| v5.7.0 | Headless Chromium 144 (1440×900, 390×844) | 23/23 semantic phrase-color assertions per viewport (46/46 total) + homepage probe | 0 |
+| v5.8.0 | Playwright Chromium 144 (1280×800, 390×844) | 5/5 suites PASS (`desktop-top`, `desktop-bottom`, `mobile-top`, `mobile-bottom`, `typing`) | 0 |
+| v5.9.0 | Headless Chromium 144 (1280×800, 390×844) | 4/4 viewport cases (`refreshCount=0` on scroll) + inline caret & WAAPI handoff suite PASS | 0 |
+| v5.9.1 | System Chromium (1280×800, 390×844) | Sequential DOM typing, hyperlink tool, repeated-frame copy/paste & top-first viewports PASS | 0 |
+
+---
+
+## v3.4.1 — Typography Anchor & Clean Swarm Exit
+
+Date: 2026-11-29
+
+### Verified
+
+- JavaScript syntax: `js/swarm-rebuild.js` and `js/main.js` pass `node --check`.
+- Desktop Chromium (1440 × 900): 59/59 initially discovered tasks complete; the completion sequence removes the overlay only after the worker/mote departure; live DOM opacity returns to 1 and the build class is removed.
+- Dynamic content after completion: adding a section with a heading, paragraph and button raises the discovered task count from 59 to 65; all 65/65 tasks complete and the overlay is cleaned up.
+- Mobile Chromium (390 × 844): 58/58 tasks complete; the engine reaches its finished state without JavaScript errors or horizontal overflow.
+- Font transition: a local test font face was used to verify the custom-font path. The Arial and custom-font glyphs share the same x/y origin and baseline; vertical scale is 1 for both. The custom glyph fades in over 135 ms after the Arial glyph is removed, avoiding a doubled outline.
+- Offline font fallback: with custom font faces unavailable, the page still completes all 59 tasks and does not wait indefinitely for fonts.
+- Browser errors: no page-level JavaScript errors in the desktop, mobile, dynamic-content, font-transition or fallback checks.
+
+### Test scope and limitation
+
+The font rendering path was tested with locally installed DejaVu faces substituted for the web fonts so the test did not depend on an external font provider. This verifies the engine's font-load detection and rendering transition, but does not prove that Google Fonts will be reachable from every deployed visitor's network. The published site still needs a network connection to fetch the Google Fonts declared by the sample stylesheet; otherwise the Arial/system fallback is retained.
+
+The package has not been pushed to the user's GitHub repository. It is a source bundle for manual integration.
+
+---
+
+## v3.5 — Persistent Ambient Swarm Matrix
+
+### Changes verified in the implementation
+- Canvas 2D context is created with alpha enabled.
+- Build mode still paints an opaque paper canvas.
+- Ambient mode clears the canvas each frame and paints only particles/workers, revealing the live DOM.
+- Completion transitions `running -> settling -> ambient`; the overlay is not removed at completion.
+- The ambient render loop continues without scroll input.
+- Scroll offsets are applied to worker/mote world coordinates to keep them viewport-relative.
+- Mutation and resize observers can reactivate the builder when new content appears after completion.
+- Completion now occurs when every discovered task is complete, not only at the document bottom.
+
+### Browser test matrix
+A deterministic Chromium run is required before publishing. The test should verify:
+1. `state === 'ambient'` after all tasks finish.
+2. `overlayConnected === true` and `ambientMoteCount > 0` in ambient mode.
+3. Particle coordinates change after 1 second with no scrolling.
+4. `document.elementFromPoint()` returns the underlying page element, confirming pointer transparency.
+5. Appending a semantic section adds tasks and changes state to `running`.
+6. After the appended tasks complete, state returns to `ambient` without reloading.
+7. `destroy()` removes the overlay and leaves the DOM visible.
+
+---
+
+## v3.5.1 — Chromium Ambient Motion & Pointer Transparency
+
+### Desktop (1440 × 900)
+- Initial blueprint: 59 tasks discovered.
+- Completion: state became `ambient`; `finished === true`, `ambientMode === true`, 38 ambient motes, overlay still connected.
+- No-scroll animation: worker coordinates changed by a combined 909 CSS pixels across the worker pool over 1.2 seconds, confirming continuous movement without scrolling.
+- Pointer transparency: `document.elementFromPoint(100, 120)` returned the underlying `MAIN`, not the overlay.
+- Dynamic content: appending a new semantic section increased the graph to 67 tasks and returned the engine to `running`; after building, all 67/67 tasks completed and state returned to `ambient` without a reload.
+- Scroll interruption: scrolling during `settling` cancelled the regroup; after the scroll gesture stopped, the engine settled into `ambient` without repeating the departure loop.
+- Browser page errors: 0.
+
+### Mobile (390 × 844)
+- Completion: 58/58 tasks completed; state `ambient`; 18 ambient motes; overlay remained connected.
+- `document.documentElement.scrollWidth === clientWidth === 390`; no horizontal overflow.
+- After the reveal transition, the `swarm-building` class was absent and the live site opacity was 1.
+- Browser page errors: 0.
+
+### Implementation checks
+- Canvas context uses alpha; build mode paints an opaque blueprint, ambient mode clears the canvas and paints only motes/workers.
+- The ambient animation loop continues while the tab is visible, without requiring scroll input.
+- The canvas is pointer-transparent; live links and controls remain available.
+- Scrolling shifts ambient world coordinates with the viewport.
+- `MutationObserver` and ambient `ResizeObserver` re-open the builder for added or reflowed content.
+- `destroy()` removes the overlay when called by the site owner.
+
+### Notes
+Font delivery from Google Fonts depends on network availability. The engine keeps the CSS fallback if a requested face is unavailable. These tests verify behavior in local Chromium with locally available test font faces.
+
+---
+
+## v3.6.1 — Edge Rulers & Tighter Corner Constellation
+
+Test environment: Chromium headless, desktop viewport 1440×900 and mobile viewport 390×844. CSS and custom font faces were embedded locally for deterministic layout.
+
+### Desktop acceptance
+
+- Initial blueprint: 59 discovered tasks.
+- Scrolled through the supplied portfolio and reached the lower edge; all 59 tasks completed and the engine entered `ambient`.
+- After inserting a new section while ambient, MutationObserver expanded the task graph to 65 tasks. All 65 completed without a reload, then the engine returned to `ambient`.
+- Ambient worker positions remained in a compact group; measured mote bounds were 18×10 px at handoff and 24×12 px after 1 second. The cluster center was 22 px from the right and bottom viewport edges.
+- During construction, 23 alignment-guide states were present in the ruler test; no page errors.
+- `scrollWidth === clientWidth === 1440`.
+
+### Mobile acceptance
+
+- Viewport: 390×844.
+- 58 tasks discovered and completed.
+- Engine entered `ambient`; 8 motes remained active.
+- The cluster center was 17 px from the right and bottom viewport edges; measured mote bounds were 10×9 px.
+- `scrollWidth === clientWidth === 390`; no horizontal overflow.
+- No uncaught page errors.
+
+### Visual checks
+
+- Top and left rulers render with 8 px minor, 40 px intermediate and 160 px numbered major ticks.
+- Active task guides pull from the rulers to the layer edge or text baseline and briefly linger after snapping.
+- Worker exit targets use eased curved paths and converge before ambient handoff.
+- At ambient handoff, workers are re-homed in the lower-right constellation; only a small subset of worker glyphs is drawn, together with 8–10 motes.
+- Ambient positions continue changing after scrolling stops.
+
+These tests cover the supplied portfolio structure and a dynamically inserted section; they do not imply that arbitrary third-party sites or every possible DOM widget are fully supported.
+
+---
+
+## v4.1.2 — Viewport Stability, Resize & Lifecycle
+
+### Test environment
+
+- Browser: headless Chromium via Playwright.
+- Test target: the included portfolio HTML/CSS/JS fixture.
+- Viewports: desktop 1440×900; mobile 390×844; resize target 1280×800.
+- Google Fonts are substituted with installed local font faces in the deterministic typography fixture, so these tests verify the font-loading and rendering path without depending on an external font CDN. They do not verify Google Fonts network availability.
+
+### Desktop build and dynamic content
+
+- Initial discovery: 59 tasks at `scrollY = 0`; initialization did not move the page.
+- Scroll/build completion: 59/59 tasks, `active = 0`, `pending = 0`, phase `ambient`.
+- Idle movement: worker coordinates changed during a 650 ms no-scroll interval.
+- Dynamic insertion: an ordinary semantic section containing a heading, paragraph and card was appended without swarm attributes. Discovery increased the task count from 59 to 68; the engine completed 68/68 and returned to `ambient`.
+- Browser page errors: none. Console errors: none.
+- Recorded mean frame cost in this fixture: approximately 2.65 ms across the measured sample. This is a local test observation, not a performance guarantee.
+
+### Mobile and lifecycle
+
+- Viewport: 390×844.
+- Discovery/build: 58/58 tasks; phase `ambient`; no pending or active tasks.
+- `scrollWidth` equaled `clientWidth` (390 px); no horizontal overflow.
+- API lifecycle: `pause()` reported `paused`; `resume()` returned to `ambient`; `destroy()` removed the overlay, cleared the building class and restored the original `aria-busy` state.
+- Browser page errors: none.
+
+### Resize and ambient anchor
+
+- Initial desktop build: 59/59 in `ambient`.
+- After resize from 1440×900 to 1280×800: engine returned to `ambient`, 59/59, `active = 0`, `pending = 0`.
+- `scrollWidth` equaled `clientWidth` (1280 px).
+- The ambient center was re-anchored to approximately 22 px from the viewport's right and bottom edges.
+- Browser page errors: none.
+
+### Scope and limitations
+
+These tests cover the provided portfolio fixture in Chromium. They do not establish identical behavior across all browsers, GPU configurations, very long documents, cross-origin iframes, closed shadow roots, CORS-restricted media, or all third-party CSS frameworks. External Google Fonts delivery depends on the visitor's network; the engine retains Arial if a requested custom face is unavailable.
+
+---
+
+## v4.3.0 — Geometry, Typography & Scheduling Invariants
+
+### Automated checks executed
+
+The following checks completed successfully in the project runtime:
+
+- `node --check js/swarm-rebuild.js`
+- `node --check js/main.js`
+- `node tests/engine-invariants.test.cjs`
+
+The invariant suite verifies the v4.3.0 version, absence of OS motion-preference handling in runtime JavaScript and CSS, clipping and nested-scroll hooks, semantic scheduling, typography metadata, and incremental DOM indexing.
+
+### Browser fixture included, not executed in this environment
+
+`tests/smoke.html` is included for interactive verification. It covers:
+
+- Desktop and mobile viewport layouts.
+- Flex/grid regions, overflow clipping, nested scrolling and a fixed layer.
+- RTL text and vertical writing-mode text.
+- Long-page progressive discovery and the `maxTasks` working-set cap.
+- Dynamically inserted content and filtering of unrelated mutations.
+- Worker-budget metrics and `pause()`, `resume()` and `destroy()` lifecycle methods.
+
+A live Chromium run could not be completed in this environment: the bundled browser rejected local-file, localhost and data navigations with `ERR_BLOCKED_BY_ADMINISTRATOR`. This is an execution-environment restriction, not a passing browser test. Open `tests/smoke.html` in a normal local Chromium browser to run the interactive checks. Desktop/mobile runtime behavior is therefore not certified by this report.
+
+### Known limitations
+
+Rectangular overflow clipping is implemented; arbitrary `clip-path`, masks, rounded clipping and perspective geometry are not reconstructed exactly. Canvas text rendering applies available font settings and handles basic RTL/vertical placement, but it is not a complete browser shaping engine for cursive joining or complex ligatures. Closed shadow roots, cross-origin iframe contents and CORS-protected media remain outside the inspection boundary. The DOM discovery index avoids repeated full-tree enumeration during scroll, but the initial per-scope index still has a one-time cost proportional to the DOM size.
+
+---
+
+## v5.0.0 — Perceptual Layout & Handoff Continuity
+
+Date: 2026-11-30
+
+### Static verification
+
+- `node --check js/swarm-rebuild.js`: PASS.
+- `node --check js/main.js`: PASS.
+- `node tests/engine-invariants.test.cjs`: PASS (version, no OS motion preference integration, hierarchical supervisors, shaped text runs, continuous settlement, incremental discovery and worker-budget invariants).
+- Browser console / runtime exception capture during the two smoke runs: no errors or warnings recorded.
+
+### Chromium runtime smoke
+
+Executed the same 27-assertion `tests/smoke.html` fixture in headless Chromium 144 at these viewports:
+
+- Desktop: 1440 × 900, device scale factor 1 — 27/27 PASS.
+- Mobile: 390 × 844, device scale factor 2 — 27/27 PASS.
+
+The fixture covered:
+
+- runtime API/version and intentional lack of `prefers-reduced-motion` integration;
+- discovery limits, Grid/Flex region metadata, RTL and vertical writing;
+- creation of a supervisor tree, valid parent relationships and direct-task count reconciliation;
+- initial long-page build and transition to ambient mode;
+- insertion of new DOM content after completion and a second successful build/settlement;
+- nested scroller event handling, no horizontal overflow, pause/resume/destroy and restoration of the original `aria-busy` value;
+- continuity of worker and mote coordinates across the settling-to-ambient transition.
+
+#### Handoff continuity measurement
+
+The test samples public particle coordinates at two decimal places and compares the last settling sample with the first ambient sample:
+
+| Viewport | Maximum worker displacement | Maximum mote displacement |
+|---|---:|---:|
+| 1440 × 900 | 0.03 px | 0.02 px |
+| 390 × 844 | 0.02 px | 0.02 px |
+
+These values are a controlled Chromium fixture measurement, not a universal guarantee on every refresh rate or device. They do establish that the previous handoff repositioning no longer occurs in the tested runtime.
+
+### Test limitations
+
+- Chromium 144 was used; Firefox, Safari, real mobile hardware and GPU diversity were not separately tested.
+- Canvas text-run shaping keeps ordinary kerning/contextual shaping better than painting one grapheme at a time, but it is not pixel-identical to native DOM rendering for all complex scripts, font feature settings or variable-font axes.
+- Arbitrary clip paths, masks, perspective, closed shadow roots and cross-origin iframe contents remain outside the engine's reconstruction scope.
+
+---
+
+## v5.1.0 — Typewriter Synchronization & Settlement Continuity
+
+Date: 2026-11-30
+
+### Static checks
+
+- `node --check js/swarm-rebuild.js` — PASS.
+- `node --check js/main.js` — PASS.
+- `node tests/engine-invariants.test.cjs` — PASS.
+- The invariant suite verifies version metadata, the absence of OS motion preference integration, a shared progressive text/caret frontier, visual salience metadata, supervisor hierarchy, cubic handoff and incremental discovery.
+
+### Chromium runtime checks
+
+Executed against Chromium 144 in isolated browser tabs. The same smoke fixture was run at both viewport sizes:
+
+| Viewport | Result | Average engine frame cost | Last measured frame cost |
+|---|---:|---:|---:|
+| Desktop 1440 × 900 | 31/31 PASS | 1.71 ms | 0.40 ms |
+| Mobile 390 × 844 | 31/31 PASS | 1.53 ms | 0.30 ms |
+
+Both runs verified: API/version, no OS motion preference handling, type cadence, monotonic caret frontier, contrast-aware visual profile, hierarchical supervisors, Grid/Flex, RTL, vertical writing, long-page bands, dynamic DOM insertion, ambient settlement, compact motes, nested scrolling, pause/resume/destroy and DOM restoration. Neither run recorded browser runtime errors.
+
+### Typewriter synchronization
+
+The type-mode text and caret now use one timeline frontier. The renderer paints each shaped text run as a whole and clips it at the same DOM Range-derived coordinate used by the caret. A captured mid-typing frame showed the caret at the revealed text edge. In the smoke fixture, the frontier advanced monotonically through 4 desktop samples and 5 mobile samples without moving backwards.
+
+The type pass reserves 72% of task progress. Its weighted cadence uses a short initial delay, shorter whitespace intervals and longer punctuation intervals. Canvas text rasterization is still not pixel-identical to native DOM text for every font or complex script; the live DOM remains authoritative after construction.
+
+### Settlement continuity
+
+Maximum sampled position delta at the settling-to-ambient handoff:
+
+| Viewport | Worker | Mote |
+|---|---:|---:|
+| Desktop | 0.04 px | 0.03 px |
+| Mobile | 0.02 px | 0.02 px |
+
+These values are fixture measurements, not guarantees for every device or arbitrary host page.
+
+---
+
+## v5.2.0 — Staged Crossfade Reveal & Observer Loop Prevention
+
+Date: 2026-11-30
+
+### Static checks
+
+- `node --check js/swarm-rebuild.js` — PASS.
+- `node --check js/main.js` — PASS.
+- `node tests/engine-invariants.test.cjs` — PASS.
+- ZIP integrity (`unzip -t`) — PASS.
+
+### Chromium runtime checks
+
+Executed against Chromium 144 using an isolated fixture with the site shell intentionally hidden by `html.swarm-building .site-shell { opacity: 0 !important; }` during construction. The smoke fixture also exercises long-page scheduling and a dynamically inserted section.
+
+| Viewport | Result | Average engine frame cost | Last measured frame cost |
+|---|---:|---:|---:|
+| Desktop 1440 × 900 | 37/37 PASS | 1.56 ms | 0.30 ms |
+| Mobile 390 × 844 | 37/37 PASS | 1.78 ms | 0.20 ms |
+
+Both runs verified: the `revealing` phase is entered; reveal progress advances monotonically; the DOM root and sentinel node retain object identity; the overlay remains connected outside `body`; the engine's own marker removal does not increment `refreshCount`; the build-complete event fires once with no automatic reconstruction restart; long-page indexing, dynamic insertion, settling continuity, worker/mote handoff, nested scrolling and pause/resume/destroy continue to pass. No page errors or console errors were recorded.
+
+### Root cause and repair
+
+Two behaviours combined to create the perceived reload:
+
+1. The last settling frame used an opaque reconstruction canvas. The next frame switched to the transparent ambient-only renderer immediately, revealing the live DOM in one visual step.
+2. The MutationObserver watched the `<html>` class as an ancestor of the site root. Removing the engine-owned `swarm-building` marker could be interpreted as a site-layout mutation and schedule a redundant task-graph refresh.
+
+v5.2 inserts a dedicated 680 ms crossfade phase. The live DOM is unhidden under the reconstruction canvas, which fades from opaque to transparent while the same ambient particles are painted above it. Mutation records now include `oldValue`; the observer ignores a `<html>` class change only when the token difference is exactly the engine-owned `swarm-building` marker. The overlay host is mounted outside `body` so a hidden body/site shell cannot hide the reconstruction layer.
+
+### Regression-specific observations
+
+- The refresh counter remained unchanged from `pagerevealstart` through completion of the crossfade: 1 → 1 on both viewports.
+- The `data-site-shell` node and a child sentinel node were the same DOM objects before and after reveal.
+- No automatic return to `running` occurred after the initial `buildcomplete` event.
+- The fixture preserved the original scroll position and page geometry during the reveal.
+
+Frame timings are measurements from this fixture on the current runtime, not guarantees for arbitrary pages, devices or GPUs.
+
+---
+
+## v5.4.0 — Long-Page Discovery & Paint-Band Stability
+
+Date: 2026-11-30
+
+### Static validation
+
+- `node --check js/swarm-rebuild.js` — PASS
+- `node --check js/main.js` — PASS
+- `node tests/engine-invariants.test.cjs` — PASS (all 9 invariant groups)
+- No `prefers-reduced-motion` integration in JavaScript or CSS.
+
+### Chromium runtime validation
+
+Browser: Chromium 144, headless, isolated HTML fixtures. No external font or network dependency was required.
+
+| Full smoke fixture | Desktop 1440 × 900 | Mobile 390 × 844, DPR 2 |
+|---|---:|---:|
+| Assertions passed | 39/39 | 39/39 |
+| Page-level JavaScript errors | 0 | 0 |
+| Console errors | 0 | 0 |
+| Dynamic node appended beyond current discovery window | PASS | PASS |
+| New task geometry measured before bounded-set ranking | PASS | PASS |
+| Existing page bands retained on revisit | PASS | PASS |
+| Reveal preserves DOM identity and scroll position | PASS | PASS |
+| Incremental dynamic build returns to ambient | PASS | PASS |
+| Worker/mote handoff positional snap | 0.13 px max | 0.15 px max |
+
+A second site-level regression fixture also passed 9/9 checks on each viewport (18/18): initial completion, page-band revisit, task-graph retention, root/main identity, live-page visibility, dynamic content, and clean runtime/console state.
+
+### Recorded frame-cost sample
+
+| Measurement | Desktop | Mobile |
+|---|---:|---:|
+| Average frame cost after initial build | 2.22 ms | 2.68 ms |
+| Average frame cost after dynamic build | 1.87 ms | 2.14 ms |
+| Last measured frame cost after dynamic build | 0.40 ms | 0.50 ms |
+| Completed tasks after dynamic insertion | 65/65 | 64/64 |
+| Refresh count after dynamic insertion | 3 | 3 |
+
+Frame costs are diagnostic samples from this fixture and local Chromium environment, not a performance guarantee for arbitrary sites, devices or GPUs.
+
+### Long-page discovery regression fixed
+
+A full smoke run exposed a boundary condition: an element appended near the end of a long document could be added to the incremental DOM index while the visitor remained near the top, but the moving discovery window did not select it for that refresh. The bounded-set ranker could also receive a new task before its `docRect` had been measured.
+
+v5.4.0 now keeps a bounded `pendingDiscoveryElements` set. Mutation-added subtrees and their insertion owner receive one priority discovery pass regardless of current scroll position. Their geometry is measured before task-window ranking; once a task is indexed, its pending entry is removed. This does not trigger a full-page re-scan and does not rebuild previously visited bands.
+
+### Long-page stability
+
+Each page band is discovered once and merged into the bounded persistent task graph. Revisiting a band does not increase `refreshCount` or discard completed tasks. ResizeObserver updates geometry and spatial paint buckets without content discovery. Scroll-time paint selection queries nearby bands plus sticky/fixed tasks rather than scanning every task.
+
+### Scope and limitations
+
+The fixtures verify the included sample site, long-page band revisits, off-window dynamic insertion, node identity, visibility, scroll position, reveal continuity and lifecycle methods. They do not cover every third-party site, browser engine, GPU, cross-origin iframe, closed shadow root, arbitrary clip path, protected media type or every font shaping edge case. Frame-time measurements are fixture-specific.
+
+---
+
+## v5.5.0 — Restrained Glow & Font-Wrap Regression
+
+Date: 2026-11-30
+
+### Static checks
+- `node --check js/swarm-rebuild.js` — PASS.
+- `node tests/engine-invariants.test.cjs` — PASS (11 invariant groups).
+- No `prefers-reduced-motion` integration was reintroduced.
+
+### Chromium 144 smoke tests
+| Viewport | Assertions | Page errors | Console errors |
+|---|---:|---:|---:|
+| Desktop 1440 × 900 | 39/39 | 0 | 0 |
+| Mobile 390 × 844 (DPR 2) | 39/39 | 0 | 0 |
+
+The smoke suite verifies reveal without a second graph refresh, DOM identity and scroll preservation, visited-band reuse, off-window dynamic content, no horizontal overflow, pause/resume/destroy, and continuous worker/mote handoff. The final recorded average frame cost was approximately 1.13–1.15 ms desktop and 1.16 ms mobile across fixture runs.
+
+### Dedicated font-wrap regression
+Executed in Chromium 144 with local installed replacement fonts; results were recorded after both text tasks reported `fontApplied=true`.
+
+| Case | Original Arial line count | Replacement before fit | Result |
+|---|---:|---:|---|
+| DejaVu Sans Mono, starting width 292 px | 8 | 10, including a line containing only “I” | Expanded to 338.72 px; 8 lines; 0 single-letter lines |
+| Noto Sans Display ExtraCondensed, starting width 520 px | 4 | 3 | Narrowed to 416 px; 4 lines; 0 single-letter lines |
+
+Both adjustments were reported (`fontWrapFitCount = 2`). A frame-by-frame probe embedded in the regression fixture observed both `expanded` and `narrowed` tasks entering the live `resizing` agent stage. The gesture clock starts only after the assigned worker reaches the text object; the selection frame, side-handle target and horizontal resize cursor then animate over 560 ms. After `destroy()`, `fontWrapFitCount` returned to zero, temporary CSSOM rules and marker attributes were removed, and the authored inline styles remained unchanged. No page or console errors occurred.
+
+Fixture and captures: `tests/font-wrap-regression.html`, `tests/font-wrap-regression.png` (completed fit) and `tests/agent-editing-preview-v5.5.0.png` (live EXPAND gesture), plus `tests/smoke-desktop-preview.png` and `tests/smoke-mobile-preview.png`. The exact local-font metrics require DejaVu Sans Mono and Noto Sans Display ExtraCondensed to be installed.
+
+### Visual refinement
+- Default particle `glowIntensity`: 0.18 (configurable 0.04–0.45).
+- Halo radius/falloff and caret/media scan-line shadow blur reduced for crisp particle cores and quieter alignment chrome.
+
+### Scope and limitations
+- Width fitting applies to horizontal text blocks with at least two lines. Vertical/sideways writing modes are left untouched.
+- Width candidates stay within the parent content width, with up to 20% expansion and 22% contraction. If no candidate improves the original line layout enough, the authored width is preserved.
+- Browser coverage in this report is Chromium 144; other browser engines have not been exhaustively tested.
+- Frame-cost values are fixture-specific observations, not guarantees for arbitrary sites/devices.
+
+---
+
+## v5.6.0 — Text-Color Review & Long-Page Smoke
+
+Date: 2026-11-30
+Browser: Chromium 144, headless, `about:blank` fixture injection (the environment blocks direct file/localhost navigation).
+
+### Static validation
+- `node --check js/swarm-rebuild.js` — PASS.
+- `node tests/engine-invariants.test.cjs` — PASS (12 invariant groups).
+- Source contains no `prefers-reduced-motion` integration.
+
+### Runtime regression matrix
+| Viewport | Long-page smoke | Text-color fixture | Page errors | Console errors |
+|---|---:|---:|---:|---:|
+| Desktop 1440 × 900 | 47/47 | 15/15 | 0 | 0 |
+| Mobile 390 × 844 | 47/47 | 15/15 | 0 | 0 |
+
+The long-page smoke verifies perceptual task metadata, hierarchical supervisors, progressive typing frontier, visible text selection and palette stages, initial reveal without a second refresh, DOM identity and scroll preservation, long-page band reuse, off-window dynamic DOM, exact worker/mote coordinate transfer at the ambient handoff, nested scrolling, pause/resume/destroy and temporary color-rule cleanup.
+
+The dedicated color fixture verifies the API/version, agent selection and preview stages, palette options, completion decisions for all 7 text tasks, contrast metrics, an actual improvement on the low-contrast headline, emitted decision events, no MutationObserver-triggered refresh, removal of the temporary color stylesheet/marker and exact restoration of the authored color on `destroy()`. In the fixture, the headline changed from `rgb(200, 193, 182)` to the existing site accent `rgb(155, 61, 50)`; the selected color was scored against the page surface.
+
+A frame-observed interaction capture shows the selected text highlight, candidate swatches, active agent cursor and APPLY COLOR stage. Each viewport therefore passes 62 assertions (47 long-page + 15 color-review), for 124 runtime assertions across desktop and mobile. Separate font-wrap and particle handoff regression fixtures remain in the package from v5.5/v5.4. This report does not claim exhaustive cross-browser coverage.
+
+### Scope / limitations
+- Color choice is a deterministic heuristic, not machine-learned brand judgment. It uses the current text surface, page palette reuse, contrast and semantic role; the original color remains an option and may be preserved.
+- The preview is rendered on the reconstruction canvas; the committed color is a scoped stylesheet override on the live DOM. It is reversible via `destroy()`.
+- Links and interactive controls are not broadly recolored.
+- Chromium fixture results are not a guarantee for every site, browser engine, GPU or device.
+
+---
+
+## v5.7.0 — White-First Semantic Phrase-Color Regression
+
+### Browser environment
+
+- Chromium 144, headless.
+- Desktop: 1440 × 900, device scale factor 1.
+- Mobile: 390 × 844, device scale factor 2.
+- Fixture executed through an isolated document with the packaged engine source inlined. This avoids local-file/localhost navigation restrictions in the test container.
+
+### Semantic phrase-color regression
+
+| Assertion | Desktop | Mobile |
+|---|---:|---:|
+| Runtime API exists | PASS | PASS |
+| Engine version is 5.7.0 | PASS | PASS |
+| White-first semantic-only policy | PASS | PASS |
+| Authored `structure` phrase discovered | PASS | PASS |
+| Only `structure` selected in the hero heading | PASS | PASS |
+| Readable authored accent is preserved | PASS | PASS |
+| Plain paragraph receives no color review | PASS | PASS |
+| Same-color bold `clarity` is not selected | PASS | PASS |
+| Two separate emphasis phrases are reviewed independently | PASS | PASS |
+| Low-contrast authored accents are improved | PASS | PASS |
+| Phrase spanning nested text nodes is grouped once | PASS | PASS |
+| Explicit white phrase is selected | PASS | PASS |
+| Explicit-marker metadata is exposed | PASS | PASS |
+| Explicit white phrase chooses a non-white accent | PASS | PASS |
+| Engine completes all discovered tasks | PASS | PASS |
+| Exactly five phrase-level highlights are committed | PASS | PASS |
+| Highlight ranges contain only intended phrases | PASS | PASS |
+| Explicit phrase parent remains white | PASS | PASS |
+| No broad parent color marker is added | PASS | PASS |
+| Default text parent remains white | PASS | PASS |
+| Original author accent remains intact | PASS | PASS |
+| `destroy()` clears engine highlights | PASS | PASS |
+| `destroy()` removes review stylesheet | PASS | PASS |
+
+**Result: 23/23 assertions per viewport; 46/46 total.** No page errors or console errors were recorded.
+
+The fixture checks five exact phrase ranges: `structure`, `precision`, `care`, `deliberate contrast`, and `important phrase`. The surrounding text and the plain paragraph remain white. `clarity` is bold but same-colored and is correctly excluded. It also verifies that a readable authored accent is preserved, a low-contrast accent is improved, and an explicitly marked white phrase prefers the site accent.
+
+### Sample homepage integration probe
+
+The packaged sample homepage was loaded with its stylesheet and engine in Chromium 144. The engine indexed 56 tasks and discovered exactly one phrase-color target in the hero heading: `structure.`. Body copy and same-colored text remained outside the color-review queue. The authored warm accent was preserved at 7.87:1 contrast. Remote Google Fonts were omitted from this isolated probe, so font-network delivery was not part of this result. `tests/homepage-agent-preview.png` captures the editor overlay while that phrase is selected.
+
+### Node source invariants
+
+`node tests/engine-invariants.test.cjs` checks the version, white-first default, phrase target detection, explicit accent preference, exact-range CSS Custom Highlight use, no broad parent recolor marker, reversibility and absence of `prefers-reduced-motion` integration.
+
+### Visual references
+
+- `tests/semantic-color-review-preview.png` — active phrase selection and palette preview.
+- `tests/homepage-agent-preview.png` — sample homepage, with `structure` as the only hero accent target.
+- `tests/desktop-white-first-regression.png` / `tests/mobile-white-first-regression.png` — final author DOM after engine cleanup.
+
+### Scope and limitations
+
+These results cover the supplied fixtures on Chromium 144. They are not a cross-browser certification or a guarantee for arbitrary websites. Live phrase-color commits require CSS Custom Highlight API support. Canvas typography is not pixel-identical to native DOM painting for every complex script or font feature. The separate font-wrap fixture is included for manual/target-environment verification; the v5.7-specific runtime pass counts above apply to the semantic phrase-color fixture.
+
+---
+
+## v5.8.0 — Viewport-First Top/Bottom Startup & Word-Like Typing
+
+Date: 2026-11-30  
+Runtime: Chromium 144, Playwright-controlled; each viewport scenario run in a fresh browser process.
+
+### Desktop — 1280 × 800, initial top
+
+- Browser scroll position before engine boot: Y=0.
+- Initial viewport target count: 17 tasks.
+- At first-view handoff: 17 completed, 39 pending and masked.
+- `livePageExposed=true`; the top region was reconstructed before the rest of the page was exposed.
+- `refreshCount=0` during initial build.
+- After scrolling to the bottom: `refreshCount=1`; bottom-band tasks were assigned while top tasks retained their state.
+- All 17 initially completed tasks remained done when revisited.
+- Average frame cost in the sampled run: 1.87 ms initial.
+- No page errors or console errors.
+
+### Desktop — 1280 × 800, initial bottom
+
+- Browser scroll position before engine boot: Y=1734 (maximum scroll).
+- Initial viewport target count: 21 tasks.
+- At the first-view handoff sample: 22 completed, 34 pending and masked, 0 active.
+- `livePageExposed=true`; the visible bottom region was reconstructed before the rest of the page was exposed.
+- `refreshCount=0` during initial build.
+- After scrolling to the top: `refreshCount=1`; top-band tasks were assigned while bottom tasks retained their state.
+- After returning to the bottom: `refreshCount` remained 1; all 22 initially completed tasks remained done.
+- Average frame cost in the sampled run: 3.48 ms at initial bottom, 2.12 ms after scrolling to top, 2.04 ms after returning to bottom.
+- No page errors or console errors.
+
+### Mobile — 390 × 844, DPR 2, initial top
+
+- Initial viewport target count: 19 tasks.
+- At the first-view handoff sample: 19 completed, 36 pending and masked.
+- `refreshCount=0` during initial build.
+- After scrolling to the bottom: `refreshCount=1`; bottom-band tasks were assigned while previous task states were preserved.
+- All 19 initially completed tasks remained done when revisited.
+- Average frame cost in the sampled run: 2.14 ms initial, 1.64 ms after scrolling to bottom.
+- No page errors or console errors.
+
+### Mobile — 390 × 844, DPR 2, initial bottom
+
+- Browser scroll position before engine boot: Y=1528 (maximum scroll).
+- Initial viewport target count: 26 tasks.
+- At the first-view handoff sample: 27 completed, 28 pending and masked.
+- `refreshCount=0` during initial build.
+- After scrolling to the top: `refreshCount=1`; top-band tasks were assigned while bottom tasks retained their state.
+- Returning to the bottom retained all initially completed tasks.
+- Average frame cost in the sampled run: 1.73 ms initial, 2.81 ms after scrolling to top, 2.72 ms after returning to bottom.
+- No page errors or console errors.
+
+### Word-like typing and delayed formatting
+
+- At the early sample, 4 active text tasks were observed; all 4 had the caret frontier ahead of the visible glyph frontier.
+- Example long paragraph: caret advanced to index 68 while visible glyph frontier remained at index 5, demonstrating the initial lead phase.
+- Two short text tasks carried bounded typo/backspace/correction scripts in the sampled fixture.
+- After the delayed formatting pass: 4 formatting runs queued, 4 applied, 0 pending. Bold/italic/decoration are not applied during the initial white/upright typing pass.
+- No page or console errors.
+
+### Static checks
+
+- `node --check js/swarm-rebuild.js`: pass.
+- `node tests/engine-invariants.test.cjs`: pass.
+- `python -m py_compile tests/run-playwright-regressions.py`: pass.
+- All five Playwright scenarios passed individually: `desktop-top`, `desktop-bottom`, `mobile-top`, `mobile-bottom`, `typing`.
+
+### Interpretation and limits
+
+Frame costs are measured within the included fixture and are not a performance guarantee for arbitrary third-party pages. Tests use the included static site with remote web fonts removed where the Playwright harness injects CSS inline. Validate on the target GitHub Pages site and browsers before treating the release as production-certified. Closed shadow roots, cross-origin iframe content and internal canvas/WebGL drawing commands remain outside the engine's inspectable DOM surface.
+
+---
+
+## v5.9.0 — Viewport Frontier, Inline Caret & WAAPI Handoff
+
+Browser: Chromium 144 (headless). Test scope: the release package itself, a dedicated typing fixture, and four viewport restoration/scroll cases. The four viewport cases were run independently from the packaged Playwright runner.
+
+### Viewport-first reconstruction
+
+| Case | Initial viewport tasks | Initially completed | Offscreen tasks masked | Done tasks retained after scroll-back | Graph refreshes while scrolling |
+|---|---:|---:|---:|---:|---:|
+| Desktop top-first | 17 | 17 | 39 | 17/17 | 0 |
+| Desktop bottom-first | 21 | 22 | 34 | 22/22 | 0 |
+| Mobile top-first | 19 | 19 | 36 | 19/19 | 0 |
+| Mobile bottom-first | 26 | 27 | 28 | 27/27 | 0 |
+
+The packaged runner was executed separately for all four cases (`--case desktop-top`, `desktop-bottom`, `mobile-top`, and `mobile-bottom`) and each returned `passed: 1`, `errors: []`. The packaged typing suite also returned `passed: 1`, `errors: []`.
+
+Assertions verified in each case:
+
+- Correct top/bottom restored scroll position before the engine snapshots the page.
+- The first worker assignments belong to the currently visible region.
+- Offscreen tasks remain pending and masked.
+- Scrolling to the other end assigns new visible tasks without rebuilding the task graph.
+- Returning to the first region preserves all initially completed tasks.
+- The original DOM root identity remains stable; no page/DOM replacement occurs.
+- No page errors or console errors.
+
+### Word-like inline typing
+
+- Caret is inline, 2px wide, and 1.2em high.
+- During typing it remains at opacity 1 and does not blink.
+- At 462ms idle it remains solid; after the 500ms idle gate it enters the hard blink state.
+- Blink cycle: 1060ms; opacity is 0 after the 530ms off half and returns to 1 on the next 530ms half; CSS uses `steps(1, end)`.
+- Key delays are within 35–95ms; space pauses within 80–140ms; punctuation pauses within 250–450ms.
+- One typo is inserted, held for 180ms, removed with Backspace, and corrected.
+- Formatting runs commit after typing and the idle blink hold.
+- No page errors or console errors.
+
+### Handoff / stutter regression
+
+- Per-layer handoff uses Web Animations API; no inline opacity/transition styles are written to the live page.
+- Engine-owned `data-everiste-swarm-*` markers are filtered from content mutation observation.
+- `refreshCount` remains zero during ordinary scrolling in all four viewport cases.
+
+### Limitations
+
+This report validates the bundled page and regression fixtures in Chromium 144. It does not claim pixel-perfect reconstruction for every third-party site or browser. Closed shadow roots, cross-origin iframe internals, and protected canvas/video frames have the browser-access limitations listed in ENGINE NOTES.
+
+---
+
+## v5.9.1 — Sequential DOM Typing, Hyperlink Action & Repeated Frames
+
+Browser: system Chromium. No page errors or console errors were observed in the cases below.
+
+### Typing and caret
+
+- PASS — caret renders as `display:inline` with a 2px left border; it remains solid during key actions.
+- PASS — text node content grows after each committed typing interval; it does not begin as a complete line hidden by a CSS paint mask.
+- PASS — measured caret edge remains within 2.5px of the preceding visible glyph in the typing fixture.
+- PASS — the 500ms idle gate and 1060ms blink cycle (530ms on / 530ms off) remain intact.
+- PASS — key, space and punctuation timing bounds remain inside their configured ranges.
+- PASS — typo insertion, 180ms hold, Backspace and correction remain intact.
+- PASS — formatting review completes after typing.
+
+### Hyperlink and repeated-frame fixture
+
+- PASS — two semantic hyperlinks nested in paragraph text are detected.
+- PASS — the link-tool stage is exposed through diagnostics and rendered through select / insert / paste / apply phases.
+- PASS — three repeated sibling panels create one master and two copies.
+- PASS — no browser page errors or console errors.
+
+### Viewport-first reconstruction
+
+| Case | Initial viewport tasks | Initially completed | Offscreen masked | Retained after scroll-back | Graph refreshes |
+|---|---:|---:|---:|---:|---:|
+| Desktop 1280×800, top-first | 17 | 17 | 39 | 17/17 | 0 |
+| Mobile 390×844, top-first | 19 | 19 | 36 | 19/19 | 0 |
+
+Both cases retained the original DOM root identity and reported no browser errors. Desktop-bottom and mobile-bottom were not rerun for v5.9.1; those cases passed in the v5.9.0 baseline.
+
+### Artifacts
+
+- `tests/runtime-results-v5.9.1-typing.json`
+- `tests/runtime-results-v5.9.1-features.json`
+- `tests/runtime-results-v5.9.1-desktop-top.json`
+- `tests/runtime-results-v5.9.1-mobile-top.json`
+
+### Scope note
+
+These are regression checks against the bundled demo and fixtures using Chromium, not a guarantee of pixel-perfect behavior on every third-party site or browser. See `ENGINE-NOTES-v5.9.1.md` for the implementation boundaries.

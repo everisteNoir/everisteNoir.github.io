@@ -1,0 +1,219 @@
+"""Portable Chromium regression runner for EveristeNoir Swarm Engine v5.8.2.
+
+Requirements:
+  pip install playwright
+  playwright install chromium
+
+Run from the package root:
+  python tests/run-playwright-regressions.py --only desktop-top
+  python tests/run-playwright-regressions.py --only desktop-bottom
+  python tests/run-playwright-regressions.py --only mobile-top
+  python tests/run-playwright-regressions.py --only mobile-bottom
+  python tests/run-playwright-regressions.py --only typing
+
+Each scenario gets a fresh Chromium process to isolate canvas/compositor state.
+"""
+from __future__ import annotations
+import argparse
+import json
+import re
+import shutil
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+ENGINE = (ROOT / 'js' / 'swarm-rebuild.js').read_text(encoding='utf-8')
+INDEX = (ROOT / 'index.html').read_text(encoding='utf-8')
+CSS = (ROOT / 'css' / 'style.css').read_text(encoding='utf-8')
+TYPING_FIXTURE = (ROOT / 'tests' / 'typing-regression.html').read_text(encoding='utf-8')
+
+
+def launch_options() -> dict:
+    options = {'headless': True}
+    executable = shutil.which('chromium') or shutil.which('chromium-browser') or shutil.which('google-chrome')
+    if executable:
+        options['executable_path'] = executable
+        options['args'] = ['--no-sandbox', '--disable-dev-shm-usage']
+    return options
+
+
+def sample_html() -> str:
+    html = re.sub(r'<link[^>]+fonts\.googleapis\.com[^>]*>', '', INDEX)
+    html = re.sub(r'<link[^>]+fonts\.gstatic\.com[^>]*>', '', html)
+    html = html.replace('<link rel="stylesheet" href="css/style.css">', '<style>' + CSS + '</style>')
+    html = re.sub(r'<script src="js/swarm-rebuild\.js" defer></script>', '', html)
+    html = re.sub(r'<script src="js/main\.js" defer></script>', '', html)
+    return html
+
+
+def strip_engine_script(html: str) -> str:
+    return re.sub(r'<script src="\.\./js/swarm-rebuild\.js" defer></script>', '', html)
+
+
+def viewport_test(playwright, width: int, height: int, start: str) -> dict:
+    browser = playwright.chromium.launch(**launch_options())
+    page = browser.new_page(viewport={'width': width, 'height': height}, device_scale_factor=2 if width < 500 else 1)
+    errors: list[str] = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.on('console', lambda message: errors.append(message.text) if message.type == 'error' else None)
+    page.set_content(sample_html(), wait_until='load')
+    page.evaluate("document.documentElement.style.scrollBehavior='auto'")
+    page.wait_for_function('document.documentElement.scrollHeight > innerHeight', timeout=5000)
+    page.wait_for_timeout(240)
+    if start == 'bottom':
+        page.evaluate('scrollTo(0, document.documentElement.scrollHeight - innerHeight)')
+        page.wait_for_function('Math.abs(scrollY - (document.documentElement.scrollHeight - innerHeight)) < 3', timeout=3000)
+    initial_scroll = page.evaluate('scrollY')
+    page.add_script_tag(content=ENGINE)
+    page.wait_for_function('!!window.EveristeNoirSwarm', timeout=10000)
+    page.wait_for_function('window.EveristeNoirSwarm.metrics.livePageExposed === true', timeout=28000)
+    initial = page.evaluate('''() => ({
+      version: EveristeNoirSwarm.version,
+      y: scrollY,
+      pageHeight: document.documentElement.scrollHeight,
+      metrics: EveristeNoirSwarm.metrics,
+      tasks: EveristeNoirSwarm.taskStates.map(t => ({id:t.id,y:t.y,state:t.state,hidden:t.hiddenByEngine}))
+    })''')
+    assert initial['version'] == '5.8.2'
+    assert initial['metrics']['initialViewportTaskCount'] > 0
+    assert initial['metrics']['refreshCount'] == 0
+    assert any(t['hidden'] and t['state'] == 'pending' for t in initial['tasks']), 'offscreen tasks should remain masked'
+    if start == 'bottom':
+        assert initial_scroll > initial['pageHeight'] * .45, 'bottom-first position was not restored before boot'
+        page.evaluate('scrollTo(0, 0)')
+    else:
+        assert initial_scroll < 8, 'top-first should start at top'
+        page.evaluate('scrollTo(0, document.documentElement.scrollHeight - innerHeight)')
+    initial_done_ids = [t['id'] for t in initial['tasks'] if t['state'] == 'done']
+    page.wait_for_timeout(3000)
+    after_scroll = page.evaluate('''() => ({
+      y: scrollY, metrics: EveristeNoirSwarm.metrics,
+      activeInViewport: EveristeNoirSwarm.taskStates.some(t => t.state === 'active' && t.y < scrollY + innerHeight && t.y + 120 > scrollY)
+    })''')
+    assert after_scroll['metrics']['refreshCount'] == 1
+    assert after_scroll['activeInViewport'] or after_scroll['metrics']['completed'] >= initial['metrics']['completed']
+    page.evaluate(f'scrollTo(0, {initial_scroll})')
+    page.wait_for_timeout(750)
+    revisit = page.evaluate('''() => ({
+      refreshCount: EveristeNoirSwarm.metrics.refreshCount,
+      states: EveristeNoirSwarm.taskStates.map(t => ({id:t.id,state:t.state}))
+    })''')
+    revisit_states = {t['id']: t['state'] for t in revisit['states']}
+    retained_done = sum(1 for task_id in initial_done_ids if revisit_states.get(task_id) == 'done')
+    assert revisit['refreshCount'] == 1
+    assert retained_done == len(initial_done_ids), f'completed tasks regressed: {retained_done}/{len(initial_done_ids)}'
+    assert not errors, errors
+    result = {
+      'viewport': f'{width}x{height}', 'start': start,
+      'initialScrollY': initial_scroll,
+      'initialViewportTasks': initial['metrics']['initialViewportTaskCount'],
+      'initialCompleted': initial['metrics']['completed'],
+      'initialPendingHidden': sum(1 for t in initial['tasks'] if t['hidden'] and t['state'] == 'pending'),
+      'refreshAfterScroll': after_scroll['metrics']['refreshCount'],
+      'retainedInitialDone': retained_done,
+      'initialDoneCount': len(initial_done_ids),
+      'averageFrameMs': after_scroll['metrics']['averageFrameMs'],
+      'errors': errors
+    }
+    page.close()
+    browser.close()
+    return result
+
+
+def typing_test(playwright) -> dict:
+    browser = playwright.chromium.launch(**launch_options())
+    html = strip_engine_script(TYPING_FIXTURE)
+    page = browser.new_page(viewport={'width': 1100, 'height': 800})
+    errors: list[str] = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.on('console', lambda message: errors.append(message.text) if message.type == 'error' else None)
+    page.set_content(html, wait_until='load')
+    page.add_script_tag(content=ENGINE)
+    page.wait_for_function('!!window.EveristeNoirSwarm', timeout=10000)
+    page.wait_for_timeout(2300)
+    result = page.evaluate('''() => {
+      const active = EveristeNoirSwarm.taskStates.filter(t => t.kind === 'text' && t.state === 'active');
+      const host = document.querySelector('.noir-swarm-overlay-host');
+      const caretNodes = host?.shadowRoot?.querySelectorAll('.noir-typing-caret') || [];
+      const profiles = active.map(t => t.typingProfile).filter(Boolean);
+      return {
+        activeTextTasks: active.length,
+        inlineTypingTasks: active.filter(t => t.typingModel === 'inline-dom-character-mirror').length,
+        inlineCaretTasks: active.filter(t => t.typingCaretInline).length,
+        detachedCaretTasks: active.filter(t => t.typingCaretInline && t.caretFrontier && t.typingFrontier &&
+          Math.abs(t.caretFrontier.index - t.typingFrontier.index) > 1).length,
+        typoTasks: EveristeNoirSwarm.metrics.typoTaskCount,
+        formatsQueued: EveristeNoirSwarm.metrics.formatRunCount,
+        formatsApplied: EveristeNoirSwarm.metrics.formatAppliedCount,
+        hyperlinkCount: EveristeNoirSwarm.metrics.hyperlinkCount,
+        hyperlinkTasks: EveristeNoirSwarm.metrics.hyperlinkTaskCount,
+        inlineCaretDomNodes: caretNodes.length,
+        typingSpeedProfiles: profiles.map(p => p.audit?.typingSpeed || null),
+        configuredAgentSpeed: EveristeNoirSwarm.config.agentSpeed,
+        configuredBuildSpeed: EveristeNoirSwarm.config.speed
+      };
+    }''')
+    assert result['inlineTypingTasks'] > 0, result
+    assert result['inlineCaretTasks'] > 0, result
+    assert result['detachedCaretTasks'] == 0, result
+    assert result['inlineCaretDomNodes'] > 0, result
+    assert all(speed and speed >= 2.3 for speed in result['typingSpeedProfiles']), result
+    assert result['configuredAgentSpeed'] >= 1.55, result
+    assert result['configuredBuildSpeed'] >= 1.4, result
+    assert result['typoTasks'] > 0, result
+    assert result['hyperlinkCount'] > 0 and result['hyperlinkTasks'] > 0, result
+    # Wait for the complete text-task schedule (including typing, idle/blink,
+    # selection/formatting, colour review, and hyperlink pass). This is
+    # intentionally state-driven rather than a brittle fixed sleep.
+    page.wait_for_function('''() => {
+      const textTasks = EveristeNoirSwarm.taskStates.filter(t => t.kind === 'text');
+      const formatsQueued = EveristeNoirSwarm.metrics.formatRunCount;
+      const formatsApplied = EveristeNoirSwarm.metrics.formatAppliedCount;
+      const formatsPending = textTasks.reduce((n,t)=>n+(t.formatRuns||[]).filter(r=>!r.applied).length,0);
+      return textTasks.length > 0 && textTasks.every(t => t.state === 'done')
+        && formatsQueued > 0 && formatsApplied >= formatsQueued && formatsPending === 0;
+    }''', timeout=45000)
+    formatted = page.evaluate('''() => ({
+      formatsQueued: EveristeNoirSwarm.metrics.formatRunCount,
+      formatsApplied: EveristeNoirSwarm.metrics.formatAppliedCount,
+      formatsPending: EveristeNoirSwarm.taskStates.reduce((n,t)=>n+(t.formatRuns||[]).filter(r=>!r.applied).length,0),
+      textTasksDone: EveristeNoirSwarm.taskStates.filter(t=>t.kind === 'text').every(t=>t.state === 'done'),
+      hyperlinksQueued: EveristeNoirSwarm.metrics.hyperlinkCount,
+      hyperlinkTasks: EveristeNoirSwarm.metrics.hyperlinkTaskCount
+    })''')
+    assert formatted['formatsQueued'] > 0, formatted
+    assert formatted['formatsApplied'] > 0, formatted
+    assert formatted['formatsPending'] == 0, formatted
+    assert formatted['hyperlinksQueued'] > 0 and formatted['hyperlinkTasks'] > 0, formatted
+    assert not errors, errors
+    page.close()
+    browser.close()
+    return {**result, **formatted, 'errors': errors}
+
+
+parser = argparse.ArgumentParser(description='Run one or all v5.8.2 Chromium regressions.')
+parser.add_argument('--only', choices=['desktop-top', 'desktop-bottom', 'mobile-top', 'mobile-bottom', 'typing', 'all'], default='desktop-bottom')
+args = parser.parse_args()
+
+with sync_playwright() as playwright:
+    cases = {
+      'desktopTopFirst': lambda: viewport_test(playwright, 1280, 800, 'top'),
+      'desktopBottomFirst': lambda: viewport_test(playwright, 1280, 800, 'bottom'),
+      'mobileTopFirst': lambda: viewport_test(playwright, 390, 844, 'top'),
+      'mobileBottomFirst': lambda: viewport_test(playwright, 390, 844, 'bottom'),
+      'wordLikeTyping': lambda: typing_test(playwright)
+    }
+    selected = {
+      'desktop-top': ['desktopTopFirst'],
+      'desktop-bottom': ['desktopBottomFirst'],
+      'mobile-top': ['mobileTopFirst'],
+      'mobile-bottom': ['mobileBottomFirst'],
+      'typing': ['wordLikeTyping'],
+      'all': list(cases)
+    }[args.only]
+    report = {'engine': '5.8.2'}
+    for name in selected:
+      print(f'Running {name}…', flush=True)
+      report[name] = cases[name]()
+      print(f'PASS {name}', flush=True)
+print(json.dumps(report, indent=2))

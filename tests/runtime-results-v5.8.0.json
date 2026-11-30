@@ -1,0 +1,79 @@
+{
+  "engine": "5.8.0",
+  "runtime": "Chromium 144",
+  "desktopTopFirst": {
+    "viewport": "1280x800",
+    "initialScrollY": 0,
+    "initialViewportTasks": 17,
+    "completedAtHandoff": 17,
+    "pendingHidden": 39,
+    "refreshCountAtHandoff": 0,
+    "refreshAfterScroll": 1,
+    "retainedCompletedOnReturn": 17,
+    "averageFrameMs": {
+      "initial": 1.87
+    },
+    "errors": []
+  },
+  "desktopBottomFirst": {
+    "viewport": "1280x800",
+    "initialScrollY": 1734,
+    "initialViewportTasks": 21,
+    "completedAtHandoff": 22,
+    "pendingHidden": 34,
+    "refreshCountAtHandoff": 0,
+    "refreshAfterScroll": 1,
+    "retainedCompletedOnReturn": 22,
+    "averageFrameMs": {
+      "initial": 3.48,
+      "top": 2.12,
+      "returnBottom": 2.04
+    },
+    "errors": []
+  },
+  "mobileTopFirst": {
+    "viewport": "390x844",
+    "initialScrollY": 0,
+    "initialViewportTasks": 19,
+    "completedAtHandoff": 19,
+    "pendingHidden": 36,
+    "refreshCountAtHandoff": 0,
+    "refreshAfterScroll": 1,
+    "retainedCompletedOnReturn": 19,
+    "averageFrameMs": {
+      "initial": 2.14,
+      "afterBottomScroll": 1.64
+    },
+    "errors": []
+  },
+  "mobileBottomFirst": {
+    "viewport": "390x844",
+    "initialScrollY": 1528,
+    "initialViewportTasks": 26,
+    "completedAtHandoff": 27,
+    "pendingHidden": 28,
+    "refreshCountAtHandoff": 0,
+    "refreshAfterScroll": 1,
+    "retainedCompletedOnReturn": 27,
+    "averageFrameMs": {
+      "initial": 1.73,
+      "top": 2.81,
+      "returnBottom": 2.72
+    },
+    "errors": []
+  },
+  "wordLikeTyping": {
+    "activeTextTasksAtLeadSample": 4,
+    "caretAheadTasks": 4,
+    "typoTasks": 2,
+    "formatRunsQueued": 4,
+    "formatRunsApplied": 4,
+    "formatRunsPending": 0,
+    "errors": []
+  },
+  "staticChecks": {
+    "nodeCheck": "pass",
+    "engineInvariants": "pass",
+    "pythonCompile": "pass"
+  }
+}

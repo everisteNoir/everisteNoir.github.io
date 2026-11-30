@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EveristeNoir v5.6.0 text color review</title>
+<script>
+window.EveristeNoirSwarmConfig = {
+  root: '#site', workers: 3, maxWorkers: 4, maxTasks: 80,
+  speed: 2.4, trigger: 1.1, idleFps: 48, showHud: false, showGuides: true,
+  textColorPalette: ['#25241f','#9b3d32','#486f93','#6d6a64']
+};
+</script>
+<style>
+  :root { --paper:#fbf8f1; --ink:#25241f; --muted:#6d6a64; --accent:#9b3d32; --selection:#486f93; --line:#d8d0c1; --serif:Georgia,serif; --sans:Arial,sans-serif; --mono:monospace; }
+  * { box-sizing:border-box }
+  html,body { margin:0; min-height:100%; background:#e8e2d6; color:#25241f; font-family:Arial,sans-serif }
+  #site { width:min(760px,calc(100% - 40px)); margin:42px auto; padding:34px 40px 90px; background:#fbf8f1; border:1px solid #d8d0c1; }
+  h1 { margin:0 0 18px; font:700 38px/1.08 Georgia,serif; letter-spacing:-.7px; color:#c8c1b6; }
+  p { max-width:600px; margin:14px 0; font:400 17px/1.6 Arial,sans-serif; color:#aaa296; }
+  a { color:#486f93 }
+  .eyebrow { color:#9b3d32; font:600 11px/1.2 monospace; letter-spacing:.14em; text-transform:uppercase }
+  .panel { margin-top:28px; padding:20px; border:1px solid #d8d0c1; background:#f3eee4 }
+  .panel h2 { margin:0 0 10px; font:600 22px/1.2 Georgia,serif; color:#d0c7bb }
+  html.swarm-building #site { visibility:hidden!important; pointer-events:none!important }
+</style>
+</head>
+<body>
+<main id="site" data-site-shell>
+  <div class="eyebrow">COLOR REVIEW / TEST SHEET</div>
+  <h1 id="headline" data-layer="color-headline">A thoughtful palette takes more than one attempt.</h1>
+  <p id="body-copy">The agent writes the words first, selects the text, samples a few colors from the existing design system, and chooses a tone with better contrast and a calmer visual relationship.</p>
+  <p id="secondary-copy">An earlier color can be retained when it already works. The purpose is deliberate review, not unnecessary decoration.</p>
+  <div class="panel"><h2>Typography and surface</h2><p>Color decisions should respect the background, line length, hierarchy and the existing visual language.</p><a href="#">A branded link remains distinct</a></div>
+</main>
+<script src="../js/swarm-rebuild.js"></script>
+<script>
+(() => {
+  const results = [];
+  const check = (name, pass, detail='') => results.push(`${pass?'PASS':'FAIL'} ${name}${detail?` — ${detail}`:''}`);
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const waitFor = async (fn, timeout=26000) => { const start=performance.now(); while(performance.now()-start<timeout){if(fn())return true;await wait(30)} return false; };
+  const api = window.EveristeNoirSwarm;
+  const events=[];
+  window.addEventListener('everiste:swarm:textcolor', e => events.push(e.detail));
+  const initialHeadlineColor = getComputedStyle(document.getElementById('headline')).color;
+  const initialRefreshCount = api?.metrics.refreshCount ?? -1;
+  (async () => {
+    check('runtime API', !!api);
+    check('version', api?.version === '5.6.0', api?.version || 'missing');
+    const stageSeen = await waitFor(() => api.agents.some(agent => ['selecting-text','opening-palette','previewing-color','applying-color'].includes(agent.editStage)), 16000);
+    check('agent visibly selects and previews text colors', stageSeen, api.agents.map(a=>a.editStage).join(','));
+    const paletteSeen = await waitFor(() => api.taskStates.some(task => task.colorReview?.options?.length >= 3), 6000);
+    check('color review exposes palette options', paletteSeen);
+    const completed = await waitFor(() => api.state === 'ambient' && api.completedCount === api.taskCount, 50000);
+    check('build completes', completed, `${api.completedCount}/${api.taskCount}`);
+    const textTasks = api.taskStates.filter(task => task.kind === 'text' && task.state === 'done');
+    check('every completed text task reaches a color decision', textTasks.length>0 && textTasks.every(task => task.colorReview?.applied), `${textTasks.filter(t=>t.colorReview?.applied).length}/${textTasks.length}`);
+    check('candidate colors are contrast scored', textTasks.every(task => task.colorReview && Number.isFinite(task.colorReview.contrastBefore) && Number.isFinite(task.colorReview.contrastAfter)));
+    const headlineReview = textTasks.find(task => task.id === 'color-headline')?.colorReview;
+    check('chosen headline color improves contrast', !!headlineReview && headlineReview.contrastAfter > headlineReview.contrastBefore, headlineReview ? `${headlineReview.contrastBefore.toFixed(2)}:1 → ${headlineReview.contrastAfter.toFixed(2)}:1` : 'missing review');
+    const finalHeadlineColor = getComputedStyle(document.getElementById('headline')).color;
+    check('chosen text color is committed to the live DOM', finalHeadlineColor !== initialHeadlineColor, `${initialHeadlineColor} → ${finalHeadlineColor}`);
+    const refreshedAfterReview = api.metrics.refreshCount;
+    await wait(250);
+    check('color style attributes do not trigger blueprint refresh', api.metrics.refreshCount === refreshedAfterReview, `${refreshedAfterReview} → ${api.metrics.refreshCount}`);
+    check('text color event emitted', events.length > 0, `${events.length} events`);
+    check('at least one agent applied a non-original color', events.some(event => event.changed));
+    api.destroy();
+    check('destroy removes temporary color stylesheet', !document.querySelector('style[data-everiste-swarm-style="text-color-review"]'));
+    check('destroy restores the original text color', getComputedStyle(document.getElementById('headline')).color === initialHeadlineColor, getComputedStyle(document.getElementById('headline')).color);
+    check('destroy restores custom color marker', !document.querySelector('[data-everiste-swarm-colors]'));
+    document.getElementById('site').style.visibility='visible';
+    document.getElementById('site').style.pointerEvents='auto';
+    document.getElementById('report')?.remove();
+    const report=document.createElement('pre'); report.id='report'; report.textContent=results.join('\n'); document.body.append(report);
+    window.__COLOR_RESULTS__=results;
+    document.title=results.every(line=>line.startsWith('PASS'))?'PASS — text color review':'FAIL — text color review';
+  })().catch(error => { window.__COLOR_RESULTS__=[`FAIL uncaught ${error.stack||error}`]; document.title='FAIL — text color review'; });
+})();
+</script>
+</body>
+</html>

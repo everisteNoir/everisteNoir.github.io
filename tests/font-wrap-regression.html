@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EveristeNoir v5.7.0 — Font-wrap preservation fixture</title>
+<style>
+@font-face{font-family:"Noir Wide";src:local("DejaVu Sans Mono");font-style:normal;font-weight:400;font-display:block}
+@font-face{font-family:"Noir Narrow";src:local("Noto Sans Display ExtraCondensed");font-style:normal;font-weight:400;font-display:block}
+*{box-sizing:border-box}html,body{margin:0;background:#11110f;color:#eee;font:16px Arial,sans-serif}
+[data-site-shell]{width:900px;max-width:calc(100% - 40px);margin:40px auto;padding:20px 0 100px}
+.card{margin:30px 0;padding:18px;border:1px solid #555}
+#wide-orphan{display:block;width:292px;max-width:292px;margin:0 auto;font-family:"Noir Wide",monospace;font-size:24px;line-height:1.32;font-weight:400;letter-spacing:0;overflow-wrap:normal;word-break:normal}
+#narrow-reflow{display:block;width:520px;max-width:520px;margin:0 auto;font-family:"Noir Narrow",sans-serif;font-size:24px;line-height:1.32;font-weight:400;letter-spacing:0;overflow-wrap:normal;word-break:normal}
+#fixture-report{font:12px/1.6 ui-monospace,monospace;color:#a9b9a8;white-space:pre-wrap}
+html.swarm-building [data-site-shell]{visibility:hidden!important;opacity:1!important;pointer-events:none!important;transition:none!important}
+@media(max-width:600px){#wide-orphan,#narrow-reflow{max-width:100%}}
+</style>
+</head>
+<body>
+<main data-site-shell>
+  <p>FONT WRAP REGRESSION / ORIGINAL LINE RHYTHM</p>
+  <section class="card"><h1 id="wide-orphan" data-layer="wide-orphan" data-cs="type">A carefully measured typographic composition should preserve the rhythm of its original wrapping even when the replacement typeface changes the width of every line I</h1></section>
+  <section class="card"><h2 id="narrow-reflow" data-layer="narrow-reflow" data-cs="type">A carefully measured typographic composition should preserve the rhythm of its original wrapping even when the replacement typeface changes the width of every line I</h2></section>
+  <p>Both samples capture the Arial baseline. The wide face must expand to remove a one-letter orphan; the condensed face must narrow to restore the original number of lines.</p>
+  <pre id="fixture-report">Waiting for both replacement fonts…</pre>
+</main>
+<script>
+window.EveristeNoirSwarmConfig={root:"[data-site-shell]",workers:2,maxWorkers:3,maxTasks:100,maxDiscoveryNodes:4000,trigger:1.1,speed:3,idleFps:48,showHud:false,showGuides:true,continuousIdle:true,workerBudgetMs:9.5,glowIntensity:.18};
+</script>
+<script src="../js/swarm-rebuild.js"></script>
+<script>
+(()=>{
+ const report=document.getElementById('fixture-report');
+ const lineStats=(id)=>{const el=document.getElementById(id),node=el?.firstChild;if(!node)return null;const rows=new Map();for(let i=0;i<node.length;i++){const range=document.createRange();range.setStart(node,i);range.setEnd(node,i+1);const rect=range.getBoundingClientRect();if(!rect.width||!rect.height||/\s/u.test(node.data[i]))continue;const y=Math.round(rect.top);if(!rows.has(y))rows.set(y,[]);rows.get(y).push(node.data[i]);}const lines=[...rows.values()];return {width:Number(el.getBoundingClientRect().width.toFixed(2)),lines:lines.length,singleLetter:lines.filter(row=>(row.join('').match(/[\p{L}\p{N}]/gu)||[]).length===1).length};};
+ const tick=()=>{const api=window.EveristeNoirSwarm;if(!api){requestAnimationFrame(tick);return}const wide=api.taskStates.find(task=>task.id==='wide-orphan'),narrow=api.taskStates.find(task=>task.id==='narrow-reflow');if(wide?.fontApplied&&narrow?.fontApplied){const a=lineStats('wide-orphan'),b=lineStats('narrow-reflow');report.textContent=[`Wide face: ${wide.fontWrapFit?.mode||'unchanged'}; ${a.lines} lines; ${a.singleLetter} single-letter lines; width ${a.width}px`,`Narrow face: ${narrow.fontWrapFit?.mode||'unchanged'}; ${b.lines} lines; ${b.singleLetter} single-letter lines; width ${b.width}px`,`Active wrap adjustments: ${api.fontWrapFitCount}`,`Engine: ${api.version}`].join('\n');report.dataset.status='complete';return}requestAnimationFrame(tick)};requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

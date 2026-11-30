@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EveristeNoir v5.7 white-first semantic emphasis regression</title>
+<script>
+window.EveristeNoirSwarmConfig = {
+  root: '#site', workers: 3, maxWorkers: 4, maxTasks: 80,
+  speed: 3.2, trigger: 1.15, idleFps: 48, showHud: false, showGuides: true,
+  textColorPalette: ['#9b3d32','#486f93','#b6a58a','#e7e2d8'],
+  buildTextColor: '#FFFFFF', maxAccentPhrasesPerTask: 3
+};
+</script>
+<style>
+:root { --paper:#11110f; --ink:#ffffff; --muted:#d0d0d0; --accent:#b6a58a; --serif:Georgia,serif; --sans:Arial,sans-serif; --mono:monospace; }
+* { box-sizing:border-box }
+html,body { margin:0; min-height:100%; background:#11110f; color:#fff; font-family:Arial,sans-serif }
+#site { max-width:780px; margin:50px auto; padding:30px 42px 80px; background:#11110f; }
+h1 { max-width:680px; color:#fff; font:600 48px/1.15 Georgia,serif; }
+h1 em { color:#b6a58a; font-style:italic; }
+p { max-width:680px; color:#fff; font:400 18px/1.65 Arial,sans-serif; }
+strong { color:inherit; font-weight:700 }
+.accent-word { color:#9b3d32 }
+#plain { color:#fff }
+html.swarm-building #site { visibility:hidden!important; pointer-events:none!important }
+</style>
+</head>
+<body>
+<main id="site" data-site-shell>
+  <div class="eyebrow" data-layer="eyebrow">COMPOSITION / TYPOGRAPHY REVIEW</div>
+  <h1 data-layer="headline" id="headline">A quiet pursuit of <em id="structure">structure</em> and <strong id="clarity">clarity</strong>.</h1>
+  <p data-layer="plain" id="plain">Every ordinary word in this paragraph must remain white. Bold words without a dedicated accent color should not become color-review targets.</p>
+  <p data-layer="accent-copy" id="accent-copy">A thoughtful design values <span class="accent-word" id="precision">precision</span> and <span class="accent-word" id="care">care</span>, but it does not paint every neighboring word with the same color.</p>
+  <p data-layer="explicit-copy" id="explicit-copy">An explicitly marked <span data-swarm-emphasis id="explicit-accent">important phrase</span> starts white and receives accent only after review.</p>
+  <p data-layer="multi-copy" id="multi-copy">We value <em class="accent-word" id="multi-phrase"><span>deliberate </span><strong>contrast</strong></em> across the page.</p>
+</main>
+<script src="../js/swarm-rebuild.js"></script>
+<script>
+(() => {
+  const results=[];
+  const check=(name,pass,detail='')=>results.push(`${pass?'PASS':'FAIL'} ${name}${detail?` — ${detail}`:''}`);
+  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  const waitFor=async(fn,timeout=50000)=>{const start=performance.now();while(performance.now()-start<timeout){if(fn())return true;await wait(30)}return false};
+  (async()=>{
+    const api=window.EveristeNoirSwarm;
+    check('runtime API',!!api);
+    check('version',api?.version==='5.7.0',api?.version||'missing');
+    check('white-first semantic-only policy',api?.textColorPolicy==='white-base-semantic-phrases-only',api?.textColorPolicy||'missing');
+    const phraseFound=await waitFor(()=>api.taskStates.some(t=>t.id==='headline' && t.colorReviews?.length>0),15000);
+    const headline=api.taskStates.find(t=>t.id==='headline');
+    check('special inline phrase discovered',phraseFound,JSON.stringify(headline?.colorReviews||[]));
+    check('only authored accent phrase selected',headline?.colorReviews?.length===1 && headline.colorReviews[0].targetText==='structure',JSON.stringify(headline?.colorReviews||[]));
+    check('readable authored accent is preserved',headline?.colorReviews?.[0]?.preserved===true && headline.colorReviews[0].bestColor===headline.colorReviews[0].baseColor,JSON.stringify(headline?.colorReviews?.[0]||null));
+    const plain=api.taskStates.find(t=>t.id==='plain');
+    check('plain paragraph has no color review',!!plain && (plain.colorReviews||[]).length===0,JSON.stringify(plain?.colorReviews||[]));
+    const normalBold=api.taskStates.find(t=>t.id==='headline');
+    check('same-color strong text is not selected',!(normalBold?.colorReviews||[]).some(r=>/clarity/.test(r.targetText||'')));
+    const accentCopy=api.taskStates.find(t=>t.id==='accent-copy');
+    check('two independent emphasis phrases found',accentCopy?.colorReviews?.length===2 && accentCopy.colorReviews[0].targetText==='precision' && accentCopy.colorReviews[1].targetText==='care',JSON.stringify(accentCopy?.colorReviews||[]));
+    check('low-contrast authored accents are improved',accentCopy?.colorReviews?.every(r=>r.contrastAfter>r.contrastBefore && !r.preserved),JSON.stringify(accentCopy?.colorReviews||[]));
+    await waitFor(()=>api.taskStates.some(t=>t.id==='multi-copy' && t.colorReviews?.length>0),12000);
+    const multi=api.taskStates.find(t=>t.id==='multi-copy');
+    check('multi-node emphasis remains one phrase',multi?.colorReviews?.length===1 && multi.colorReviews[0].targetText==='deliberate contrast',JSON.stringify(multi?.colorReviews||[]));
+    await waitFor(()=>api.taskStates.some(t=>t.id==='explicit-copy' && t.colorReviews?.length>0),12000);
+    const explicit=api.taskStates.find(t=>t.id==='explicit-copy');
+    check('explicit white phrase is selected for emphasis',explicit?.colorReviews?.length===1 && explicit.colorReviews[0].targetText==='important phrase',JSON.stringify(explicit?.colorReviews||[]));
+    check('explicit marker metadata is exposed',explicit?.colorReviews?.[0]?.explicit===true && explicit.colorReviews[0].forceAccent===true,JSON.stringify(explicit?.colorReviews?.[0]||null));
+    check('explicit emphasis chooses a non-white accent',!!explicit?.colorReviews?.[0]?.bestColor && !/^(#fff(?:fff)?|rgb\(255, 255, 255\))$/i.test(explicit.colorReviews[0].bestColor),explicit?.colorReviews?.[0]?.bestColor||'missing');
+    const completed=await waitFor(()=>api.state==='ambient'&&api.completedCount===api.taskCount,65000);
+    check('engine completes',completed,`${api.completedCount}/${api.taskCount}`);
+    const highlights=[...CSS.highlights.keys()].filter(name=>name.startsWith('everisteNoirAccent'));
+    const highlightedText=highlights.map(name=>[...CSS.highlights.get(name)].map(h=>h.toString()).join(''));
+    check('only five phrase-level highlights committed',highlights.length===5,`${highlights.length}: ${highlightedText.join(' | ')}`);
+    check('highlight ranges contain only intended phrases', ['structure','precision','care','deliberate contrast','important phrase'].every(w=>highlightedText.includes(w)),highlightedText.join(' | '));
+    check('explicit phrase parent remains white',getComputedStyle(document.getElementById('explicit-copy')).color==='rgb(255, 255, 255)',getComputedStyle(document.getElementById('explicit-copy')).color);
+    check('no broad parent color marker',!document.querySelector('[data-everiste-swarm-colors]'));
+    check('default parent text remains white',getComputedStyle(document.getElementById('plain')).color==='rgb(255, 255, 255)',getComputedStyle(document.getElementById('plain')).color);
+    check('original author accent remains on em',getComputedStyle(document.getElementById('structure')).color==='rgb(182, 165, 138)',getComputedStyle(document.getElementById('structure')).color);
+    const events=[]; // event count is covered by CSS highlight objects and API summaries above
+    api.destroy();
+    check('destroy clears only engine highlights',[...CSS.highlights.keys()].filter(n=>n.startsWith('everisteNoirAccent')).length===0);
+    check('destroy removes review stylesheet',!document.querySelector('style[data-everiste-swarm-style="text-color-review"]'));
+    document.getElementById('site').style.visibility='visible';
+    const report=document.createElement('pre');report.id='report';report.textContent=results.join('\n');document.body.append(report);
+    window.__RESULTS__=results;document.title=results.every(x=>x.startsWith('PASS'))?'PASS — v5.7 white-first semantic emphasis':'FAIL — v5.7 white-first semantic emphasis';
+  })().catch(e=>{window.__RESULTS__=[`FAIL uncaught ${e.stack||e}`];document.title='FAIL — exception'});
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,6466 @@
+/*
+ * EVERISTENOIR — DOM-aware geometric swarm builder
+ *
+ * Original implementation based on public descriptions and observed behavior
+ * of self-building-page projects. No source code, cursor artwork, or assets are
+ * copied from those projects.
+ *
+ * Architecture:
+ *   DOM snapshot -> visible-viewport task frontier -> worker pool
+ *   -> Word-like typing / delayed formatting -> per-layer DOM morph.
+ *
+ * data-swarm is an optional hint. New semantic HTML and ordinary styled
+ * components are discovered automatically.
+ */
+(() => {
+  'use strict';
+
+  const html = document.documentElement;
+  const smallViewport = !!window.matchMedia?.('(max-width: 700px)')?.matches;
+  const config = Object.assign({
+    root: '[data-site-shell], main, body',
+    workers: smallViewport ? 4 : 6,
+    maxWorkers: smallViewport ? 7 : 12,
+    maxTasks: 5000,
+    trigger: 0.88,
+    speed: 1.45,
+    idleFps: 48,
+    workerBudgetMs: 9.5,
+    showHud: true,
+    showGuides: true,
+    continuousIdle: true,
+    version: '5.8.2',
+    typingFontFamily: 'Arial, sans-serif',
+    typingSpeed: 2.35,
+    agentSpeed: 1.58,
+    maxDpr: 1.75,
+    agentCursors: 3,
+    buildPolicy: 'visible-viewport-only',
+    buildViewportMargin: 0.035,
+    initialViewportMorphMs: 360,
+    taskMorphMs: 190
+  }, window.EveristeNoirSwarmConfig || {});
+
+  function resolveRoot(value) {
+    if (value && typeof value !== 'string') return value;
+    if (typeof value === 'string') {
+      // A selector list passed to querySelector() is resolved by document order,
+      // which can accidentally choose BODY before a preferred inner shell.
+      // Treat comma-separated selectors as an explicit priority list instead.
+      for (const selector of value.split(',').map((part) => part.trim()).filter(Boolean)) {
+        try { const match = document.querySelector(selector); if (match) return match; } catch (_) {}
+      }
+    }
+    return document.querySelector('[data-site-shell]') || document.querySelector('main') || document.body;
+  }
+  const root = resolveRoot(config.root);
+  if (!root || !document.body) {
+    html.classList.remove('swarm-building');
+    return;
+  }
+
+  const clamp = (n, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, n));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const easeOut = (t) => 1 - Math.pow(1 - clamp(t), 3.2);
+  const smooth = (t) => { t = clamp(t); return t * t * (3 - 2 * t); };
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const now = () => performance.now();
+  const round = Math.round;
+  function phaseName() {
+    if (destroyed) return 'destroyed';
+    if (paused) return 'paused';
+    if (finishing) return 'settling';
+    if (revealing) return 'revealing';
+    if (ambientMode) return 'ambient';
+    return 'running';
+  }
+  function emitEvent(name, detail = {}) {
+    const payload = Object.freeze({
+      name, state: phaseName(), timestamp: now(),
+      taskCount: tasks.length, completedCount: completed,
+      activeCount, workerCount: workers.length, ...detail
+    });
+    try { window.dispatchEvent(new CustomEvent(`everiste:swarm:${name}`, { detail: payload })); } catch (_) {}
+    const listeners = eventHandlers.get(name);
+    if (listeners) for (const listener of [...listeners]) {
+      try { listener(payload); } catch (error) { console.error('[everisteNoir] event listener failed:', error); }
+    }
+    return payload;
+  }
+  function syncPhase(reason = '') {
+    const next = phaseName();
+    if (next === lastReportedPhase) return;
+    const previous = lastReportedPhase;
+    lastReportedPhase = next;
+    emitEvent('phasechange', { previous, phase: next, reason });
+  }
+  function ensureLayerVisibilityStyle() {
+    if (layerVisibilityStyle?.isConnected) return layerVisibilityStyle;
+    layerVisibilityStyle = document.getElementById('noir-swarm-layer-visibility');
+    if (!layerVisibilityStyle) {
+      layerVisibilityStyle = document.createElement('style');
+      layerVisibilityStyle.id = 'noir-swarm-layer-visibility';
+      layerVisibilityStyle.textContent = `
+        [data-everiste-swarm-layer-hidden="true"] { visibility: hidden !important; pointer-events: none !important; }
+        [data-everiste-swarm-frame-hidden="true"] {
+          background-color: transparent !important; background-image: none !important;
+          box-shadow: none !important; outline-color: transparent !important;
+          border-color: transparent !important;
+        }
+      `;
+      document.head.append(layerVisibilityStyle);
+    }
+    return layerVisibilityStyle;
+  }
+
+  function setTaskLayerHidden(task, hidden) {
+    if (!task?.el?.setAttribute || !livePageExposed || !incrementalBuildMode) return;
+    if (task.kind === 'frame') {
+      if (hidden) { ensureLayerVisibilityStyle(); task.el.setAttribute('data-everiste-swarm-frame-hidden', 'true'); }
+      else task.el.removeAttribute('data-everiste-swarm-frame-hidden');
+    } else {
+      if (hidden) { ensureLayerVisibilityStyle(); task.el.setAttribute('data-everiste-swarm-layer-hidden', 'true'); }
+      else task.el.removeAttribute('data-everiste-swarm-layer-hidden');
+    }
+    task.layerHiddenByEngine = !!hidden;
+  }
+
+  function clearTaskLayerHidden(task) {
+    if (!task?.el?.removeAttribute) return;
+    task.el.removeAttribute('data-everiste-swarm-layer-hidden');
+    task.el.removeAttribute('data-everiste-swarm-frame-hidden');
+    task.layerHiddenByEngine = false;
+  }
+
+  // Once the first viewport is exposed, every unfinished layer stays masked
+  // until it enters the viewport and its own worker completes it. This prevents
+  // off-screen sections from appearing fully designed before the visitor sees
+  // an agent reconstruct them. The root itself is never masked.
+  function hideUnfinishedTaskLayers(visibleOnly = false) {
+    if (!livePageExposed || !incrementalBuildMode) return 0;
+    const source = visibleOnly ? visiblePaintTasks : tasks;
+    let hidden = 0;
+    for (const task of source) {
+      if (!task || task.el === root || task.state === 'done') continue;
+      setTaskLayerHidden(task, true);
+      hidden++;
+    }
+    return hidden;
+  }
+
+  function taskInBuildViewport(task, margin = BUILD_VIEWPORT_MARGIN) {
+    const r = task?.docRect;
+    if (!r) return false;
+    const mx = vw * margin;
+    const my = vh * margin;
+    const view = { x: scrollX - mx, y: scrollY - my, w: vw + mx * 2, h: vh + my * 2 };
+    let intersects = r.x + r.w >= view.x && r.x <= view.x + view.w
+      && r.y + r.h >= view.y && r.y <= view.y + view.h;
+    if (!intersects) return false;
+    const clip = task.clipRect;
+    if (clip) {
+      const cx = Math.max(view.x, clip.x), cy = Math.max(view.y, clip.y);
+      const cr = Math.min(view.x + view.w, clip.x + clip.w), cb = Math.min(view.y + view.h, clip.y + clip.h);
+      if (cr <= cx || cb <= cy) return false;
+      intersects = r.x + r.w >= cx && r.x <= cr && r.y + r.h >= cy && r.y <= cb;
+    }
+    return intersects;
+  }
+
+  function captureCurrentBlueprint(t) {
+    if (!finishSnapshotCanvas || !finishSnapshotCtx || !canvas) return false;
+    finishSnapshotCanvas.width = canvas.width;
+    finishSnapshotCanvas.height = canvas.height;
+    finishSnapshotCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    finishSnapshotCtx.clearRect(0, 0, vw, vh);
+    const liveContext = ctx;
+    ctx = finishSnapshotCtx;
+    try {
+      renderBlueprint(t, { drawWorkers: false, drawSparks: false, drawActions: false, staticOnly: true });
+      finishSnapshotValid = true;
+      return true;
+    } catch (_) { finishSnapshotValid = false; return false; }
+    finally { ctx = liveContext; }
+  }
+
+  function exposeInitialViewport(t = now()) {
+    if (livePageExposed || destroyed) return false;
+    const visible = tasks.filter((task) => taskInBuildViewport(task, .015));
+    if (!visible.length || visible.some((task) => task.state !== 'done')) return false;
+    if (activeCount > 0) return false;
+    captureCurrentBlueprint(t);
+    setBuildingState(false);
+    livePageExposed = true;
+    incrementalBuildMode = true;
+    // The current viewport has been built; keep every unseen/pending layer
+    // masked until its own viewport turn. This is the key viewport-only rule.
+    hideUnfinishedTaskLayers(false);
+    initialViewportMorph = { startedAt: t, duration: INITIAL_MORPH_MS };
+    initialViewportExposedAt = t;
+    initialViewportTaskCount = visible.length;
+    queueDirty = true;
+    syncPhase('initial-viewport-exposed');
+    emitEvent('viewportreveal', { taskCount: visible.length, morphDuration: INITIAL_MORPH_MS, scrollY });
+    return true;
+  }
+
+  function setBuildingState(building) {
+    // Hide the real page only for the first reconstruction. Opacity on a large
+    // page forces an expensive full-page compositor layer and made the reveal
+    // look like a reload on some GPUs. Visibility preserves layout without
+    // asking the compositor to animate every pixel of the document.
+    if (building && !livePageExposed) {
+      html.classList.add('swarm-building');
+      // A dedicated root marker is deliberately excluded from the observer's
+      // attribute filter. Mutating root.style here used to make our own
+      // visibility toggle look like site content and schedule a new rebuild.
+      if (!rootVisibilityRule && document.head) {
+        rootVisibilityRule = document.getElementById('noir-swarm-root-visibility');
+        if (!rootVisibilityRule) {
+          rootVisibilityRule = document.createElement('style');
+          rootVisibilityRule.id = 'noir-swarm-root-visibility';
+          rootVisibilityRule.textContent = '[data-everiste-swarm-hidden="true"]{visibility:hidden!important;pointer-events:none!important}';
+          document.head.append(rootVisibilityRule);
+        }
+      }
+      root.setAttribute('data-everiste-swarm-hidden', 'true');
+    } else if (!building) {
+      html.classList.remove('swarm-building');
+      root.removeAttribute('data-everiste-swarm-hidden');
+      livePageExposed = true;
+    }
+    if (root?.setAttribute) {
+      if (building) root.setAttribute('aria-busy', 'true');
+      else if (originalAriaBusy === null) root.removeAttribute('aria-busy');
+      else root.setAttribute('aria-busy', originalAriaBusy);
+    }
+  }
+  const rootStyle = getComputedStyle(document.documentElement);
+  const cssVar = (name, fallback) => rootStyle.getPropertyValue(name).trim() || fallback;
+  const swarmHint = (el) => el?.getAttribute?.('data-swarm') || '';
+  const buildHint = (el) => el?.getAttribute?.('data-cs') || '';
+  const BUILD_TEXT_COLOR = (typeof config.buildTextColor === 'string' && /^#[0-9a-f]{6}$/i.test(config.buildTextColor)) ? config.buildTextColor : '#FFFFFF';
+  let pageTypoAssigned = false;
+  const TEXT_EMPHASIS_DISTANCE = clamp(Number(config.textEmphasisColorDistance) || .075, .025, .35);
+  const palette = {
+    paper: cssVar('--paper', '#11110f'),
+    ink: cssVar('--ink', '#e9e5dc'),
+    muted: cssVar('--muted', '#928f87'),
+    line: cssVar('--line', '#35342f'),
+    accent: cssVar('--accent', '#b6a58a'),
+    guide: '#c56f64',
+    selection: '#9b91cf',
+    placeholder: '#292823'
+  };
+
+  const FONT_HINTS = {
+    serif: cssVar('--serif', '"Cormorant Garamond", Georgia, serif'),
+    sans: cssVar('--sans', 'Manrope, Arial, sans-serif'),
+    mono: cssVar('--mono', '"IBM Plex Mono", monospace')
+  };
+  const TEXT_SELECTOR = [
+    'h1','h2','h3','h4','h5','h6','p','a','button','label','li',
+    'blockquote','figcaption','summary','dt','dd','th','td','legend',
+    'caption','pre','address','small','time','mark','code','strong','em','b','i','cite','q','abbr','samp','output'
+  ].join(',');
+  const BLOCK_TEXT_TAGS = new Set([
+    'H1','H2','H3','H4','H5','H6','P','LI','BLOCKQUOTE','FIGCAPTION',
+    'SUMMARY','DT','DD','TH','TD','LEGEND','CAPTION','PRE','ADDRESS'
+  ]);
+  const INLINE_TEXT_TAGS = new Set(['A','SMALL','TIME','MARK','CODE','STRONG','EM','B','I','CITE','Q','ABBR','SAMP','OUTPUT']);
+  const FRAME_TAGS = new Set(['HEADER','NAV','SECTION','ARTICLE','ASIDE','FOOTER','FORM','FIGURE']);
+  const MEDIA_TAGS = new Set(['IMG','SVG','VIDEO','CANVAS','IFRAME']);
+  const CONTROL_TAGS = new Set(['INPUT','TEXTAREA','SELECT','PROGRESS','METER']);
+  const IGNORE_SELECTOR = 'script,style,noscript,template,[data-swarm-ignore],[data-cs-ignore],[data-swarm="ignore"],[data-cs="skip"],[hidden],.sr-only,.visually-hidden';
+  const MAX_TASKS = clamp(Number(config.maxTasks) || 5000, 64, 8000);
+  const MAX_DISCOVERY_NODES = clamp(Number(config.maxDiscoveryNodes) || 60000, 1000, 100000);
+  const MAX_DOCUMENT_HEIGHT = 40000; // Used to classify long-page scheduling bands.
+  const MAX_ASSIGNMENT_CANDIDATES = 96;
+  const LOOKAHEAD_MIN = 120;
+  const VIEWPORT_TRIGGER = clamp(Number(config.trigger) || 1.0, 0.75, 1.08);
+  const BUILD_VIEWPORT_MARGIN = clamp(Number(config.buildViewportMargin) || .035, 0, .12);
+  const INITIAL_MORPH_MS = clamp(Number(config.initialViewportMorphMs) || 360, 180, 800);
+  const TASK_MORPH_MS = clamp(Number(config.taskMorphMs) || 190, 90, 420);
+  const BASE_WORKERS = clamp(Number(config.workers) || 6, 2, 12);
+  const MAX_WORKERS = clamp(Number(config.maxWorkers) || 12, BASE_WORKERS, 16);
+  const AGENT_SPEED_MULTIPLIER = clamp(Number(config.agentSpeed) || 1.58, .8, 2.2);
+
+  let vw = innerWidth;
+  let vh = innerHeight;
+  let dpr = Math.min(devicePixelRatio || 1, 2);
+  let canvas = null;
+  let ctx = null;
+  let overlayHost = null;
+  let overlayShadow = null;
+  let typingLayer = null;
+  let typingCss = null;
+  let raf = 0;
+  let lastFrame = now();
+  let lastScroll = scrollY;
+  let lastScrollX = scrollX;
+  let lastScrollAt = now();
+  let lastDiscoveryBand = Math.floor(scrollY / Math.max(900, innerHeight * .85));
+  // A page band is indexed once. Repeated wheel/trackpad events inside the same
+  // band must never rebuild the task graph. Previously that happened on every
+  // band transition and caused completed layers to blink or re-enter the queue.
+  const discoveredBands = new Set([lastDiscoveryBand]);
+  let scrollVelocity = 0;
+  let scrollDirection = 1;
+  let frontier = scrollY + vh * VIEWPORT_TRIGGER + LOOKAHEAD_MIN;
+  let tempo = 1;
+  let speedMultiplier = clamp(Number(config.speed) || 1, .5, 4);
+  let tasks = [];
+  let paintTasks = [];
+  let visiblePaintTasks = [];
+  let paintBands = new Map();
+  let stickyPaintTasks = [];
+  let paintBandHeight = Math.max(900, innerHeight * 1.7);
+  let visibleCandidateCount = 0;
+  let visibleCache = { x: NaN, y: NaN, w: 0, h: 0 };
+  let availableQueue = [];
+  let queueDirty = true;
+  let taskIndex = new Map();
+  let queryRootsCache = null;
+  const queryElementCache = new Map(); // scope -> { items: append-only element list, members: live membership set }
+  const pendingDiscoveryElements = new Set(); // newly inserted off-window nodes get one priority discovery pass
+  const indexedRootSet = new Set();
+  let indexedDiscoveryNodes = 0;
+  let workers = [];
+  let completed = 0;
+  let activeCount = 0;
+  let finished = false;
+  let finishing = false;
+  let revealing = false;
+  let revealStartedAt = 0;
+  let livePageExposed = false;
+  let incrementalBuildMode = false;
+  let finishSnapshotValid = false;
+  let finishSnapshotCanvas = null;
+  let finishSnapshotCtx = null;
+  let glowSpriteCache = new Map();
+  let rootVisibilityRule = null;
+  let layerVisibilityStyle = null;
+  let initialViewportMorph = null;
+  let initialViewportExposedAt = 0;
+  let initialViewportTaskCount = 0;
+  let typoTaskCount = 0;
+  // Font-fit overrides are scoped to text tasks and applied through a dedicated
+  // stylesheet. This avoids mutating author inline styles or triggering the
+  // content MutationObserver when a font changes its line wrapping.
+  let fontWrapStyleElement = null;
+  let fontWrapStyleSheet = null;
+  let fontWrapRuleCounter = 0;
+  let fontWrapFitCount = 0;
+  const fontWrapFitEntries = new Map();
+  // Text-color edits are committed through a scoped stylesheet rather than
+  // inline styles. Original computed colors are retained so task signatures
+  // and font metrics remain stable across incremental graph refreshes.
+  let textColorStyleElement = null;
+  let textColorStyleSheet = null;
+  let textColorRuleCounter = 0;
+  const textColorEntries = new Map();
+  const textColorElementStates = new WeakMap();
+  const textColorTouchedElements = new Set();
+  const textColorOriginals = new WeakMap();
+  let textColorAppliedCount = 0;
+  let textColorPreservedCount = 0;
+  let textColorReviewCount = 0;
+  let sharedTextPalette = null;
+  const GLOW_INTENSITY = clamp(config.glowIntensity == null ? .18 : Number(config.glowIntensity), .04, .45);
+  const revealDuration = clamp(Number(config.revealDurationMs) || 680, 420, 1200);
+  let ambientMode = false;
+  let ambientStartedAt = 0;
+  let ambientMotes = [];
+  let ambientCenter = { x: scrollX + vw - 42, y: scrollY + vh - 48 };
+  let finishStartedAt = 0;
+  let finishDuration = 2240;
+  let finishSparks = [];
+  let finishRevealTimer = 0;
+  let finishCooldownUntil = 0;
+  let studioStartedAt = now();
+  let destroyed = false;
+  let mutationTimer = 0;
+  let isRefreshing = false;
+  let refreshCount = 0;
+  let lastRefreshMs = 0;
+  let ignoredMutationCount = 0;
+  let coalescedMutationCount = 0;
+  let nestedScrollCount = 0;
+  let geometryMeasureCount = 0;
+  const regionLastStarted = new Map();
+  let taskAncestors = new WeakSet();
+  let engineApi = null;
+  let lastReportedPhase = 'booting';
+  let lastIdlePaintAt = 0;
+  let frameSamples = 0;
+  let frameTimeTotal = 0;
+  let lastFrameCost = 0;
+  let taskStarts = 0;
+  let taskCompletions = 0;
+  let assetObserver = null;
+  const observedLazyAssets = new WeakSet();
+  const eventHandlers = new Map();
+  const originalAriaBusy = root.getAttribute?.('aria-busy');
+  let resizeObserver = null;
+  let mutationObserver = null;
+  const fontPromises = new Map();
+  let fontWarmupPromise = null;
+  const glyphMetricCache = new Map();
+  let lastPaintAt = 0;
+  let paused = false;
+  const normalizeFontName = (name) => String(name || '').replace(/^['"]|['"]$/g, '').trim().toLowerCase();
+  const fontFaceNames = () => [...(document.fonts || [])]
+    .filter((face) => face.status === 'loaded')
+    .map((face) => normalizeFontName(face.family));
+
+  const observedRoots = new WeakSet();
+
+  function ensureCanvas() {
+    if (canvas) return;
+    overlayHost = document.createElement('div');
+    overlayHost.className = 'noir-swarm-overlay-host';
+    Object.assign(overlayHost.style, {
+      position: 'fixed', inset: '0', width: '100vw', height: '100vh',
+      zIndex: '2147483000', pointerEvents: 'none', display: 'block',
+      contain: 'strict', isolation: 'isolate', transform: 'translateZ(0)'
+    });
+    overlayShadow = overlayHost.attachShadow ? overlayHost.attachShadow({ mode: 'open' }) : overlayHost;
+    if (overlayShadow !== overlayHost) {
+      const reset = document.createElement('style');
+      reset.textContent = `
+        :host { all: initial; position: fixed; inset: 0; width: 100vw; height: 100vh;
+          display: block; pointer-events: none; z-index: 2147483000; contain: strict; }
+        canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%;
+          margin: 0; padding: 0; border: 0; max-width: none; max-height: none;
+          pointer-events: none; background: transparent; }
+      `;
+      overlayShadow.append(reset);
+    }
+    canvas = document.createElement('canvas');
+    canvas.className = 'noir-swarm-canvas';
+    canvas.setAttribute('aria-hidden', 'true');
+    Object.assign(canvas.style, {
+      position: 'absolute', inset: '0', width: '100%', height: '100%',
+      zIndex: '1', pointerEvents: 'none', display: 'block', opacity: '1',
+      transition: 'opacity 460ms cubic-bezier(.2,.7,.2,1)', contain: 'strict'
+    });
+    ctx = canvas.getContext('2d', { alpha: true, desynchronized: true });
+    if (!ctx) throw new Error('Canvas 2D context is unavailable');
+    finishSnapshotCanvas = document.createElement('canvas');
+    finishSnapshotCanvas.width = 1; finishSnapshotCanvas.height = 1;
+    finishSnapshotCtx = finishSnapshotCanvas.getContext('2d', { alpha: true, desynchronized: true });
+    typingLayer = document.createElement('div');
+    typingLayer.className = 'noir-swarm-typing-layer';
+    Object.assign(typingLayer.style, {
+      position: 'absolute', inset: '0', zIndex: '2', pointerEvents: 'none',
+      overflow: 'visible', contain: 'layout style'
+    });
+    typingCss = document.createElement('style');
+    typingCss.textContent = `
+      .noir-typing-wrap { position: fixed; left: 0; top: 0; pointer-events: none;
+        overflow: visible; z-index: 2; color: #fff; }
+      .noir-typing-mirror { pointer-events: none !important; }
+      .noir-typing-mirror, .noir-typing-mirror * {
+        color: #fff !important; -webkit-text-fill-color: #fff !important;
+        font-family: var(--noir-typing-font, Arial, sans-serif) !important;
+        font-weight: 400 !important; font-style: normal !important;
+        text-decoration: none !important; text-shadow: none !important;
+        font-variant: normal !important; font-variation-settings: normal !important;
+      }
+      /* Inline zero-width border: caret occupies the real insertion line box. */
+      .noir-typing-caret { display: inline-block !important; box-sizing: content-box !important;
+        width: 0 !important; min-width: 0 !important; max-width: 0 !important;
+        height: .82em !important; padding: 0 !important; margin: 0 0 -.12em -1px !important;
+        border: 0 !important; border-left: 2px solid #fff !important; border-radius: 0 !important;
+        background: transparent !important; color: #fff !important; opacity: 1;
+        vertical-align: baseline !important; line-height: 1 !important;
+        pointer-events: none !important; position: relative !important; z-index: 5 !important;
+        box-shadow: none !important; transform: none !important; }
+      .noir-typing-caret.is-blinking { animation: noir-word-caret-blink 1060ms steps(1, end) infinite !important; }
+      @keyframes noir-word-caret-blink {
+        0%, 49.999% { opacity: 1; }
+        50%, 100% { opacity: 0; }
+      }
+    `;
+    overlayShadow.append(canvas, typingLayer, typingCss);
+    // Keep the renderer outside BODY so a host page that temporarily suppresses
+    // its content during reconstruction cannot hide the reconstruction canvas.
+    // This also prevents BODY opacity from multiplying the overlay's opacity.
+    document.documentElement.append(overlayHost);
+    resizeCanvas();
+  }
+
+  function removeOverlay() {
+    for (const task of tasks || []) destroyTypingMirror(task);
+    if (overlayHost) overlayHost.remove();
+    else if (canvas) canvas.remove();
+    overlayHost = null;
+    overlayShadow = null;
+    typingLayer = null;
+    typingCss = null;
+    canvas = null;
+    ctx = null;
+    finishSnapshotCanvas = null;
+    finishSnapshotCtx = null;
+    finishSnapshotValid = false;
+    glowSpriteCache.clear();
+  }
+
+  function copyComputedTree(sourceRoot, cloneRoot) {
+    const sourceNodes = [sourceRoot, ...sourceRoot.querySelectorAll('*')];
+    const cloneNodes = [cloneRoot, ...cloneRoot.querySelectorAll('*')];
+    const count = Math.min(sourceNodes.length, cloneNodes.length);
+    for (let i = 0; i < count; i++) {
+      const source = sourceNodes[i], clone = cloneNodes[i];
+      if (!(source instanceof Element) || !(clone instanceof Element)) continue;
+      const cs = getComputedStyle(source);
+      const hiddenOnlyForReconstruction = !livePageExposed && !incrementalBuildMode
+        && (root.hasAttribute('data-everiste-swarm-hidden') || html.classList.contains('swarm-building'));
+      const engineMasked = !!source.closest('[data-everiste-swarm-layer-hidden="true"],[data-everiste-swarm-hidden="true"]');
+      const explicitlyHidden = source.style?.getPropertyValue('visibility') === 'hidden'
+        || source.hasAttribute('hidden') || !!source.closest('[hidden],[aria-hidden="true"]');
+      for (let j = 0; j < cs.length; j++) {
+        const property = cs[j];
+        if (/^(animation|transition)(-|$)/.test(property)) continue;
+        let value = cs.getPropertyValue(property);
+        // The source page is intentionally hidden while its blueprint is being
+        // rebuilt. Do not bake that engine-owned visibility:hidden into clones.
+        if (property === 'visibility' && value === 'hidden' && (hiddenOnlyForReconstruction || engineMasked) && !explicitlyHidden) value = 'visible';
+        if (value) clone.style.setProperty(property, value, 'important');
+      }
+      clone.removeAttribute('id');
+      clone.removeAttribute('for');
+      clone.removeAttribute('autofocus');
+      clone.removeAttribute('data-everiste-swarm-hidden');
+      clone.removeAttribute('data-everiste-swarm-layer-hidden');
+      clone.removeAttribute('data-everiste-swarm-frame-hidden');
+      clone.removeAttribute('data-everiste-swarm-handoff');
+      clone.style.setProperty('animation', 'none', 'important');
+      clone.style.setProperty('transition', 'none', 'important');
+      clone.style.setProperty('caret-color', 'transparent', 'important');
+    }
+    return { sourceNodes, cloneNodes };
+  }
+  function mirrorTextNodeMap(task, cloneRoot) {
+    const sourceNodes = [];
+    const cloneNodes = [];
+    const sourceWalker = document.createTreeWalker(task.el, NodeFilter.SHOW_TEXT);
+    const cloneWalker = document.createTreeWalker(cloneRoot, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = sourceWalker.nextNode())) sourceNodes.push(node);
+    while ((node = cloneWalker.nextNode())) cloneNodes.push(node);
+    const map = new Map();
+    for (let i = 0; i < Math.min(sourceNodes.length, cloneNodes.length); i++) map.set(sourceNodes[i], cloneNodes[i]);
+    return { map, cloneNodes };
+  }
+
+  function createTypingMirror(task) {
+    if (task.typingMirror || !typingLayer) return task.typingMirror || null;
+    const rect = task.el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    let clone;
+    try { clone = task.el.cloneNode(true); copyComputedTree(task.el, clone); }
+    catch (_) { return null; }
+    const wrapper = document.createElement('div');
+    wrapper.className = 'noir-typing-wrap';
+    wrapper.style.left = `${rect.left}px`;
+    wrapper.style.top = `${rect.top}px`;
+    wrapper.style.width = `${rect.width}px`;
+    wrapper.style.height = `${rect.height}px`;
+    wrapper.style.setProperty('--noir-typing-font', String(config.typingFontFamily || 'Arial, sans-serif'));
+    clone.classList.add('noir-typing-mirror');
+    clone.style.setProperty('position', 'relative', 'important');
+    clone.style.setProperty('left', 'auto', 'important');
+    clone.style.setProperty('top', 'auto', 'important');
+    clone.style.setProperty('right', 'auto', 'important');
+    clone.style.setProperty('bottom', 'auto', 'important');
+    clone.style.setProperty('margin', '0', 'important');
+    clone.style.setProperty('width', '100%', 'important');
+    clone.style.setProperty('height', 'auto', 'important');
+    clone.style.setProperty('max-width', 'none', 'important');
+    clone.style.setProperty('max-height', 'none', 'important');
+    clone.style.setProperty('transform', 'none', 'important');
+    clone.style.setProperty('background', 'transparent', 'important');
+    clone.style.setProperty('border-color', 'transparent', 'important');
+    clone.style.setProperty('box-shadow', 'none', 'important');
+    clone.style.setProperty('outline', 'none', 'important');
+    const all = [clone, ...clone.querySelectorAll('*')];
+    for (const el of all) {
+      el.style.setProperty('font-family', String(config.typingFontFamily || 'Arial, sans-serif'), 'important');
+      el.style.setProperty('font-weight', '400', 'important');
+      el.style.setProperty('font-style', 'normal', 'important');
+      el.style.setProperty('font-variant', 'normal', 'important');
+      el.style.setProperty('font-variation-settings', 'normal', 'important');
+      el.style.setProperty('text-decoration', 'none', 'important');
+      el.style.setProperty('text-shadow', 'none', 'important');
+      el.style.setProperty('color', '#fff', 'important');
+      el.style.setProperty('-webkit-text-fill-color', '#fff', 'important');
+      el.style.setProperty('caret-color', 'transparent', 'important');
+      el.style.setProperty('animation', 'none', 'important');
+      el.style.setProperty('transition', 'none', 'important');
+      el.style.setProperty('pointer-events', 'none', 'important');
+      if (el.hasAttribute('id')) el.removeAttribute('id');
+      if (el.hasAttribute('for')) el.removeAttribute('for');
+    }
+    wrapper.append(clone);
+    typingLayer.append(wrapper);
+    const { map, cloneNodes } = mirrorTextNodeMap(task, clone);
+    const partsByNode = new Map();
+    task.parts.forEach((part, index) => {
+      const list = partsByNode.get(part.node) || [];
+      list.push({ part, index });
+      partsByNode.set(part.node, list);
+    });
+    // Detach the live href while the agent is typing. The visible link is
+    // committed later by the link-tool action, not present from the first frame.
+    const sourceAnchors = [ ...(task.el.tagName === 'A' ? [task.el] : []), ...task.el.querySelectorAll('a[href]') ];
+    const cloneAnchors = [ ...(clone.tagName === 'A' ? [clone] : []), ...clone.querySelectorAll('a[href]') ];
+    const linkPairs = [];
+    sourceAnchors.forEach((sourceAnchor, index) => {
+      const cloneAnchor = cloneAnchors[index];
+      const href = sourceAnchor.getAttribute('href');
+      if (!cloneAnchor || !href) return;
+      cloneAnchor.removeAttribute('href');
+      cloneAnchor.dataset.noirLinkPending = 'true';
+      linkPairs.push({ source: sourceAnchor, clone: cloneAnchor, href });
+    });
+    task.typingUsedInlineDOM = true;
+    task.typingMirror = {
+      wrapper, clone, map, cloneNodes, partsByNode, linkPairs, caret: null,
+      lastStepIndex: -1, lastVisibleCount: -1, lastCaretBoundary: -1, lastMistake: '',
+      lastInputToken: -1, lastInputAt: now(), lastPositionAt: 0, lastStateKey: '',
+      caretBeforeNode: null, caretAfterNode: null, splitSourceNode: null, splitSourceOffset: -1,
+      caretState: 'typing', ended: false,
+      plainText: task.parts.map((part) => part.text).join('')
+    };
+    return task.typingMirror;
+  }
+
+  function removeTypingHighlight(mirror) {
+    // v5.9.1 reveals text by updating real cloned Text nodes; no highlight mask
+    // is required, so this remains as a harmless compatibility hook.
+    if (!mirror) return;
+  }
+
+  function findMirrorBoundary(task, mirror, boundary) {
+    const parts = task.parts;
+    if (!parts.length) return null;
+    if (boundary <= 0) {
+      const part = parts[0];
+      const node = mirror.map.get(part.node);
+      return node ? { node, offset: part.start } : null;
+    }
+    if (boundary >= parts.length) {
+      const part = parts[parts.length - 1];
+      const node = mirror.map.get(part.node);
+      return node ? { node, offset: part.end } : null;
+    }
+    const part = parts[boundary];
+    const node = mirror.map.get(part.node);
+    return node ? { node, offset: part.start } : null;
+  }
+
+  // Removing an inline caret splits one cloned Text node into two. Join only
+  // those two sibling fragments, keeping the source->clone map stable. Calling
+  // normalize() on the entire mirror can merge unrelated adjacent source text
+  // nodes and shift every subsequent mapping.
+  function removeInlineCaret(mirror) {
+    const caret = mirror?.caret;
+    if (!caret) return;
+    const before = caret.previousSibling;
+    const after = caret.nextSibling;
+    if (before?.nodeType === Node.TEXT_NODE && after?.nodeType === Node.TEXT_NODE) {
+      before.appendData(after.data || '');
+      after.remove();
+    }
+    caret.remove();
+    mirror.caret = null;
+    mirror.caretBeforeNode = null;
+    mirror.caretAfterNode = null;
+    mirror.splitSourceNode = null;
+    mirror.splitSourceOffset = -1;
+  }
+
+  // Resolve a source text offset to the correct half of the cloned Text node
+  // after the inline caret has split that node. This lets fractional caret
+  // motion use the actual Arial mirror's glyph geometry, not source-font metrics.
+  function mirrorTextPoint(mirror, sourceNode, offset, bias = 'start') {
+    const base = mirror?.map?.get(sourceNode);
+    if (!base) return null;
+    if (mirror.splitSourceNode === sourceNode && mirror.caretAfterNode?.isConnected
+      && (offset > mirror.splitSourceOffset || (offset === mirror.splitSourceOffset && bias === 'start'))) {
+      return { node: mirror.caretAfterNode, offset: clamp(offset - mirror.splitSourceOffset, 0, mirror.caretAfterNode.nodeValue?.length || 0) };
+    }
+    return { node: base, offset: clamp(offset, 0, base.nodeValue?.length || 0) };
+  }
+
+  function mirrorPartRect(task, mirror, partIndex) {
+    const part = task.parts?.[partIndex];
+    if (!part) return null;
+    const start = mirrorTextPoint(mirror, part.node, part.start, 'start');
+    const end = mirrorTextPoint(mirror, part.node, part.end, 'end');
+    if (!start || !end) return part.rect || part.fallbackRect || null;
+    try {
+      const range = document.createRange();
+      range.setStart(start.node, start.offset);
+      range.setEnd(end.node, end.offset);
+      const rect = range.getBoundingClientRect();
+      if (rect.width || rect.height) return { x: rect.left, y: rect.top, w: rect.width, h: rect.height };
+    } catch (_) {}
+    return part.rect || part.fallbackRect || null;
+  }
+
+  function updateTypingMirror(task, state, renderTime) {
+    let mirror = task.typingMirror || createTypingMirror(task);
+    if (!mirror) return false;
+    const rect = task.el.getBoundingClientRect();
+    mirror.wrapper.style.left = `${rect.left}px`;
+    mirror.wrapper.style.top = `${rect.top}px`;
+    mirror.wrapper.style.width = `${rect.width}px`;
+    mirror.wrapper.style.height = `${rect.height}px`;
+    mirror.wrapper.style.visibility = task.worker && task.worker.state === 'approach' ? 'hidden' : 'visible';
+
+    const current = state?.current;
+    const visibleCount = clamp(state?.visibleCount ?? 0, 0, task.parts.length);
+    const mistake = state?.mistake || (current?.kind === 'mistake' ? current : null);
+    // The caret is anchored to the actual committed text frontier. It never
+    // races down a separate canvas track ahead of the characters.
+    const caretBoundary = visibleCount;
+    const mistakeKey = mistake ? `${mistake.charIndex}:${mistake.value}` : '';
+    const nextStep = state?.step?.index ?? -1;
+    const nextInputToken = state?.lastInputToken ?? -1;
+
+    const keyActionInFlight = ['insert', 'mistake', 'backspace'].includes(current?.kind);
+    // While a key action is travelling/being pressed, keep the caret fully lit
+    // and continually hold the idle clock. The clock starts only after the
+    // final frame of a key action, when the script enters a genuine pause.
+    if (keyActionInFlight) mirror.lastInputAt = renderTime;
+    if (nextInputToken >= 0 && nextInputToken !== mirror.lastInputToken) {
+      mirror.lastInputAt = renderTime;
+      mirror.lastInputToken = nextInputToken;
+    }
+
+    // A pause can advance the script index without changing the rendered text
+    // or the caret position. Do not tear down/reinsert the inline caret then.
+    const rebuild = mirror.lastVisibleCount !== visibleCount
+      || mirror.lastCaretBoundary !== caretBoundary
+      || mirror.lastMistake !== mistakeKey;
+
+    if (rebuild) {
+      removeTypingHighlight(mirror);
+      removeInlineCaret(mirror);
+
+      // Reveal committed graphemes by writing only their source substring into
+      // each cloned Text node. This is genuine left-to-right character insertion:
+      // untyped glyphs do not exist in the mirror yet (not merely transparent).
+      for (const [sourceNode, cloneNode] of mirror.map) {
+        const sourceValue = sourceNode.nodeValue || '';
+        const nodeParts = mirror.partsByNode.get(sourceNode) || [];
+        let visibleEnd = 0;
+        for (const entry of nodeParts) {
+          if (entry.index >= visibleCount) break;
+          visibleEnd = Math.max(visibleEnd, entry.part.end);
+        }
+        let visibleText = sourceValue.slice(0, visibleEnd);
+        if (mistake && mistake.charIndex < visibleCount) {
+          const wrongPart = task.parts[mistake.charIndex];
+          if (wrongPart?.node === sourceNode) {
+            visibleText = sourceValue.slice(0, wrongPart.start)
+              + (mistake.value || wrongPart.text)
+              + sourceValue.slice(wrongPart.end, visibleEnd);
+          }
+        }
+        if (cloneNode.nodeValue !== visibleText) cloneNode.nodeValue = visibleText;
+      }
+
+      // Place the caret at the end of the text that is already on screen.
+      // The empty inline border belongs to that same line box and wraps naturally.
+      const caretPoint = findMirrorBoundary(task, mirror, caretBoundary);
+      if (caretPoint) {
+        const caret = document.createElement('span');
+        caret.className = 'noir-typing-caret';
+        caret.setAttribute('aria-hidden', 'true');
+        try {
+          const range = document.createRange();
+          range.setStart(caretPoint.node, caretPoint.offset);
+          range.collapse(true);
+          range.insertNode(caret);
+          mirror.caret = caret;
+          mirror.caretBeforeNode = caret.previousSibling?.nodeType === Node.TEXT_NODE ? caret.previousSibling : null;
+          mirror.caretAfterNode = caret.nextSibling?.nodeType === Node.TEXT_NODE ? caret.nextSibling : null;
+          const sourcePart = task.parts[Math.max(0, Math.min(task.parts.length - 1, caretBoundary - 1))];
+          mirror.splitSourceNode = sourcePart?.node || null;
+          mirror.splitSourceOffset = caretPoint.offset;
+        } catch (_) { mirror.caret = null; }
+      }
+      mirror.lastVisibleCount = visibleCount;
+      mirror.lastCaretBoundary = caretBoundary;
+      mirror.lastMistake = mistakeKey;
+    }
+
+    mirror.lastStepIndex = nextStep;
+    if (mirror.caret) {
+      const current = state?.current;
+      const activeKey = ['insert', 'mistake', 'backspace'].includes(current?.kind);
+      const idleFor = Math.max(0, renderTime - mirror.lastInputAt);
+      const caretState = state?.typingPhase === 'caret-lead' || activeKey
+        ? 'typing'
+        : idleFor < TYPE_CARET_IDLE_WAIT_MS ? 'idle-wait' : 'blinking';
+      mirror.caretState = caretState;
+
+      // No free-running fractional transform: the insertion marker stays
+      // attached to the exact DOM text boundary while the next grapheme arrives.
+      mirror.caret.style.transform = 'none';
+      // Typing is solid; only a genuine 500 ms idle starts the hard 530/530 ms blink.
+      mirror.caret.classList.toggle('is-blinking', caretState === 'blinking');
+      if (caretState !== 'blinking') mirror.caret.style.opacity = '1';
+    }
+    return true;
+  }
+
+  function destroyTypingMirror(task) {
+    const mirror = task?.typingMirror;
+    if (!mirror) return;
+    removeTypingHighlight(mirror);
+    mirror.wrapper?.remove();
+    mirror.highlightRule?.remove();
+    task.typingMirror = null;
+  }
+
+  function resizeCanvas() {
+    if (!canvas || !ctx) return;
+    vw = innerWidth;
+    vh = innerHeight;
+    const requestedDpr = Math.min(devicePixelRatio || 1, clamp(Number(config.maxDpr) || 1.75, 1, 2));
+    dpr = requestedDpr;
+    canvas.width = Math.max(1, round(vw * dpr));
+    canvas.height = Math.max(1, round(vh * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (finishSnapshotCanvas && finishSnapshotCtx) {
+      finishSnapshotCanvas.width = canvas.width;
+      finishSnapshotCanvas.height = canvas.height;
+      finishSnapshotCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      finishSnapshotValid = false;
+    }
+    measureTasks(true);
+    rebuildPaintBands();
+    requestRender();
+  }
+
+  function visibleElement(el) {
+    if (!(el instanceof Element) || el === canvas || el.closest(IGNORE_SELECTOR)) return false;
+    if (el.closest('.noir-swarm-canvas, .noir-swarm-overlay-host')) return false;
+    const cs = getComputedStyle(el);
+    const nodeRoot = el.getRootNode?.();
+    const withinEngineRoot = root.contains(el) || openQueryRoots().includes(nodeRoot);
+    const hiddenByEngineRoot = !livePageExposed && !incrementalBuildMode && withinEngineRoot
+      && (root.hasAttribute('data-everiste-swarm-hidden') || html.classList.contains('swarm-building'));
+    const hiddenByEngineLayer = !!el.closest?.('[data-everiste-swarm-layer-hidden="true"]');
+    const explicitlyHidden = el.style?.getPropertyValue('visibility') === 'hidden'
+      || !!el.closest?.('[hidden],[aria-hidden="true"]');
+    if (cs.display === 'none' || (cs.visibility === 'hidden' && !(hiddenByEngineRoot && !explicitlyHidden) && !hiddenByEngineLayer) || Number(cs.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0.5 && r.height > 0.5;
+  }
+
+  function alphaOf(color) {
+    if (!color || color === 'transparent') return 0;
+    const value = String(color).trim().toLowerCase();
+    const commaAlpha = value.match(/^(?:rgba|hsla)\([^)]*,\s*([\d.]+)(%)?\s*\)$/);
+    if (commaAlpha) return clamp(Number(commaAlpha[1]) / (commaAlpha[2] ? 100 : 1));
+    const slashAlpha = value.match(/^[a-z]+\([^)]*\/\s*([\d.]+)(%)?\s*\)$/);
+    if (slashAlpha) return clamp(Number(slashAlpha[1]) / (slashAlpha[2] ? 100 : 1));
+    return 1;
+  }
+
+  function borderVisible(cs) {
+    return ['Top','Right','Bottom','Left'].some((side) => {
+      const width = parseFloat(cs[`border${side}Width`]) || 0;
+      const style = cs[`border${side}Style`];
+      const color = cs[`border${side}Color`];
+      return width > 0 && style !== 'none' && alphaOf(color) > 0;
+    });
+  }
+
+  function hasPaintedBox(el, cs) {
+    const bg = cs.backgroundColor;
+    const image = cs.backgroundImage && cs.backgroundImage !== 'none';
+    const shadow = cs.boxShadow && cs.boxShadow !== 'none';
+    const border = borderVisible(cs);
+    const radius = parseFloat(cs.borderTopLeftRadius) > 0 || parseFloat(cs.borderTopRightRadius) > 0;
+    const forced = swarmHint(el) === 'frame' || buildHint(el) === 'frame';
+    return forced || alphaOf(bg) > 0 || image || shadow || border || (radius && alphaOf(bg) > 0);
+  }
+
+  function isLineElement(el, cs, rect) {
+    if (swarmHint(el) === 'line' || buildHint(el) === 'line' || el.tagName === 'HR') return true;
+    if (rect.width > 18 && rect.height <= 2.6 && alphaOf(cs.backgroundColor) > 0) return true;
+    if (rect.height > 18 && rect.width <= 2.6 && alphaOf(cs.backgroundColor) > 0) return true;
+    // A large element with only a bottom/side border is still a frame. Its
+    // individual border edge is drawn after the box is built; only thin rules
+    // and HR elements are treated as free-standing pen-tool lines.
+    return false;
+  }
+
+  function isFrameElement(el, cs, rect) {
+    if (swarmHint(el) === 'frame' || buildHint(el) === 'frame') return true;
+    if (swarmHint(el) === 'text' || swarmHint(el) === 'line' || swarmHint(el) === 'shape' || swarmHint(el) === 'ignore'
+      || ['type','words','pop','media','skip','none'].includes(buildHint(el))) return false;
+    if (isLineElement(el, cs, rect) || MEDIA_TAGS.has(el.tagName)) return false;
+    const semantic = FRAME_TAGS.has(el.tagName);
+    const painted = hasPaintedBox(el, cs);
+    const structuralSize = rect.width > 90 && rect.height > 34;
+    const layoutContainer = /^(flex|grid|inline-flex|inline-grid)$/.test(cs.display)
+      && el.children.length > 0 && rect.width > 72 && rect.height > 30;
+    const positionedLayer = ['absolute','fixed','sticky'].includes(cs.position)
+      && el.children.length > 0 && rect.width > 48 && rect.height > 28;
+    return (semantic && structuralSize) || (painted && rect.width > 28 && rect.height > 18)
+      || layoutContainer || positionedLayer;
+  }
+
+  function registerQueryScope(scope) {
+    if (!scope || indexedRootSet.has(scope)) return;
+    indexedRootSet.add(scope);
+    if (!queryRootsCache) queryRootsCache = [];
+    queryRootsCache.push(scope);
+    const items = [...scope.querySelectorAll('*')];
+    const members = new Set(items);
+    queryElementCache.set(scope, { items, members });
+    indexedDiscoveryNodes += items.length;
+    // Open shadow roots are separate query scopes. They are indexed once and
+    // later additions are incorporated from MutationObserver records.
+    for (const el of items) if (el.shadowRoot) registerQueryScope(el.shadowRoot);
+  }
+
+  function openQueryRoots() {
+    if (!queryRootsCache) registerQueryScope(root);
+    // A detached host can leave an otherwise valid ShadowRoot in the cache.
+    // Keep it indexed for a possible re-attachment, but exclude it while its
+    // host is detached so stale geometry cannot enter discovery.
+    return queryRootsCache.filter((scope) => scope === root || !scope.host || scope.host.isConnected);
+  }
+
+  function elementsInSubtree(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) return [];
+    return [node, ...node.querySelectorAll('*')];
+  }
+
+  function scopeForMutationTarget(target) {
+    for (const scope of openQueryRoots()) {
+      if (scope === target || scope.contains?.(target)) return scope;
+    }
+    return null;
+  }
+
+  function insertDocumentOrdered(entry, el) {
+    if (entry.members.has(el)) return;
+    let low = 0;
+    let high = entry.items.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      const other = entry.items[mid];
+      const relation = other.compareDocumentPosition(el);
+      if (relation & Node.DOCUMENT_POSITION_FOLLOWING) low = mid + 1;
+      else high = mid;
+    }
+    entry.items.splice(low, 0, el);
+    entry.members.add(el);
+    indexedDiscoveryNodes++;
+  }
+
+  function updateDiscoveryIndex(records) {
+    if (!queryRootsCache) return;
+    for (const record of records) {
+      if (record.type !== 'childList') continue;
+      const scope = scopeForMutationTarget(record.target);
+      if (!scope) continue;
+      const entry = queryElementCache.get(scope);
+      if (!entry) continue;
+      const removedElements = new Set();
+      for (const removed of record.removedNodes) {
+        for (const el of elementsInSubtree(removed)) removedElements.add(el);
+      }
+      if (removedElements.size) {
+        for (const el of removedElements) { entry.members.delete(el); pendingDiscoveryElements.delete(el); }
+        entry.items = entry.items.filter((el) => !removedElements.has(el));
+      }
+      // A text node can be inserted into a block far outside the current
+      // scrolling window. Queue its owner as well as newly inserted elements
+      // so the mutation gets a focused discovery pass without a whole-page scan.
+      if (record.target?.nodeType === Node.ELEMENT_NODE) pendingDiscoveryElements.add(record.target);
+      for (const added of record.addedNodes) {
+        for (const el of elementsInSubtree(added)) {
+          insertDocumentOrdered(entry, el);
+          pendingDiscoveryElements.add(el);
+          if (el.shadowRoot) registerQueryScope(el.shadowRoot);
+        }
+      }
+      if (pendingDiscoveryElements.size > MAX_DISCOVERY_NODES * 2) {
+        for (const el of pendingDiscoveryElements) {
+          if (!el.isConnected || !scope.contains?.(el)) pendingDiscoveryElements.delete(el);
+          if (pendingDiscoveryElements.size <= MAX_DISCOVERY_NODES) break;
+        }
+      }
+    }
+  }
+
+  function hasBlockTextOwner(el) {
+    let parent = el.parentElement;
+    while (parent && parent !== root.parentElement) {
+      if (BLOCK_TEXT_TAGS.has(parent.tagName)) return true;
+      parent = parent.parentElement;
+    }
+    return false;
+  }
+
+  function textOwnerCandidates(elements) {
+    const candidates = new Set();
+    for (const el of elements) {
+      if (el.matches?.(TEXT_SELECTOR)) {
+        // Inline emphasis and links are measured as styled runs of their block
+        // owner. Splitting them into independent tasks creates overlapping text.
+        if (!(INLINE_TEXT_TAGS.has(el.tagName) && hasBlockTextOwner(el)
+          && !el.matches('[data-swarm="text"],[data-cs="type"],[data-cs="words"]'))) candidates.add(el);
+      }
+      if (el.matches?.('[data-swarm="text"], [data-cs="type"], [data-cs="words"], [data-cs="pop"]')) candidates.add(el);
+
+      // Inspect only direct text children of the sampled element window. The
+      // previous whole-root TreeWalker revisited every text node on very long
+      // pages even when only a small discovery window could be scheduled.
+      for (const node of el.childNodes) {
+        if (node.nodeType !== Node.TEXT_NODE || !node.nodeValue?.trim()) continue;
+        const parent = node.parentElement;
+        if (!parent || parent.closest(IGNORE_SELECTOR)) continue;
+        if (parent.closest('svg') && !parent.closest('[data-swarm="text"]')) continue;
+        if (parent.closest('[data-swarm="shape"]')) continue;
+        const owner = parent.closest(TEXT_SELECTOR) || parent;
+        candidates.add(owner);
+      }
+    }
+    return [...candidates].filter((el) => visibleElement(el)
+      && !(INLINE_TEXT_TAGS.has(el.tagName) && hasBlockTextOwner(el)
+        && !el.matches('[data-swarm="text"],[data-cs="type"],[data-cs="words"]'))
+      && buildHint(el) !== 'none' && swarmHint(el) !== 'none'
+      && !(el.matches('button,[role=button],input,textarea,select,progress,meter') && buildHint(el) !== 'type' && buildHint(el) !== 'words'));
+  }
+
+  function graphemes(text) {
+    if (window.Intl && Intl.Segmenter) {
+      const seg = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+      return [...seg.segment(text)].map((x) => ({ text: x.segment, index: x.index }));
+    }
+    const out = [];
+    let offset = 0;
+    for (const part of Array.from(text)) { out.push({ text: part, index: offset }); offset += part.length; }
+    return out;
+  }
+
+  function textStyle(parent) {
+    const cs = getComputedStyle(parent);
+    const hinted = parent.closest('[data-font-edit]')?.dataset.fontEdit || '';
+    let family = cs.fontFamily || 'Arial, sans-serif';
+    if (hinted && FONT_HINTS[hinted]) family = FONT_HINTS[hinted];
+    return {
+      family,
+      fallback: 'Arial, sans-serif',
+      fontSize: parseFloat(cs.fontSize) || 16,
+      weight: cs.fontWeight || '400',
+      fontStyle: cs.fontStyle || 'normal',
+      color: textColorOriginals.get(parent) || cs.color || palette.ink,
+      lineHeight: parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 16) * 1.2,
+      letterSpacing: parseFloat(cs.letterSpacing) || 0,
+      textTransform: cs.textTransform || 'none',
+      textDecoration: cs.textDecorationLine || 'none',
+      fontVariant: cs.fontVariant || 'normal',
+      fontVariantCaps: cs.fontVariantCaps || 'normal',
+      fontStretch: cs.fontStretch || 'normal',
+      fontKerning: cs.fontKerning || 'auto',
+      fontOpticalSizing: cs.fontOpticalSizing || 'auto',
+      fontVariationSettings: cs.fontVariationSettings || 'normal',
+      fontFeatureSettings: cs.fontFeatureSettings || 'normal',
+      fontVariantLigatures: cs.fontVariantLigatures || 'normal',
+      fontVariantNumeric: cs.fontVariantNumeric || 'normal',
+      fontSynthesis: cs.fontSynthesis || 'weight style small-caps',
+      textRendering: cs.textRendering || 'auto',
+      textShadow: cs.textShadow || 'none',
+      wordSpacing: parseFloat(cs.wordSpacing) || 0,
+      direction: cs.direction || 'ltr',
+      writingMode: cs.writingMode || 'horizontal-tb',
+      textOrientation: cs.textOrientation || 'mixed',
+      textAlign: cs.textAlign || 'start',
+      textIndent: parseFloat(cs.textIndent) || 0,
+      unicodeBidi: cs.unicodeBidi || 'normal'
+    };
+  }
+
+  function collectTextSegments(owner) {
+    const parts = [];
+    const walker = document.createTreeWalker(owner, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const value = node.nodeValue || '';
+      if (!value.trim() && !/[\u00a0]/.test(value)) continue;
+      const parent = node.parentElement;
+      if (!parent || parent.closest(IGNORE_SELECTOR)) continue;
+      const nestedOwner = parent.closest(TEXT_SELECTOR);
+      if (nestedOwner && nestedOwner !== owner && owner.contains(nestedOwner)) {
+        const nestedIsInline = INLINE_TEXT_TAGS.has(nestedOwner.tagName)
+          || getComputedStyle(nestedOwner).display.startsWith('inline');
+        if (!nestedIsInline) continue;
+      }
+      if (parent.closest('[data-swarm="text"]') && parent.closest('[data-swarm="text"]') !== owner) continue;
+      const style = textStyle(parent);
+      for (const g of graphemes(value)) {
+        const start = g.index;
+        const end = start + g.text.length;
+        const range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, end);
+        parts.push({ text: g.text, node, start, end, range, style, rect: null, fallbackRect: null, fontReady: false, fontLoadKey: '' });
+      }
+    }
+    return parts;
+  }
+
+  function mediaSource(el) {
+    if (el.tagName === 'IMG') return el.currentSrc || el.src || '';
+    if (el.tagName === 'VIDEO') {
+      if (el.poster) return el.poster;
+      // A normal page script can capture one same-origin video frame when the
+      // media is ready. Cross-origin/CORS-protected streams safely fall back.
+      if (el.readyState >= 2 && el.videoWidth > 0 && el.videoHeight > 0) {
+        try {
+          const shot = document.createElement('canvas');
+          shot.width = el.videoWidth; shot.height = el.videoHeight;
+          shot.getContext('2d').drawImage(el, 0, 0, shot.width, shot.height);
+          return shot.toDataURL('image/png');
+        } catch (_) { return ''; }
+      }
+      return '';
+    }
+    if (el.tagName === 'CANVAS') {
+      // Static same-origin 2D canvases can be snapshotted; a tainted canvas or
+      // a WebGL surface that refuses export becomes a labelled placeholder.
+      try { return el.toDataURL('image/png'); } catch (_) { return ''; }
+    }
+    if (el.tagName === 'SVG') {
+      try {
+        const xml = new XMLSerializer().serializeToString(el);
+        return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`;
+      } catch (_) { return ''; }
+    }
+    return '';
+  }
+
+  function createBackgroundAsset(el) {
+    const value = getComputedStyle(el).backgroundImage || '';
+    const match = value.match(/url\((?:\"|')?(.*?)(?:\"|')?\)/i);
+    if (!match || !match[1]) return null;
+    const image = new Image();
+    image.decoding = 'async';
+    image.onload = () => requestRender();
+    image.onerror = () => requestRender();
+    try { image.src = new URL(match[1], document.baseURI).href; }
+    catch (_) { image.src = match[1]; }
+    return image;
+  }
+
+  function createMediaObject(el) {
+    const src = mediaSource(el);
+    if (!src) return null;
+    const image = new Image();
+    image.decoding = 'async';
+    image.onload = () => requestRender();
+    image.onerror = () => requestRender();
+    image.src = src;
+    return image;
+  }
+
+  function textBuildMode(el, parts) {
+    const forced = buildHint(el) || el.getAttribute('data-swarm-text') || '';
+    if (forced === 'type' || forced === 'words') return forced;
+    if (/^H[1-6]$/.test(el.tagName)) return 'type';
+    const cs = getComputedStyle(el);
+    const size = parseFloat(cs.fontSize) || 16;
+    const text = (el.textContent || '').trim();
+    // Keep substantial copy in the Word-like character pipeline. Very long
+    // article blocks (>520 chars) use word groups to bound shaping cost.
+    if (size >= 22 || text.length <= 520 || /^(A|BUTTON|LABEL|SMALL|TIME|STRONG|EM|CODE|FIGCAPTION)$/.test(el.tagName)) return 'type';
+    return 'words';
+  }
+
+  function makeWordGroups(parts) {
+    const groups = [];
+    let i = 0;
+    while (i < parts.length) {
+      while (i < parts.length && /^\s+$/u.test(parts[i].text)) i++;
+      if (i >= parts.length) break;
+      const start = i;
+      while (i < parts.length && !/^\s+$/u.test(parts[i].text)) i++;
+      while (i < parts.length && /^\s+$/u.test(parts[i].text)) i++;
+      const end = i;
+      const index = groups.length;
+      for (let j = start; j < end; j++) parts[j].wordIndex = index;
+      groups.push({ start, end });
+    }
+    return groups;
+  }
+
+  function makeTimeline(weights) {
+    const cumulative = [0];
+    let total = 0;
+    for (const weight of weights) { total += Math.max(.05, weight); cumulative.push(total); }
+    return { cumulative, total, length: weights.length };
+  }
+
+  function timelineStep(timeline, progress) {
+    if (!timeline?.length || timeline.total <= 0) return { index: 0, fraction: 0, complete: true };
+    const target = clamp(progress) * timeline.total;
+    let lo = 0, hi = timeline.length;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (timeline.cumulative[mid] <= target) lo = mid;
+      else hi = mid - 1;
+    }
+    if (lo >= timeline.length) return { index: timeline.length, fraction: 1, complete: true };
+    const start = timeline.cumulative[lo];
+    const span = timeline.cumulative[lo + 1] - start;
+    return { index: lo, fraction: clamp((target - start) / span), complete: false };
+  }
+
+  function typoAlternative(value) {
+    const map = { a:'s', s:'a', e:'r', r:'e', i:'o', o:'i', n:'m', m:'n', t:'r', c:'x', d:'s', u:'y' };
+    const lower = value.toLowerCase();
+    const wrong = map[lower];
+    if (!wrong) return null;
+    return value === value.toUpperCase() ? wrong.toUpperCase() : wrong;
+  }
+
+  function makeTypingScript(parts, el) {
+    const text = parts.map((part) => part.text).join('');
+    const length = parts.length;
+    const rect = el?.getBoundingClientRect?.() || { width: 420, height: 80 };
+    // Slightly brisker than v5.9.1: dense text stays quick, while compact
+    // labels retain a deliberate cadence. All delays are scaled by typingSpeed.
+    const fastBox = length >= 120 || rect.width >= 660;
+    const compactBox = length <= 34 || rect.width < 360;
+    const minKey = fastBox ? 35 : compactBox ? 52 : 41;
+    const maxKey = fastBox ? 62 : compactBox ? 86 : 78;
+    const speed = clamp(Number(config.typingSpeed) || 2.35, .75, 3.0);
+    const delay = (min, max, random) => Math.max(12, Math.round((min + random() * (max - min)) / speed));
+    const seedText = `${el?.tagName || ''}|${el?.className || ''}|${text.slice(0, 80)}`;
+    let seed = Math.floor(Math.random() * 0xFFFFFFFF) >>> 0;
+    for (let i = 0; i < seedText.length; i++) seed = (seed * 31 + seedText.charCodeAt(i)) >>> 0;
+    const random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    const script = [];
+    const leadTarget = Math.max(1, Math.min(length, Math.round(length * TYPE_CARET_SWEEP_RATIO)));
+    const explicitSelector = '[data-swarm-typo="true"]';
+    const explicitMistake = !!(el?.matches?.(explicitSelector)
+      || el?.closest?.(explicitSelector)
+      || el?.querySelector?.(explicitSelector));
+    // If the page marks a correction, reserve the single typo for that block.
+    const pageHasExplicitMistake = !!(root?.matches?.(explicitSelector)
+      || root?.querySelector?.(explicitSelector));
+    const mistakeChance = compactBox ? .22 : length >= 28 ? .12 : .04;
+    const eligible = [];
+    for (let i = Math.max(2, leadTarget + 1); i < length - 2; i++) {
+      if (typoAlternative(parts[i].text) && !/^\s+$/u.test(parts[i].text)) eligible.push(i);
+    }
+    const shouldMistake = !pageTypoAssigned && eligible.length > 0
+      && (explicitMistake || (!pageHasExplicitMistake && (length >= 40 || random() < mistakeChance)));
+    const mistakeIndex = shouldMistake ? eligible[Math.floor(random() * eligible.length)] : -1;
+    if (mistakeIndex >= 0) pageTypoAssigned = true;
+
+    for (let index = 0; index < length; index++) {
+      const value = parts[index].text;
+      const isSpace = /^\s+$/u.test(value);
+      const wrong = typoAlternative(value);
+      if (index === mistakeIndex && wrong) {
+        script.push({ kind: 'mistake', charIndex: index, value: wrong, weight: delay(minKey, maxKey, random) });
+        script.push({ kind: 'pause', charIndex: index, value: '', weight: delay(145, 160, random), reason: 'mistake-hold' });
+        script.push({ kind: 'backspace', charIndex: index, value: wrong, weight: delay(28, 52, random) });
+      }
+      script.push({ kind: 'insert', charIndex: index, value, weight: delay(minKey, maxKey, random) });
+      if (isSpace) {
+        script.push({ kind: 'pause', charIndex: index, value: '', weight: delay(58, 105, random), reason: 'space-pause' });
+      } else if (/[.!?…]/u.test(value)) {
+        script.push({ kind: 'pause', charIndex: index, value: '', weight: delay(185, 320, random), reason: 'sentence-pause' });
+      } else if (/[,;:]/u.test(value)) {
+        script.push({ kind: 'pause', charIndex: index, value: '', weight: delay(125, 220, random), reason: 'punctuation-pause' });
+      }
+    }
+    const leadMs = 0;
+    const keyDelays = script.filter((event) => ['insert','mistake'].includes(event.kind)).map((event) => event.weight);
+    const spaceDelays = script.filter((event) => event.kind === 'pause' && event.reason === 'space-pause').map((event) => event.weight);
+    const punctuationDelays = script.filter((event) => event.kind === 'pause' && ['sentence-pause','punctuation-pause'].includes(event.reason)).map((event) => event.weight);
+    return {
+      script, leadMs, leadTarget, mistakeCount: mistakeIndex >= 0 ? 1 : 0,
+      boxArea: Math.max(1, rect.width * rect.height),
+      paceProfile: fastBox ? 'fast-block' : compactBox ? 'deliberate-label' : 'normal',
+      errorIndex: mistakeIndex,
+      audit: {
+        typingSpeed: speed,
+        keyDelayMin: keyDelays.length ? Math.min(...keyDelays) : 0,
+        keyDelayMax: keyDelays.length ? Math.max(...keyDelays) : 0,
+        leadTarget,
+        spacePauseMin: spaceDelays.length ? Math.min(...spaceDelays) : 0,
+        spacePauseMax: spaceDelays.length ? Math.max(...spaceDelays) : 0,
+        punctuationPauseMin: punctuationDelays.length ? Math.min(...punctuationDelays) : 0,
+        punctuationPauseMax: punctuationDelays.length ? Math.max(...punctuationDelays) : 0,
+        postTypingIdleMs: TYPE_POST_TYPING_HOLD_MS,
+        caretIdleWaitMs: TYPE_CARET_IDLE_WAIT_MS,
+        caretBlinkCycleMs: TYPE_CARET_BLINK_CYCLE_MS,
+        caretBlinkOnMs: TYPE_CARET_BLINK_CYCLE_MS / 2,
+        caretBlinkOffMs: TYPE_CARET_BLINK_CYCLE_MS / 2,
+        typoHoldMs: 150,
+        explicitMistake,
+        pageHasExplicitMistake,
+        eligibleMistakeCount: eligible.length,
+        typoSequence: script.filter((event) => event.kind === 'mistake' || event.kind === 'backspace'
+          || (event.kind === 'pause' && event.reason === 'mistake-hold'))
+          .map((event) => ({ kind: event.kind, charIndex: event.charIndex, value: event.value, weight: event.weight, reason: event.reason || '' }))
+      }
+    };
+  }
+
+  function characterTimeline(parts, el) {
+    const profile = makeTypingScript(parts, el);
+    return { ...makeTimeline(profile.script.map((event) => event.weight)), script: profile.script, profile };
+  }
+
+  function formattingFlags(style) {
+    const flags = [];
+    const numericWeight = Number.parseInt(style?.weight, 10) || 400;
+    if (numericWeight >= 600 || /bold|bolder/i.test(style?.weight || '')) flags.push('BOLD');
+    if (style?.fontStyle && style.fontStyle !== 'normal') flags.push('ITALIC');
+    if (style?.textDecoration && style.textDecoration !== 'none') flags.push('DECORATION');
+    if (style?.fontVariant && style.fontVariant !== 'normal') flags.push('VARIANT');
+    if (style?.fontVariantCaps && style.fontVariantCaps !== 'normal') flags.push('CAPS');
+    return flags;
+  }
+
+  function makeFormatRuns(parts, typingFraction = .62) {
+    const ranges = [];
+    let index = 0;
+    const totalSpecial = parts.reduce((sum, part) => sum + (formattingFlags(part.style).length ? 1 : 0), 0);
+    if (!totalSpecial) return ranges;
+    const formatStart = typingFraction + .035;
+    const formatSpan = Math.min(.17, .075 + totalSpecial / Math.max(1, parts.length) * .11);
+    while (index < parts.length) {
+      const flags = formattingFlags(parts[index]?.style);
+      if (!flags.length) { index++; continue; }
+      const startIndex = index;
+      let endIndex = index + 1;
+      while (endIndex < parts.length) {
+        const next = formattingFlags(parts[endIndex]?.style);
+        if (next.join('|') !== flags.join('|')) break;
+        // Adjacent inline elements can belong to one selection, but preserve a
+        // new run when ordinary unformatted text separates them.
+        endIndex++;
+      }
+      const perRun = formatSpan / Math.max(1, Math.ceil(totalSpecial / Math.max(1, endIndex - startIndex)));
+      ranges.push({ startIndex, endIndex, flags, label: flags.join(' + '),
+        startProgress: formatStart + ranges.length * perRun,
+        endProgress: Math.min(typingFraction + .245, formatStart + (ranges.length + 1) * perRun),
+        progress: 0, selected: false, active: false, applied: false, stage: 'queued' });
+      index = endIndex;
+    }
+    const span = Math.min(.17, .075 + ranges.length * .028);
+    ranges.forEach((run, i) => {
+      run.startProgress = formatStart + i * (span / Math.max(1, ranges.length));
+      run.endProgress = formatStart + (i + 1) * (span / Math.max(1, ranges.length)) - .004;
+    });
+    return ranges;
+  }
+
+  const TYPE_REVEAL_FRACTION = .72;
+  const TYPE_CARET_LEAD_FRACTION = .18;
+  const TYPE_CARET_SWEEP_RATIO = .24;
+  const TYPE_CARET_IDLE_WAIT_MS = 500;
+  const TYPE_CARET_BLINK_CYCLE_MS = 1060;
+  const TYPE_POST_TYPING_HOLD_MS = TYPE_CARET_IDLE_WAIT_MS + TYPE_CARET_BLINK_CYCLE_MS;
+  const TYPE_FORMAT_PER_RUN_MS = 480;
+  const TYPE_COLOR_PER_PHRASE_MS = 720;
+  function estimateTextTaskDuration(mode, parts, charTimeline, wordGroups) {
+    if (mode === 'type') {
+      const typingMs = charTimeline?.total || parts.length * 62;
+      return Math.max(1200, Math.round(typingMs / TYPE_REVEAL_FRACTION));
+    }
+    return clamp(1000 + wordGroups.length * 72, 1450, 5200);
+  }
+  function wordTimeline(groups, parts) {
+    return makeTimeline(groups.map((group, index) => {
+      const value = parts.slice(group.start, group.end).map((part) => part.text).join('');
+      const pause = /[.!?…]$/.test(value) ? .9 : /[,;:]$/.test(value) ? .48 : 0;
+      const jitter = .92 + (Math.sin((index + 7) * 8.237) * .5 + .5) * .16;
+      return (.45 + value.length * .105 + pause) * jitter;
+    }));
+  }
+
+  function controlLabel(el) {
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    return el.getAttribute('placeholder')
+      || el.getAttribute('aria-label')
+      || (['button','submit','reset'].includes(type) ? (el.getAttribute('value') || '') : '')
+      || (el.tagName === 'BUTTON' || el.getAttribute('role') === 'button' ? (el.textContent || '').trim() : '')
+      || (el.tagName === 'SELECT' ? (el.selectedOptions?.[0]?.textContent?.trim() || '') : '');
+  }
+
+  function taskSignature(el, kind) {
+    if (kind === 'text') {
+      const s = el.textContent || '';
+      const st = textStyle(el);
+      // Inspect only text-bearing nodes, not every descendant element. This is
+      // bounded so a single rich-text block cannot monopolise a refresh pass.
+      const inlineStyles = [];
+      const seenParents = new Set();
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let node, visited = 0;
+      while ((node = walker.nextNode()) && visited++ < 384) {
+        const parent = node.parentElement;
+        if (!parent || parent === el || seenParents.has(parent)) continue;
+        seenParents.add(parent);
+        const c = getComputedStyle(parent);
+        inlineStyles.push(`${c.fontFamily}/${c.fontSize}/${c.fontWeight}/${textColorOriginals.get(parent) || c.color}/${c.fontStyle}/${c.fontStretch}/${c.fontKerning}/${c.letterSpacing}/${c.wordSpacing}/${c.fontVariant}/${c.fontVariantCaps}/${c.fontVariantLigatures}/${c.fontVariantNumeric}/${c.direction}/${c.writingMode}/${c.textOrientation}/${c.textDecorationLine}/${c.textTransform}`);
+      }
+      return `${s}|${st.family}|${st.fontSize}|${st.weight}|${textColorOriginals.get(el) || st.color}|${st.lineHeight}|${st.letterSpacing}|${st.wordSpacing}|${st.textTransform}|${st.fontStyle}|${st.textDecoration}|${st.fontVariant}|${st.fontVariantCaps}|${st.fontVariantLigatures}|${st.fontVariantNumeric}|${st.fontSynthesis}|${st.fontStretch}|${st.fontKerning}|${st.fontOpticalSizing}|${st.fontVariationSettings}|${st.fontFeatureSettings}|${st.direction}|${st.writingMode}|${st.textOrientation}|${st.textAlign}|${st.textIndent}|${st.unicodeBidi}|${inlineStyles.join(';')}|${buildHint(el)}|${el.getAttribute('data-swarm-text') || ''}`;
+    }
+    const cs = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    if (kind === 'media') return `${mediaSource(el)}|${cs.objectFit}|${cs.objectPosition}|${cs.opacity}|${r.width.toFixed(1)}|${r.height.toFixed(1)}|${el.getAttribute('data-cs-dir') || ''}`;
+    if (kind === 'control') return [el.tagName, el.getAttribute('type') || '', controlLabel(el),
+      el.getAttribute('aria-label') || '', cs.backgroundColor, cs.color, cs.fontFamily, cs.fontSize,
+      cs.border, cs.borderRadius, r.width.toFixed(1), r.height.toFixed(1), buildHint(el),
+      el.getAttribute('data-cs-label') || '', el.getAttribute('data-cs-relocate') || '',
+      el.getAttribute('data-swarm-priority') || el.getAttribute('data-cs-priority') || ''].join('|');
+    const borderSides = ['Top','Right','Bottom','Left'].map((side) =>
+      `${cs[`border${side}Width`]}/${cs[`border${side}Style`]}/${cs[`border${side}Color`]}`
+    ).join(';');
+    return [cs.backgroundColor, cs.backgroundImage, cs.backgroundSize, cs.backgroundPosition,
+      cs.border, borderSides, cs.borderRadius, cs.boxShadow, cs.display, cs.padding, cs.opacity,
+      cs.color, cs.fontFamily, cs.fontSize, cs.position, cs.transform, cs.zIndex, cs.direction, cs.writingMode,
+      cs.gridTemplateColumns, cs.gridTemplateRows, cs.gridAutoFlow, cs.flexDirection, cs.flexWrap, cs.gap,
+      cs.alignItems, cs.justifyContent, cs.overflowX, cs.overflowY, r.width.toFixed(1), r.height.toFixed(1), buildHint(el),
+      el.getAttribute('data-cs-label') || '', el.getAttribute('data-cs-copy') || '',
+      el.getAttribute('data-cs-relocate') || '', el.getAttribute('data-swarm-priority') || el.getAttribute('data-cs-priority') || ''].join('|');
+  }
+
+  const regionIds = new WeakMap();
+  let nextRegionId = 1;
+  const visualRegionIds = new WeakMap();
+  let nextVisualRegionId = 1;
+  let supervisors = [];
+  let supervisorById = new Map();
+  let visualRegionCache = new WeakMap();
+  let layoutBoundaryCache = new WeakMap();
+  let handoffMotes = [];
+  let handoffWorkerDeltaPx = 0;
+  let handoffMoteDeltaPx = 0;
+
+  function getTaskRegion(el) {
+    const region = el.closest?.('main,header,nav,section,article,aside,footer,[role="region"],[data-swarm-region]') || root;
+    if (!regionIds.has(region)) regionIds.set(region, nextRegionId++);
+    return { node: region, id: regionIds.get(region) };
+  }
+
+  function isLayoutBoundary(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
+    if (layoutBoundaryCache.has(node)) return layoutBoundaryCache.get(node);
+    let result = node.hasAttribute('data-swarm-region') || node.matches('main,header,nav,section,article,aside,footer,[role="region"]');
+    if (!result) {
+      const cs = getComputedStyle(node);
+      const layoutDisplay = /^(grid|inline-grid|flex|inline-flex)$/.test(cs.display);
+      const bounds = node.getBoundingClientRect();
+      result = layoutDisplay && node.children.length >= 2 && bounds.width >= 120 && bounds.height >= 48;
+    }
+    layoutBoundaryCache.set(node, result);
+    return result;
+  }
+
+  function getVisualRegion(el) {
+    if (visualRegionCache.has(el)) return visualRegionCache.get(el);
+    let node = el.parentElement;
+    let chosen = root;
+    while (node && node !== root.parentElement) {
+      if (isLayoutBoundary(node)) { chosen = node; break; }
+      node = node.parentElement;
+    }
+    if (!visualRegionIds.has(chosen)) visualRegionIds.set(chosen, nextVisualRegionId++);
+    const value = { node: chosen, id: visualRegionIds.get(chosen) };
+    visualRegionCache.set(el, value);
+    return value;
+  }
+
+  function layoutDescriptor(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) return {};
+    const cs = getComputedStyle(node);
+    const rect = node.getBoundingClientRect();
+    const gridColumns = String(cs.gridTemplateColumns || '').trim();
+    const gridRows = String(cs.gridTemplateRows || '').trim();
+    const countTracks = (value) => value && value !== 'none'
+      ? (value.match(/(?:minmax|repeat|fit-content)\([^)]*\)|[^\s]+/g) || []).length : 0;
+    return {
+      tag: node.tagName.toLowerCase(), display: cs.display,
+      mode: /grid/.test(cs.display) ? 'grid' : /flex/.test(cs.display) ? 'flex' : 'flow',
+      gridColumns, gridRows, columnCount: countTracks(gridColumns), rowCount: countTracks(gridRows),
+      gridAutoFlow: cs.gridAutoFlow || 'row', flexDirection: cs.flexDirection || 'row',
+      flexWrap: cs.flexWrap || 'nowrap', gap: cs.gap || 'normal', rowGap: cs.rowGap || 'normal', columnGap: cs.columnGap || 'normal',
+      alignItems: cs.alignItems || 'normal', alignContent: cs.alignContent || 'normal',
+      justifyContent: cs.justifyContent || 'normal', writingMode: cs.writingMode || 'horizontal-tb',
+      direction: cs.direction || 'ltr', position: cs.position || 'static',
+      childCount: node.children.length,
+      bounds: { x: rect.left + scrollX, y: rect.top + scrollY, w: rect.width, h: rect.height }
+    };
+  }
+
+  function semanticPriority(el, kind) {
+    const explicit = Number(el.getAttribute('data-swarm-priority') || el.getAttribute('data-cs-priority'));
+    if (Number.isFinite(explicit) && (el.hasAttribute('data-swarm-priority') || el.hasAttribute('data-cs-priority')))
+      return clamp(explicit, -2, 5);
+    const tag = el.tagName;
+    let value = tag === 'H1' ? 3.7 : /^H[2-3]$/.test(tag) ? 2.4 : /^H[4-6]$/.test(tag) ? 1.35 : 0;
+    if (kind === 'control' || el.matches?.('button,a,[role="button"],input,select,textarea')) value += 1.05;
+    if (el.closest?.('header,nav,[role="banner"],[role="navigation"]')) value += .55;
+    if (el.closest?.('[data-hero],.hero,#hero')) value += .4;
+    if (el.hasAttribute('aria-live')) value += .35;
+    return clamp(value, 0, 5);
+  }
+
+  function parseCssColor(value) {
+    const raw = String(value || '').trim();
+    const hex = raw.match(/^#([0-9a-f]{3,8})$/i);
+    if (hex) {
+      let h = hex[1];
+      if (h.length === 3 || h.length === 4) h = [...h].map((v) => v + v).join('');
+      if (h.length === 6 || h.length === 8) return {
+        r: parseInt(h.slice(0, 2), 16), g: parseInt(h.slice(2, 4), 16),
+        b: parseInt(h.slice(4, 6), 16), a: h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1
+      };
+    }
+    const match = raw.match(/rgba?\(([^)]+)\)/i);
+    if (!match) return null;
+    const values = match[1].replace(/\s*\/\s*/, ',').split(/[\s,]+/).filter(Boolean).map(Number.parseFloat);
+    if (values.length < 3 || values.slice(0, 3).some((n) => !Number.isFinite(n))) return null;
+    return { r: values[0], g: values[1], b: values[2], a: Number.isFinite(values[3]) ? values[3] : 1 };
+  }
+
+  function channelLuminance(value) {
+    const channel = clamp(value / 255);
+    return channel <= .04045 ? channel / 12.92 : Math.pow((channel + .055) / 1.055, 2.4);
+  }
+
+  function colorLuminance(color) {
+    if (!color) return null;
+    return .2126 * channelLuminance(color.r) + .7152 * channelLuminance(color.g) + .0722 * channelLuminance(color.b);
+  }
+
+  function visualProfile(el, kind) {
+    const cs = getComputedStyle(el);
+    const foreground = parseCssColor(cs.color);
+    let background = null;
+    let backdrop = el;
+    while (backdrop && backdrop !== document.documentElement) {
+      const candidate = parseCssColor(getComputedStyle(backdrop).backgroundColor);
+      if (candidate && candidate.a > .92) { background = candidate; break; }
+      backdrop = backdrop.parentElement;
+    }
+    if (!background) background = parseCssColor(getComputedStyle(document.body).backgroundColor);
+    const fgLum = colorLuminance(foreground);
+    const bgLum = colorLuminance(background);
+    const contrast = fgLum == null || bgLum == null ? 1
+      : (Math.max(fgLum, bgLum) + .05) / (Math.min(fgLum, bgLum) + .05);
+    const tag = el.tagName;
+    const interactive = el.matches?.('a,button,input,select,textarea,[role="button"],[tabindex]:not([tabindex="-1"])') || false;
+    const heading = /^H[1-6]$/.test(tag);
+    const fontSize = parseFloat(cs.fontSize) || 16;
+    const fontWeight = Number.parseInt(cs.fontWeight, 10) || 400;
+    const backgroundAlpha = parseCssColor(cs.backgroundColor)?.a || 0;
+    const imageSurface = cs.backgroundImage && cs.backgroundImage !== 'none';
+    const hasBorder = ['Top','Right','Bottom','Left'].some((side) => parseFloat(cs[`border${side}Width`]) > 0 && cs[`border${side}Style`] !== 'none');
+    const hasShadow = cs.boxShadow && cs.boxShadow !== 'none';
+    const zIndex = cs.zIndex === 'auto' ? 0 : (Number.parseInt(cs.zIndex, 10) || 0);
+    const hasSurface = backgroundAlpha > .08 || !!imageSurface || !!hasBorder || !!hasShadow;
+    let role = interactive ? 'interactive' : heading ? 'heading' : kind === 'media' ? 'media'
+      : hasSurface && (parseFloat(cs.paddingTop) + parseFloat(cs.paddingLeft) > 10) ? 'surface' : 'content';
+    const contrastSalience = clamp((contrast - 1) / 10, 0, 1) * .46;
+    const scaleSalience = clamp((fontSize - 16) / 42, 0, .38);
+    const weightSalience = clamp((fontWeight - 400) / 500, 0, .16);
+    const structureSalience = (heading ? .34 : 0) + (interactive ? .44 : 0)
+      + (hasShadow ? .10 : 0) + (imageSurface ? .12 : 0) + (hasBorder ? .06 : 0)
+      + (Math.abs(zIndex) >= 2 ? .08 : 0);
+    return {
+      role, contrast: Number(contrast.toFixed(2)), salience: clamp(contrastSalience + scaleSalience + weightSalience + structureSalience, 0, 1.65),
+      fontSize, fontWeight, zIndex, hasSurface, interactive: !!interactive,
+      backgroundImage: !!imageSurface, hasShadow: !!hasShadow, hasBorder: !!hasBorder
+    };
+  }
+
+  function colorToCss(color) {
+    const c = typeof color === 'string' ? parseCssColor(color) : color;
+    if (!c) return '';
+    return `rgb(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)})`;
+  }
+
+  function colorDistance(a, b) {
+    const x = typeof a === 'string' ? parseCssColor(a) : a;
+    const y = typeof b === 'string' ? parseCssColor(b) : b;
+    if (!x || !y) return 1;
+    return Math.sqrt((x.r-y.r)**2 + (x.g-y.g)**2 + (x.b-y.b)**2) / 441.673;
+  }
+
+  function contrastRatio(foreground, background) {
+    const fg = colorLuminance(typeof foreground === 'string' ? parseCssColor(foreground) : foreground);
+    const bg = colorLuminance(typeof background === 'string' ? parseCssColor(background) : background);
+    if (fg == null || bg == null) return 1;
+    return (Math.max(fg, bg) + .05) / (Math.min(fg, bg) + .05);
+  }
+
+  function textSurfaceColor(task) {
+    let node = task?.el;
+    while (node && node !== document.documentElement) {
+      const cs = getComputedStyle(node);
+      const color = parseCssColor(cs.backgroundColor);
+      if (color && color.a > .92) return color;
+      node = node.parentElement;
+    }
+    return parseCssColor(palette.paper) || { r: 17, g: 17, b: 15, a: 1 };
+  }
+
+  function getSharedTextPalette() {
+    if (sharedTextPalette) return sharedTextPalette;
+    const counts = new Map();
+    const add = (color, label, weight = 1) => {
+      const rgb = parseCssColor(color);
+      if (!rgb || rgb.a < .75) return;
+      const key = `${Math.round(rgb.r)},${Math.round(rgb.g)},${Math.round(rgb.b)}`;
+      const current = counts.get(key);
+      if (current) current.count += weight;
+      else counts.set(key, { color: colorToCss(rgb), label, count: weight, rgb });
+    };
+    // Reuse the page's existing text palette. Count once per task/color so a
+    // long paragraph does not outweigh the rest of the design system.
+    for (const task of tasks) {
+      if (task.kind !== 'text') continue;
+      const seen = new Set();
+      for (const part of task.parts || []) {
+        const color = part.style?.color;
+        const rgb = parseCssColor(color);
+        if (!rgb) continue;
+        const key = `${Math.round(rgb.r)},${Math.round(rgb.g)},${Math.round(rgb.b)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        add(color, 'SITE', 1);
+      }
+      if (seen.size >= 6) continue;
+    }
+    add(palette.ink, 'INK', .85);
+    add(palette.muted, 'MUTED', .45);
+    add(palette.accent, 'ACCENT', .75);
+    add(palette.selection, 'SELECTION', .35);
+    if (Array.isArray(config.textColorPalette)) {
+      config.textColorPalette.slice(0, 16).forEach((color, index) => add(color, `CUSTOM ${index + 1}`, .7));
+    }
+    sharedTextPalette = [...counts.values()];
+    return sharedTextPalette;
+  }
+
+  function scoreTextColor(task, candidate, baseColor, background, target = null) {
+    const style = task.parts[target?.startIndex ?? 0]?.style || task.parts[0]?.style || {};
+    const large = (style.fontSize || 16) >= 24 || Number.parseInt(style.weight, 10) >= 700;
+    const minimum = large ? 3 : 4.5;
+    const contrast = contrastRatio(candidate.rgb, background);
+    const contrastPenalty = Math.max(0, minimum - contrast) * 22;
+    const extremePenalty = Math.max(0, contrast - 14) * .12;
+    const changePenalty = colorDistance(candidate.color, baseColor) * 1.35;
+    const reuseBonus = Math.min(6, candidate.count || 0) * .22;
+    const isHeading = /^H[1-6]$/.test(task.el?.tagName || '');
+    const headingAccentBonus = isHeading && candidate.label === 'ACCENT' ? .55 : 0;
+    // Explicitly marked white phrases are deliberate author-approved emphasis
+    // targets: prefer the site's accent palette while still enforcing contrast.
+    const explicitAccentBonus = target?.forceAccent && candidate.label === 'ACCENT' ? 2.6 : 0;
+    return contrastPenalty + extremePenalty + changePenalty - reuseBonus - headingAccentBonus - explicitAccentBonus;
+  }
+
+  function detectTextEmphasisTargets(task) {
+    if (!task?.parts?.length || !task.el) return [];
+    const baseColor = task.style?.color || getComputedStyle(task.el).color || BUILD_TEXT_COLOR;
+    const forbidden = 'a,button,[role="link"],[role="button"],code,pre,[data-swarm-ignore],[data-cs-ignore]';
+    const anchors = new Array(task.parts.length).fill(null);
+    const explicitMatches = new Array(task.parts.length).fill(false);
+    const matches = new Array(task.parts.length).fill(false);
+    for (let index = 0; index < task.parts.length; index++) {
+      const part = task.parts[index];
+      const parent = part.node?.parentElement;
+      if (!parent || parent.closest(forbidden)) continue;
+      let node = parent;
+      let explicitAnchor = null;
+      let colorAnchor = null;
+      while (node && node !== task.el.parentElement) {
+        if (node.matches?.('[data-swarm-emphasis],[data-color-emphasis],[data-text-accent],[data-swarm-accent]')) explicitAnchor = node;
+        if (node !== task.el && node.matches?.('em,strong,mark,b,span')) {
+          const nodeColor = getComputedStyle(node).color;
+          if (colorDistance(nodeColor, baseColor) >= TEXT_EMPHASIS_DISTANCE) colorAnchor = node;
+        }
+        if (node === task.el) break;
+        node = node.parentElement;
+      }
+      // Prefer the outermost explicitly marked/colored wrapper. This keeps a
+      // phrase such as <em>visual <strong>structure</strong></em> as one target
+      // even though it is split across multiple DOM text nodes.
+      const anchor = explicitAnchor || colorAnchor;
+      if (anchor) { anchors[index] = anchor; explicitMatches[index] = !!explicitAnchor; matches[index] = true; }
+    }
+
+    const targets = [];
+    let i = 0;
+    while (i < task.parts.length) {
+      if (!matches[i]) { i++; continue; }
+      const first = task.parts[i];
+      const anchor = anchors[i];
+      const startIndex = i;
+      const sourceColor = first.style?.color || baseColor;
+      const explicit = explicitMatches[startIndex];
+      while (i < task.parts.length && matches[i] && anchors[i] === anchor
+        && explicitMatches[i] === explicit
+        && colorDistance(task.parts[i].style?.color || baseColor, sourceColor) < .012) i++;
+      const endIndex = i;
+      const text = task.parts.slice(startIndex, endIndex).map((part) => part.text).join('');
+      const words = text.trim().split(/\s+/u).filter(Boolean);
+      const maxPhraseChars = clamp(Number(config.maxAccentPhraseChars) || 72, 16, 180);
+      const maxPhraseWords = clamp(Number(config.maxAccentPhraseWords) || 8, 2, 20);
+      if (!/\p{L}/u.test(text) || text.trim().length < 2 || text.trim().length > maxPhraseChars || words.length > maxPhraseWords) continue;
+      const rects = task.parts.slice(startIndex, endIndex).map((part) => part.rect || part.fallbackRect).filter(Boolean);
+      targets.push({
+        startIndex, endIndex, text: text.trim(), sourceColor, explicit,
+        forceAccent: explicit && colorDistance(sourceColor, BUILD_TEXT_COLOR) < .012,
+        background: textSurfaceColor(task), emphasisElement: anchor,
+        rect: rects.length ? {
+          x: Math.min(...rects.map((rect) => rect.x)),
+          y: Math.min(...rects.map((rect) => rect.y)),
+          w: Math.max(...rects.map((rect) => rect.x + rect.w)) - Math.min(...rects.map((rect) => rect.x)),
+          h: Math.max(...rects.map((rect) => rect.y + rect.h)) - Math.min(...rects.map((rect) => rect.y))
+        } : null
+      });
+    }
+    return targets.slice(0, clamp(Number(config.maxAccentPhrasesPerTask) || 3, 1, 6));
+  }
+
+  function makeTextColorReview(task, target, targetIndex, targetCount) {
+    const baseColor = target.sourceColor || BUILD_TEXT_COLOR;
+    const baseRgb = parseCssColor(baseColor);
+    const background = target.background || textSurfaceColor(task);
+    const paletteCandidates = getSharedTextPalette();
+    const candidates = [];
+    const seen = new Set();
+    const push = (entry) => {
+      const rgb = parseCssColor(entry.color);
+      if (!rgb || rgb.a < .75) return;
+      const key = `${Math.round(rgb.r)},${Math.round(rgb.g)},${Math.round(rgb.b)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const item = { ...entry, rgb, color: colorToCss(rgb) };
+      item.contrast = contrastRatio(rgb, background);
+      item.score = scoreTextColor(task, item, baseColor, background, target);
+      candidates.push(item);
+    };
+    push({ color: baseColor, label: 'ORIGINAL', count: 2.5 });
+    for (const candidate of paletteCandidates) push(candidate);
+    const targetStyle = task.parts[target.startIndex]?.style || {};
+    const threshold = (targetStyle.fontSize || 16) >= 24 || Number.parseInt(targetStyle.weight, 10) >= 700 ? 3 : 4.5;
+    const usable = candidates.filter((candidate) => candidate.label === 'ORIGINAL' || candidate.contrast >= threshold);
+    const sorted = usable.sort((a, b) => a.score - b.score || b.count - a.count);
+    const original = candidates.find((candidate) => colorDistance(candidate.color, baseColor) < .012)
+      || { color: colorToCss(baseRgb) || baseColor, label: 'ORIGINAL', score: 0, contrast: contrastRatio(baseColor, background) };
+    const alternatives = sorted.filter((candidate) => colorDistance(candidate.color, baseColor) > .025);
+    const options = [original, ...alternatives.slice(0, 3)];
+    for (const fallback of [palette.accent, palette.ink, '#f0eee9', '#25231f']) {
+      if (options.length >= 4) break;
+      const rgb = parseCssColor(fallback);
+      if (!rgb) continue;
+      const item = { color: colorToCss(rgb), label: 'OPTION', count: .2, rgb, contrast: contrastRatio(rgb, background) };
+      item.score = scoreTextColor(task, item, baseColor, background, target) + 3;
+      if (!options.some((entry) => colorDistance(entry.color, item.color) < .025)) options.push(item);
+    }
+    const winner = sorted[0] || original;
+    const winnerIsClose = colorDistance(winner.color, baseColor) < .025;
+    const authoredAccent = colorDistance(baseColor, BUILD_TEXT_COLOR) >= TEXT_EMPHASIS_DISTANCE;
+    const authoredAccentReadable = authoredAccent && original.contrast >= threshold;
+    // Keep an author's existing accent when it already clears the contrast
+    // threshold. Only explicitly marked white phrases should proactively seek
+    // a new accent; low-contrast authored accents may be improved by review.
+    const preserveOriginal = winnerIsClose || (!target.forceAccent && authoredAccentReadable);
+    const chosen = preserveOriginal ? original : winner;
+    const formatEnd = task.formatRuns?.length ? Math.max(...task.formatRuns.map((run) => run.endProgress)) : (task.typingFraction || TYPE_REVEAL_FRACTION) + .035;
+    const startBase = formatEnd + .025;
+    const totalSpan = Math.min(.30, .16 + Math.max(0, targetCount - 1) * .045);
+    const perTarget = totalSpan / Math.max(1, targetCount);
+    const startProgress = startBase + targetIndex * perTarget;
+    return {
+      targetIndex, startIndex: target.startIndex, endIndex: target.endIndex,
+      targetText: target.text, targetRect: target.rect, explicit: !!target.explicit, forceAccent: !!target.forceAccent,
+      startProgress, endProgress: Math.min(.975, startProgress + perTarget),
+      baseColor: colorToCss(baseRgb) || baseColor,
+      options: options.slice(0, 4), bestColor: chosen.color, bestLabel: chosen.label,
+      bestIndex: Math.max(0, options.findIndex((entry) => colorDistance(entry.color, chosen.color) < .025)),
+      previewIndex: 0, previewColor: BUILD_TEXT_COLOR,
+      stage: 'prepared', active: false, selected: false, applied: false,
+      appliedAt: 0, preserved: preserveOriginal,
+      contrastBefore: Number(contrastRatio(baseColor, background).toFixed(2)),
+      contrastAfter: Number(chosen.contrast.toFixed(2))
+    };
+  }
+
+  function prepareTextColorReviews(task) {
+    if (task.colorReviewsPrepared || task.kind !== 'text') return task.colorReviews || [];
+    task.colorReviewsPrepared = true;
+    const targets = detectTextEmphasisTargets(task);
+    task.colorReviews = targets.map((target, index) => makeTextColorReview(task, target, index, targets.length));
+    task.colorReview = task.colorReviews[0] || null;
+    textColorReviewCount += task.colorReviews.length;
+    return task.colorReviews;
+  }
+
+  // The task clock is a sum of distinct phases: real key/pause durations,
+  // 500 ms idle + one hard blink, then formatting, accent review, and links.
+  function configureTextTaskSchedule(task) {
+    if (!task || task.kind !== 'text') return null;
+    const typingMs = task.textMode === 'type'
+      ? (task.charTimeline?.total || 1200)
+      : Math.max(900, task.duration || 1200);
+    const postTypingIdleMs = task.textMode === 'type' ? TYPE_POST_TYPING_HOLD_MS : 420;
+    const formatCount = task.formatRuns?.length || 0;
+    const colorCount = task.colorReviews?.length || 0;
+    const formatMs = formatCount ? Math.max(520, formatCount * TYPE_FORMAT_PER_RUN_MS) : 0;
+    const colorMs = colorCount ? Math.max(680, colorCount * TYPE_COLOR_PER_PHRASE_MS) : 0;
+    const linkCount = task.hyperlinkTargets?.length || 0;
+    const linkMs = linkCount ? Math.min(2200, Math.max(720, linkCount * 720)) : 0;
+    const completionTailMs = 90;
+    const totalMs = Math.max(1, typingMs + postTypingIdleMs + formatMs + colorMs + linkMs + completionTailMs);
+    task.textTypingDurationMs = typingMs;
+    task.textPostTypingIdleMs = postTypingIdleMs;
+    task.textFormatDurationMs = formatMs;
+    task.textColorDurationMs = colorMs;
+    task.textTotalDurationMs = totalMs;
+    task.duration = totalMs;
+    task.typingFraction = typingMs / totalMs;
+    const formatStartMs = typingMs + postTypingIdleMs;
+    const colorStartMs = formatStartMs + formatMs;
+    const linkStartMs = colorStartMs + colorMs;
+    task.textEditStartProgress = formatStartMs / totalMs;
+    task.textColorStartProgress = colorStartMs / totalMs;
+    task.textLinkStartProgress = linkMs ? linkStartMs / totalMs : 1;
+    task.textLinkEndProgress = linkMs ? (linkStartMs + linkMs) / totalMs : 1;
+    task.textLinkDurationMs = linkMs;
+    if (formatCount) {
+      const perRun = formatMs / formatCount;
+      task.formatRuns.forEach((run, index) => {
+        const start = formatStartMs + index * perRun;
+        run.startProgress = start / totalMs;
+        run.endProgress = (start + perRun * .96) / totalMs;
+      });
+    }
+    if (colorCount) {
+      const perReview = colorMs / colorCount;
+      task.colorReviews.forEach((review, index) => {
+        const start = colorStartMs + index * perReview;
+        review.startProgress = start / totalMs;
+        review.endProgress = (start + perReview * .97) / totalMs;
+      });
+    }
+    task.textPhaseSchedule = {
+      typingMs, postTypingIdleMs, formatMs, colorMs, linkMs, totalMs,
+      caretIdleWaitMs: task.textMode === 'type' ? TYPE_CARET_IDLE_WAIT_MS : 0,
+      caretBlinkCycleMs: task.textMode === 'type' ? TYPE_CARET_BLINK_CYCLE_MS : 0
+    };
+    return task.textPhaseSchedule;
+  }
+
+  function ensureTextColorStylesheet() {
+    if (textColorStyleSheet) return textColorStyleSheet;
+    if (!document.head) return null;
+    textColorStyleElement = document.createElement('style');
+    textColorStyleElement.setAttribute('data-everiste-swarm-style', 'text-color-review');
+    textColorStyleElement.textContent = '/* EveristeNoir text color decisions */';
+    document.head.append(textColorStyleElement);
+    textColorStyleSheet = textColorStyleElement.sheet;
+    return textColorStyleSheet;
+  }
+
+  function restoreTextColorOverride(task) {
+    const entries = textColorEntries.get(task);
+    if (!entries) return;
+    for (const entry of entries) {
+      try { window.CSS?.highlights?.delete(entry.name); } catch (_) {}
+      if (textColorStyleSheet && entry.rule) {
+        for (let i = textColorStyleSheet.cssRules.length - 1; i >= 0; i--) {
+          if (textColorStyleSheet.cssRules[i] === entry.rule) { textColorStyleSheet.deleteRule(i); break; }
+        }
+      }
+    }
+    textColorEntries.delete(task);
+  }
+
+  function applyTextColor(task, color, review) {
+    if (!task || !review || !task.parts?.length || !color) return false;
+    const normalized = colorToCss(color) || color;
+    const first = task.parts[review.startIndex];
+    const last = task.parts[review.endIndex - 1];
+    if (!first?.node || !last?.node || !first.node.isConnected || !last.node.isConnected) return false;
+    // CSS Custom Highlight styles an exact DOM Range without wrapping or
+    // recoloring its parent. This is intentionally phrase-scoped: neighboring
+    // words in the same heading/paragraph remain untouched.
+    if (!window.CSS?.highlights || typeof window.Highlight !== 'function') return false;
+    const range = document.createRange();
+    try {
+      range.setStart(first.node, first.start);
+      range.setEnd(last.node, last.end);
+    } catch (_) { return false; }
+    const sheet = ensureTextColorStylesheet();
+    if (!sheet) return false;
+    const name = `everisteNoirAccent${++textColorRuleCounter}`;
+    const highlight = new Highlight(range);
+    try { window.CSS.highlights.set(name, highlight); }
+    catch (_) { return false; }
+    let rule = null;
+    if (sheet) {
+      try {
+        const index = sheet.insertRule(`::highlight(${name}){color:${normalized};-webkit-text-fill-color:${normalized};}`, sheet.cssRules.length);
+        rule = sheet.cssRules[index];
+      } catch (_) {
+        window.CSS.highlights.delete(name);
+        return false;
+      }
+    }
+    const entries = textColorEntries.get(task) || [];
+    entries.push({ name, highlight, rule, review });
+    textColorEntries.set(task, entries);
+    review.highlightName = name;
+    task.textColorApplied = true;
+    textColorAppliedCount++;
+    return true;
+  }
+
+  function reviewForPart(task, partIndex) {
+    return (task.colorReviews || []).find((review) => partIndex >= review.startIndex && partIndex < review.endIndex) || null;
+  }
+
+  function formatRunForPart(task, partIndex) {
+    return (task.formatRuns || []).find((run) => partIndex >= run.startIndex && partIndex < run.endIndex) || null;
+  }
+
+  function textPartRenderColor(task, partIndex) {
+    const review = reviewForPart(task, partIndex);
+    if (review?.active && review.previewColor) return review.previewColor;
+    if (review?.applied) return review.bestColor;
+    return BUILD_TEXT_COLOR;
+  }
+
+  function textPartRenderStyle(task, partIndex) {
+    const part = task.parts[partIndex];
+    const original = part?.style || {};
+    const run = formatRunForPart(task, partIndex);
+    if (run?.applied) return original;
+    if (!task.plainStyleCache) task.plainStyleCache = new WeakMap();
+    let plain = task.plainStyleCache.get(original);
+    if (!plain) {
+      plain = { ...original, weight: '400', fontStyle: 'normal', color: BUILD_TEXT_COLOR,
+        textDecoration: 'none', textShadow: 'none', fontVariant: 'normal',
+        fontVariantCaps: 'normal', fontVariationSettings: 'normal', fontFeatureSettings: 'normal' };
+      task.plainStyleCache.set(original, plain);
+    }
+    return plain;
+  }
+
+  function updateTextFormatting(task, progress, t) {
+    if (task.kind !== 'text' || !task.formatRuns?.length) return null;
+    let active = null;
+    for (const run of task.formatRuns) {
+      const span = Math.max(.001, run.endProgress - run.startProgress);
+      const q = clamp((progress - run.startProgress) / span);
+      run.progress = q;
+      run.active = !run.applied && progress >= run.startProgress && q < .995;
+      run.selected = run.active && q >= .08 && q < .86;
+      if (run.active) active = run;
+      if (q < .18) run.stage = 'selecting-format';
+      else if (q < .72) run.stage = 'applying-format';
+      else run.stage = 'format-committed';
+      if (q >= .88 && !run.applied) {
+        run.applied = true;
+        run.appliedAt = t;
+        task.formatAppliedCount++;
+        emitEvent('textformat', { taskId: task.id, startIndex: run.startIndex, endIndex: run.endIndex,
+          text: task.parts.slice(run.startIndex, run.endIndex).map((part) => part.text).join(''), flags: [...run.flags] });
+      }
+    }
+    task.formatReview = active || task.formatRuns.find((run) => !run.applied) || null;
+    return task.formatReview;
+  }
+
+  function updateTextColorReview(task, progress, t) {
+    if (task.kind !== 'text') return null;
+    const start = task.textColorStartProgress ?? (task.formatRuns?.length
+      ? Math.max(...task.formatRuns.map((run) => run.endProgress)) + .02
+      : (task.typingFraction || TYPE_REVEAL_FRACTION) + .045);
+    if (progress < start && !task.colorReviewsPrepared) return null;
+    const reviews = prepareTextColorReviews(task);
+    if (!reviews.length) { task.colorReview = null; return null; }
+    let activeReview = null;
+    for (const review of reviews) {
+      const span = Math.max(.001, review.endProgress - review.startProgress);
+      const q = clamp((progress - review.startProgress) / span);
+      review.progress = q;
+      review.active = progress >= review.startProgress && progress < review.endProgress && q < .985;
+      if (review.active) activeReview = review;
+      if (q < .12) {
+        review.stage = 'selecting-text'; review.previewIndex = 0; review.previewColor = BUILD_TEXT_COLOR;
+      } else if (q < .26) {
+        review.stage = 'opening-palette'; review.previewIndex = 0; review.previewColor = BUILD_TEXT_COLOR;
+      } else if (q < .78) {
+        review.stage = 'previewing-color';
+        const step = clamp((q - .26) / .52);
+        review.previewIndex = Math.min(review.options.length - 1, 1 + Math.floor(step * Math.max(1, review.options.length - 1)));
+        review.previewColor = review.options[review.previewIndex]?.color || review.baseColor;
+      } else if (q < .92) {
+        review.stage = 'applying-color'; review.previewIndex = review.bestIndex;
+        review.previewColor = review.bestColor;
+      } else {
+        review.stage = 'color-committed'; review.previewIndex = review.bestIndex;
+        review.previewColor = review.bestColor;
+      }
+      if (q >= .84 && !review.applied) {
+        const changed = applyTextColor(task, review.bestColor, review);
+        review.applied = true; review.appliedAt = t;
+        review.changed = changed;
+        if (review.preserved) textColorPreservedCount++;
+        emitEvent('textcolor', {
+          taskId: task.id, phrase: review.targetText, startIndex: review.startIndex,
+          endIndex: review.endIndex, color: review.bestColor, changed,
+          preserved: review.preserved, contrastBefore: review.contrastBefore,
+          contrastAfter: review.contrastAfter, label: review.bestLabel
+        });
+      }
+    }
+    task.colorReview = activeReview || reviews.find((review) => !review.applied) || reviews[reviews.length - 1];
+    return task.colorReview;
+  }
+
+  function textTargetDocumentRect(task, review = task?.colorReview) {
+    if (!task?.parts?.length || !review) return task?.docRect || null;
+    const rects = task.parts.slice(review.startIndex, review.endIndex)
+      .map((part) => part.rect || part.fallbackRect).filter((rect) => rect && rect.w > 0 && rect.h > 0);
+    if (!rects.length) return review.targetRect || task.docRect;
+    const x = Math.min(...rects.map((rect) => rect.x));
+    const y = Math.min(...rects.map((rect) => rect.y));
+    return { x, y, w: Math.max(...rects.map((rect) => rect.x + rect.w)) - x,
+      h: Math.max(...rects.map((rect) => rect.y + rect.h)) - y };
+  }
+
+  function clippedDocumentRect(el) {
+    let clip = null;
+    let ancestor = el.parentElement;
+    while (ancestor && ancestor !== document.documentElement) {
+      const cs = getComputedStyle(ancestor);
+      const clipsX = !['visible','unset','initial'].includes(cs.overflowX || cs.overflow);
+      const clipsY = !['visible','unset','initial'].includes(cs.overflowY || cs.overflow);
+      if (clipsX || clipsY) {
+        const r = ancestor.getBoundingClientRect();
+        const box = {
+          x: r.left + scrollX + (ancestor.clientLeft || 0),
+          y: r.top + scrollY + (ancestor.clientTop || 0),
+          w: Math.max(0, ancestor.clientWidth || r.width),
+          h: Math.max(0, ancestor.clientHeight || r.height)
+        };
+        if (!clip) clip = {
+          x: clipsX ? box.x : -1e7,
+          y: clipsY ? box.y : -1e7,
+          w: clipsX ? box.w : 2e7,
+          h: clipsY ? box.h : 2e7
+        };
+        else {
+          if (clipsX) {
+            const right = Math.min(clip.x + clip.w, box.x + box.w);
+            clip.x = Math.max(clip.x, box.x);
+            clip.w = Math.max(0, right - clip.x);
+          }
+          if (clipsY) {
+            const bottom = Math.min(clip.y + clip.h, box.y + box.h);
+            clip.y = Math.max(clip.y, box.y);
+            clip.h = Math.max(0, bottom - clip.y);
+          }
+        }
+      }
+      ancestor = ancestor.parentElement;
+    }
+    return clip;
+  }
+
+  function scrollAncestorsOf(el) {
+    const found = [];
+    let ancestor = el.parentElement;
+    while (ancestor && ancestor !== document.documentElement) {
+      const cs = getComputedStyle(ancestor);
+      if (/(auto|scroll|overlay|hidden)/.test(`${cs.overflowX} ${cs.overflowY}`)) found.push(ancestor);
+      ancestor = ancestor.parentElement;
+    }
+    return found;
+  }
+
+  function collectHyperlinkTargets(el, parts = []) {
+    if (!el) return [];
+    const anchors = [ ...(el.tagName === 'A' ? [el] : []), ...el.querySelectorAll('a[href]') ];
+    const targets = [];
+    for (const anchor of anchors) {
+      const rawHref = anchor.getAttribute('href');
+      if (!rawHref) continue;
+      // Only animate an anchor whose visible text is part of this task.
+      if (parts.length && !parts.some((part) => part.node?.parentElement?.closest('a[href]') === anchor)) continue;
+      let href = rawHref;
+      let display = rawHref;
+      try {
+        const parsed = new URL(rawHref, document.baseURI);
+        if (!['http:', 'https:', 'mailto:', 'tel:'].includes(parsed.protocol) && !rawHref.startsWith('#')) continue;
+        href = parsed.href;
+        display = parsed.protocol === 'http:' || parsed.protocol === 'https:'
+          ? `${parsed.hostname}${parsed.pathname === '/' ? '' : parsed.pathname}${parsed.search}${parsed.hash}`
+          : rawHref;
+      } catch (_) {
+        if (!rawHref.startsWith('#') && !/^(mailto:|tel:)/i.test(rawHref)) continue;
+      }
+      targets.push({ el: anchor, rawHref, href, display, label: (anchor.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 90) });
+    }
+    return targets;
+  }
+  function makeTask(el, kind, domOrder, signature = taskSignature(el, kind)) {
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    const textParts = kind === 'text' || kind === 'shape' ? collectTextSegments(el) : [];
+    const hyperlinkTargets = kind === 'text' ? collectHyperlinkTargets(el, textParts) : [];
+    const controlLabelText = kind === 'control' ? controlLabel(el) : '';
+    const measured = kind === 'text' && textParts.length
+      ? unionRects(textParts.map((p) => p.range.getBoundingClientRect()))
+      : r;
+    const width = Math.max(1, measured.width || r.width);
+    const height = Math.max(1, measured.height || r.height);
+    const mode = kind === 'text' ? textBuildMode(el, textParts)
+      : kind === 'control' ? 'pop'
+      : kind === 'media' ? 'media'
+      : kind === 'frame' ? 'frame'
+      : kind;
+    const wordGroups = kind === 'text' && mode === 'words' ? makeWordGroups(textParts) : [];
+    const charTimeline = kind === 'text' && mode === 'type' ? characterTimeline(textParts, el) : null;
+    const wordsTimeline = kind === 'text' && mode === 'words' ? wordTimeline(wordGroups, textParts) : null;
+    const textDuration = estimateTextTaskDuration(mode, textParts, charTimeline, wordGroups);
+    const typingFraction = mode === 'type' ? TYPE_REVEAL_FRACTION : .55;
+    const formatRuns = kind === 'text' ? makeFormatRuns(textParts, typingFraction) : [];
+    const estimate = kind === 'text' ? textDuration
+      : kind === 'line' ? clamp(340 + Math.max(r.width, r.height) * .13, 420, 1050)
+      : kind === 'media' ? 1250
+      : kind === 'shape' ? 760
+      : kind === 'control' ? 620
+      : clamp(520 + Math.sqrt(r.width * r.height) * 1.05, 650, 1450);
+    const region = getTaskRegion(el);
+    const visualRegion = getVisualRegion(el);
+    const visual = visualProfile(el, kind);
+    const task = {
+      el, kind, buildMode: mode, textMode: mode, domOrder,
+      priority: clamp(semanticPriority(el, kind) + visual.salience, -2, 6.65), visual,
+      regionNode: region.node, regionId: region.id,
+      visualRegionNode: visualRegion.node, visualRegionId: visualRegion.id, supervisorId: visualRegion.id,
+      pendingSince: now(), pageBand: 0, longPage: false, clipRect: null,
+      scrollAncestors: [], layout: null,
+      id: el.getAttribute('data-layer') || el.getAttribute('data-cs-label') || `${el.tagName.toLowerCase()} / ${domOrder + 1}`,
+      label: el.getAttribute('data-cs-label') || el.getAttribute('aria-label') || '',
+      parts: textParts, revealAlpha: new Float32Array(textParts.length), wordGroups, charTimeline, wordsTimeline,
+      hyperlinkTargets, linkReview: null, typingMirror: null, typingUsedInlineDOM: false,
+      typingScript: charTimeline?.script || [], typoCount: charTimeline?.profile?.mistakeCount || 0, formatRuns, formatReview: null, formatAppliedCount: 0,
+      typingFraction, typingFrontier: null, caretFrontier: null, typoFlash: null, plainStyleCache: new WeakMap(), morphUntil: 0, layerHiddenByEngine: false, controlLabel: controlLabelText, docRect: null, style: {
+        background: cs.backgroundColor,
+        backgroundImage: cs.backgroundImage,
+        borderColor: cs.borderTopColor,
+        borderWidth: parseFloat(cs.borderTopWidth) || 0,
+        borderStyle: cs.borderTopStyle,
+        borders: ['Top','Right','Bottom','Left'].map((side) => ({
+          width: parseFloat(cs[`border${side}Width`]) || 0,
+          style: cs[`border${side}Style`],
+          color: cs[`border${side}Color`]
+        })),
+        borderRadius: parseFloat(cs.borderTopLeftRadius) || 0,
+        boxShadow: cs.boxShadow,
+        backgroundSize: cs.backgroundSize,
+        backgroundPosition: cs.backgroundPosition,
+        objectFit: cs.objectFit,
+        objectPosition: cs.objectPosition,
+        opacity: Number(cs.opacity || 1),
+        color: cs.color,
+        controlColor: cs.color,
+        controlBackground: cs.backgroundColor,
+        controlBorderColor: cs.borderTopColor,
+        controlBorderWidth: parseFloat(cs.borderTopWidth) || 1,
+        controlRadius: parseFloat(cs.borderTopLeftRadius) || 3,
+        lineColor: el.tagName === 'HR' ? cs.borderTopColor : (alphaOf(cs.backgroundColor) > 0 ? cs.backgroundColor : cs.borderTopColor),
+        lineWidth: Math.max(parseFloat(cs.borderTopWidth) || 0, parseFloat(cs.borderBottomWidth) || 0, parseFloat(cs.borderLeftWidth) || 0, parseFloat(cs.borderRightWidth) || 0, 1)
+      },
+      bgImage: kind === 'frame' ? createBackgroundAsset(el) : null,
+      image: kind === 'media' ? createMediaObject(el) : null,
+      signature,
+      duration: estimate,
+      state: 'pending', progress: 0, worker: null,
+      parent: null, groupMaster: null, duplicateIndex: 0,
+      sticky: cs.position === 'fixed' || cs.position === 'sticky',
+      mediaDirection: el.getAttribute('data-cs-dir') || 't',
+      copyEnabled: el.getAttribute('data-cs-copy') !== 'false',
+      relocateEnabled: el.getAttribute('data-cs-relocate') === 'true',
+      fontReady: false, fontSettled: kind !== 'text', fontApplied: false, fontAppliedAt: 0, selectionFlashUntil: 0,
+      colorReview: null, colorReviews: [], colorReviewsPrepared: false, chosenTextColor: null, textColorApplied: false,
+      fontWrapEvaluated: !!fontWrapFitEntries.get(el),
+      fontWrapFit: fontWrapFitEntries.get(el)?.summary || null,
+      fallbackWrapMetrics: null,
+      lastRect: null, changedAt: 0, row: 0,
+      guide: null
+    };
+    return task;
+  }
+
+  function unionRects(rects) {
+    const valid = rects.filter((r) => r && r.width >= 0 && r.height > 0);
+    if (!valid.length) return { x: 0, y: 0, width: 0, height: 0, left: 0, top: 0 };
+    const left = Math.min(...valid.map((r) => r.left));
+    const top = Math.min(...valid.map((r) => r.top));
+    const right = Math.max(...valid.map((r) => r.right));
+    const bottom = Math.max(...valid.map((r) => r.bottom));
+    return { x: left, y: top, left, top, right, bottom, width: right - left, height: bottom - top };
+  }
+
+  function getElements() {
+    const scopes = openQueryRoots();
+    const all = [root];
+    // Newly inserted elements bypass the moving page-band sampling window once.
+    // This is crucial when content is appended near the end while the visitor
+    // remains at the top of a long document.
+    for (const el of pendingDiscoveryElements) if (el.isConnected) all.push(el);
+    const pageHeight = Math.max(vh, document.documentElement.scrollHeight || vh);
+    const pageProgress = clamp(scrollY / Math.max(1, pageHeight - vh));
+    let remaining = MAX_DISCOVERY_NODES;
+    for (let i = 0; i < scopes.length && remaining > 0; i++) {
+      const scope = scopes[i];
+      const cache = queryElementCache.get(scope);
+      if (!cache) continue;
+      const nodes = cache.items;
+      const scopesLeft = scopes.length - i;
+      const budget = Math.min(remaining, Math.max(160, Math.ceil(remaining / scopesLeft)));
+      const count = Math.min(cache.members.size, budget);
+      const start = Math.floor(pageProgress * Math.max(0, nodes.length - count));
+      let accepted = 0;
+      // Cache slots are append-only between occasional compactions; skip stale
+      // membership entries without querying or traversing the whole subtree.
+      for (let j = start; j < nodes.length && accepted < count; j++) {
+        const el = nodes[j];
+        if (!cache.members.has(el) || !el.isConnected) continue;
+        all.push(el);
+        accepted++;
+      }
+      remaining -= accepted;
+    }
+    // Fixed/sticky tasks already discovered stay attached while the moving DOM
+    // scan window advances through later bands of a very long page.
+    for (const [el, byKind] of taskIndex) {
+      if (el.isConnected && [...byKind.values()].some((task) => task.sticky)) all.push(el);
+    }
+    return [...new Set(all)].filter((el) => visibleElement(el));
+  }
+
+  function discoverDescriptions() {
+    const elements = getElements();
+    const ownerSet = new Set(textOwnerCandidates(elements));
+    const desc = [];
+    let order = 0;
+
+    for (const el of elements) {
+      if (el === root) continue;
+      const cs = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      const explicit = swarmHint(el) || buildHint(el);
+      if (explicit === 'ignore' || explicit === 'skip' || explicit === 'none') continue;
+
+      if (MEDIA_TAGS.has(el.tagName) || explicit === 'media') {
+        desc.push({ el, kind: 'media', order: order++ });
+        continue;
+      }
+      if (CONTROL_TAGS.has(el.tagName) || el.matches('button,[role=button]') || explicit === 'pop') {
+        desc.push({ el, kind: 'control', order: order++ });
+        continue;
+      }
+
+      if (explicit === 'shape') desc.push({ el, kind: 'shape', order: order++ });
+      if (explicit === 'line' || isLineElement(el, cs, r)) desc.push({ el, kind: 'line', order: order++ });
+      else if (explicit === 'frame' || isFrameElement(el, cs, r)) desc.push({ el, kind: 'frame', order: order++ });
+    }
+
+    for (const el of ownerSet) {
+      if (visibleElement(el)) desc.push({ el, kind: 'text', order: order++ });
+    }
+
+    // If a text node lives in an otherwise unrecognised custom element, the
+    // owner candidate pass above still finds it. Sort all work in DOM order;
+    // paint priority is applied separately during rendering.
+    const byDocumentOrder = (a, b) => {
+      if (a.el === b.el) return kindPriority(a.kind) - kindPriority(b.kind);
+      const pos = a.el.compareDocumentPosition(b.el);
+      if (pos & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
+      if (pos & Node.DOCUMENT_POSITION_PRECEDING) return 1;
+      return a.order - b.order;
+    };
+    desc.sort(byDocumentOrder);
+    if (desc.length <= MAX_TASKS) return desc;
+
+    // Long pages use a bounded working set around the current viewport. The
+    // persistent element->task index retains completed state so visited bands
+    // can be restored when the visitor scrolls back to them.
+    const viewportTop = scrollY - vh * .65;
+    const viewportBottom = scrollY + vh * 3.1;
+    const viewportCenter = scrollY + vh * .85;
+    const ranked = [...desc].sort((a, b) => {
+      const ar = a.el.getBoundingClientRect();
+      const br = b.el.getBoundingClientRect();
+      const ay = ar.top + scrollY + ar.height * .5;
+      const by = br.top + scrollY + br.height * .5;
+      const aDistance = ay < viewportTop ? viewportTop - ay : ay > viewportBottom ? ay - viewportBottom : Math.abs(ay - viewportCenter) * .28;
+      const bDistance = by < viewportTop ? viewportTop - by : by > viewportBottom ? by - viewportBottom : Math.abs(by - viewportCenter) * .28;
+      const aMutation = pendingDiscoveryElements.has(a.el) ? -1e7 : 0;
+      const bMutation = pendingDiscoveryElements.has(b.el) ? -1e7 : 0;
+      return (aDistance - semanticPriority(a.el, a.kind) * 150 + aMutation)
+        - (bDistance - semanticPriority(b.el, b.kind) * 150 + bMutation);
+    });
+    const selected = ranked.slice(0, MAX_TASKS);
+    selected.sort(byDocumentOrder);
+    return selected;
+  }
+
+  function kindPriority(kind) {
+    return ({ frame: 0, line: 1, control: 2, media: 3, shape: 4, text: 5 })[kind] ?? 9;
+  }
+
+  // Index paintable tasks by document-space vertical bands. Scroll work now
+  // checks only nearby bands instead of filtering the entire task graph (up to
+  // 5000 nodes) on every wheel/trackpad event.
+  function rebuildPaintBands() {
+    paintBands = new Map();
+    stickyPaintTasks = [];
+    paintBandHeight = Math.max(900, vh * 1.7);
+    for (const task of paintTasks) {
+      if (!task.docRect) continue;
+      if (task.sticky) { stickyPaintTasks.push(task); continue; }
+      const first = Math.floor(task.docRect.y / paintBandHeight);
+      const last = Math.floor((task.docRect.y + Math.max(1, task.docRect.h)) / paintBandHeight);
+      for (let band = first; band <= last && band - first < 32; band++) {
+        let bucket = paintBands.get(band);
+        if (!bucket) paintBands.set(band, bucket = []);
+        bucket.push(task);
+      }
+    }
+  }
+
+  // Rebuild the viewport paint list only when the viewport changes. The
+  // spatial band index keeps this proportional to nearby layers, not page size.
+  function refreshVisiblePaintTasks(force = false) {
+    if (!paintTasks.length) { visiblePaintTasks = []; visibleCandidateCount = 0; return; }
+    const x = scrollX, y = scrollY;
+    if (!force && Math.abs(x - visibleCache.x) < 1 && Math.abs(y - visibleCache.y) < 1
+      && visibleCache.w === vw && visibleCache.h === vh) return;
+    visibleCache = { x, y, w: vw, h: vh };
+    const left = x - vw * .12, right = x + vw * 1.12;
+    const top = y - vh * .16, bottom = y + vh * 1.16;
+    const firstBand = Math.floor(top / paintBandHeight);
+    const lastBand = Math.floor(bottom / paintBandHeight);
+    const candidates = new Set(stickyPaintTasks);
+    for (let band = firstBand; band <= lastBand; band++) {
+      const bucket = paintBands.get(band);
+      if (bucket) for (const task of bucket) candidates.add(task);
+    }
+    visibleCandidateCount = candidates.size;
+    visiblePaintTasks = [...candidates].filter((task) => {
+      const r = task.docRect;
+      return r && r.x + r.w >= left && r.x <= right && r.y + r.h >= top && r.y <= bottom;
+    });
+  }
+
+  function setDocRect(task) {
+    const r = task.el.getBoundingClientRect();
+    const sy = scrollY;
+    const sx = scrollX;
+    const cs = getComputedStyle(task.el);
+    task.docRect = { x: r.left + sx, y: r.top + sy, w: r.width, h: r.height };
+    task.sticky = ['fixed','sticky'].includes(cs.position);
+    task.scrollAncestors = scrollAncestorsOf(task.el);
+    task.clipRect = clippedDocumentRect(task.el);
+    task.layout = {
+      position: cs.position,
+      display: cs.display,
+      writingMode: cs.writingMode || 'horizontal-tb',
+      direction: cs.direction || 'ltr',
+      textOrientation: cs.textOrientation || 'mixed',
+      transform: cs.transform || 'none',
+      zIndex: cs.zIndex || 'auto',
+      overflowX: cs.overflowX || cs.overflow,
+      overflowY: cs.overflowY || cs.overflow,
+      scrollAncestorCount: task.scrollAncestors.length,
+      gridColumn: cs.gridColumn || 'auto', gridRow: cs.gridRow || 'auto',
+      flex: cs.flex || '0 1 auto', alignSelf: cs.alignSelf || 'auto', justifySelf: cs.justifySelf || 'auto',
+      order: Number(cs.order) || 0,
+      objectFit: cs.objectFit || 'fill', aspectRatio: cs.aspectRatio || 'auto',
+      visualRegionId: task.visualRegionId || 0
+    };
+    task.pageBand = Math.floor(Math.max(0, task.docRect.y) / Math.max(900, vh * 1.7));
+    task.longPage = task.docRect.y > MAX_DOCUMENT_HEIGHT || document.documentElement.scrollHeight > MAX_DOCUMENT_HEIGHT;
+    if (task.kind === 'text' || task.kind === 'shape') {
+      for (const part of task.parts) {
+        const fragments = [...part.range.getClientRects()].filter((q) => q.width >= 0 && q.height > 0);
+        const q = fragments.sort((a, b) => (b.width * b.height) - (a.width * a.height))[0]
+          || part.range.getBoundingClientRect();
+        part.rects = fragments.map((fragment) => ({
+          x: fragment.left + sx, y: fragment.top + sy, w: fragment.width, h: fragment.height
+        }));
+        part.rect = q.height > 0
+          ? { x: q.left + sx, y: q.top + sy, w: q.width, h: q.height }
+          : null;
+      }
+      const liveRects = task.parts.map((part) => part.rect).filter(Boolean);
+      const liveBounds = unionRects(liveRects.map((rect) => ({
+        left: rect.x, top: rect.y, right: rect.x + rect.w, bottom: rect.y + rect.h, width: rect.w, height: rect.h
+      })));
+      if (liveBounds.width > 0 && liveBounds.height > 0) {
+        task.docRect = { x: liveBounds.left, y: liveBounds.top, w: liveBounds.width, h: liveBounds.height };
+      }
+    }
+    task.lastRect = { ...task.docRect };
+    geometryMeasureCount++;
+  }
+
+  function captureFallbackTextRects(force = false) {
+    const textTasks = tasks.filter((task) => task.kind === 'text' && task.parts.length
+      && (force || task.parts.some((part) => !part.fallbackRect)));
+    if (!textTasks.length || !root?.setAttribute) return;
+    const marker = 'data-noir-font-probe';
+    const previous = root.getAttribute(marker);
+    const probeStyle = document.createElement('style');
+    probeStyle.textContent = `[${marker}], [${marker}] * { font-family: Arial, sans-serif !important; }`;
+    root.setAttribute(marker, '');
+    document.head.append(probeStyle);
+    try {
+      for (const task of textTasks) for (const part of task.parts) {
+        const q = part.range.getBoundingClientRect();
+        const fragments = [...part.range.getClientRects()].filter((fragment) => fragment.width >= 0 && fragment.height > 0);
+        part.fallbackRects = fragments.map((fragment) => ({
+          x: fragment.left + scrollX, y: fragment.top + scrollY, w: fragment.width, h: fragment.height
+        }));
+        part.fallbackRect = q.height > 0
+          ? { x: q.left + scrollX, y: q.top + scrollY, w: q.width, h: q.height }
+          : null;
+      }
+    } finally {
+      probeStyle.remove();
+      if (previous === null) root.removeAttribute(marker);
+      else root.setAttribute(marker, previous);
+    }
+    for (const task of textTasks) {
+      if (!task.fontWrapEvaluated) task.fallbackWrapMetrics = textWrapMetrics(task, true);
+    }
+  }
+
+  function textWrapMetrics(task, fallback = false) {
+    if (!task?.parts?.length || task.parts.some((part) =>
+      String(part.style?.writingMode || '').startsWith('vertical')
+      || String(part.style?.writingMode || '').startsWith('sideways'))) return null;
+    const prop = fallback ? 'fallbackRect' : 'rect';
+    const fontSize = task.parts[0]?.style?.fontSize || 16;
+    const tolerance = Math.max(2.5, fontSize * .20);
+    const buckets = [];
+    const lineByPart = new Int32Array(task.parts.length);
+    lineByPart.fill(-1);
+
+    for (let i = 0; i < task.parts.length; i++) {
+      const part = task.parts[i];
+      const rect = part?.[prop];
+      if (!rect || !/\S/u.test(part.text || '') || rect.h <= 0) continue;
+      const center = rect.y + rect.h * .5;
+      let bucket = null;
+      let nearest = tolerance + .01;
+      for (const candidate of buckets) {
+        const delta = Math.abs(candidate.center - center);
+        if (delta < nearest) { nearest = delta; bucket = candidate; }
+      }
+      if (!bucket) {
+        bucket = { center, indices: [], letters: 0, glyphs: 0 };
+        buckets.push(bucket);
+      }
+      bucket.indices.push(i);
+      bucket.glyphs++;
+      if (/[\p{L}\p{N}]/u.test(part.text)) bucket.letters++;
+      lineByPart[i] = buckets.indexOf(bucket);
+      bucket.center = bucket.center * .72 + center * .28;
+    }
+
+    const sorted = [...buckets].sort((a, b) => a.center - b.center);
+    const remap = new Map(sorted.map((bucket, index) => [buckets.indexOf(bucket), index]));
+    for (let i = 0; i < lineByPart.length; i++) {
+      if (lineByPart[i] >= 0) lineByPart[i] = remap.get(lineByPart[i]);
+    }
+
+    const orderedLines = sorted.map((bucket) => ({
+      letters: bucket.letters,
+      glyphs: bucket.glyphs,
+      center: bucket.center
+    }));
+    const wordStarts = [];
+    const wordEnds = [];
+    let wordStart = -1;
+    let wordLastLine = -1;
+    let splitWords = 0;
+    for (let i = 0; i < task.parts.length; i++) {
+      const part = task.parts[i];
+      const line = lineByPart[i];
+      if (/^\s+$/u.test(part?.text || '') || line < 0) {
+        if (wordStart >= 0) {
+          wordStarts.push(lineByPart[wordStart]);
+          wordEnds.push(wordLastLine);
+          wordStart = -1;
+          wordLastLine = -1;
+        }
+        continue;
+      }
+      if (wordStart < 0) wordStart = i;
+      if (wordLastLine >= 0 && line !== wordLastLine) splitWords++;
+      wordLastLine = line;
+    }
+    if (wordStart >= 0) {
+      wordStarts.push(lineByPart[wordStart]);
+      wordEnds.push(wordLastLine);
+    }
+    const wordBreaks = [];
+    for (let i = 1; i < wordStarts.length; i++) {
+      wordBreaks.push(wordStarts[i] !== wordEnds[i - 1]);
+    }
+    return {
+      lineCount: sorted.length,
+      singleLetterLines: orderedLines.filter((line) => line.letters === 1).length,
+      splitWords,
+      wordBreaks,
+      wordCount: wordStarts.length,
+      lineByPart: Array.from(lineByPart),
+      lettersPerLine: orderedLines.map((line) => line.letters),
+      glyphsPerLine: orderedLines.map((line) => line.glyphs)
+    };
+  }
+
+  function wrapMismatchScore(baseline, candidate, widthDelta = 0) {
+    if (!baseline || !candidate) return Infinity;
+    const orphanDelta = Math.max(0, candidate.singleLetterLines - baseline.singleLetterLines);
+    const splitDelta = Math.max(0, candidate.splitWords - baseline.splitWords);
+    const breaks = Math.max(baseline.wordBreaks.length, candidate.wordBreaks.length);
+    let breakMismatch = 0;
+    for (let i = 0; i < breaks; i++) {
+      if (!!baseline.wordBreaks[i] !== !!candidate.wordBreaks[i]) breakMismatch++;
+    }
+    const lineDelta = Math.abs(candidate.lineCount - baseline.lineCount);
+    // Keep the original line structure as the strongest objective. Width change
+    // is only a tie-breaker, so small aesthetic corrections beat literal width.
+    return orphanDelta * 150 + splitDelta * 90 + lineDelta * 24
+      + breakMismatch * 4.2 + Math.abs(widthDelta) * .30;
+  }
+
+  function ensureFontWrapRule(task) {
+    if (!task?.el?.isConnected || !document.head) return null;
+    let entry = fontWrapFitEntries.get(task.el);
+    if (entry) return entry;
+    if (!fontWrapStyleElement) {
+      fontWrapStyleElement = document.createElement('style');
+      fontWrapStyleElement.setAttribute('data-everiste-swarm-style', 'font-wrap-fit');
+      fontWrapStyleElement.textContent = '/* EveristeNoir scoped font-wrap fitting rules */';
+      document.head.append(fontWrapStyleElement);
+      fontWrapStyleSheet = fontWrapStyleElement.sheet;
+    }
+    if (!fontWrapStyleSheet) return null;
+    const attribute = 'data-everiste-font-wrap-fit';
+    const originalAttribute = task.el.getAttribute(attribute);
+    const token = `fit-${++fontWrapRuleCounter}`;
+    task.el.setAttribute(attribute, token);
+    const selector = `[${attribute}="${token}"]`;
+    let rule;
+    try {
+      const index = fontWrapStyleSheet.insertRule(
+        `${selector}{box-sizing:border-box!important;min-width:0!important;width:100px!important;max-width:100px!important;}`, 
+        fontWrapStyleSheet.cssRules.length
+      );
+      rule = fontWrapStyleSheet.cssRules[index];
+    } catch (_) {
+      if (originalAttribute === null) task.el.removeAttribute(attribute);
+      else task.el.setAttribute(attribute, originalAttribute);
+      return null;
+    }
+    entry = { token, originalAttribute, rule, width: 0, summary: null, counted: false, centeredMargins: !!task.fontWrapCenteredBox };
+    fontWrapFitEntries.set(task.el, entry);
+    return entry;
+  }
+
+  function setFontWrapRuleWidth(entry, width) {
+    if (!entry?.rule || !Number.isFinite(width)) return;
+    const value = `${Math.max(60, width).toFixed(2)}px`;
+    entry.rule.style.setProperty('width', value, 'important');
+    entry.rule.style.setProperty('max-width', value, 'important');
+    if (entry.centeredMargins) {
+      entry.rule.style.setProperty('margin-left', 'auto', 'important');
+      entry.rule.style.setProperty('margin-right', 'auto', 'important');
+    }
+  }
+
+  function restoreFontWrapRule(el) {
+    const entry = fontWrapFitEntries.get(el);
+    if (!entry) return;
+    if (el.getAttribute('data-everiste-font-wrap-fit') === entry.token) {
+      if (entry.originalAttribute === null) el.removeAttribute('data-everiste-font-wrap-fit');
+      else el.setAttribute('data-everiste-font-wrap-fit', entry.originalAttribute);
+    }
+    fontWrapFitEntries.delete(el);
+    if (fontWrapStyleSheet && entry.rule) {
+      for (let i = fontWrapStyleSheet.cssRules.length - 1; i >= 0; i--) {
+        if (fontWrapStyleSheet.cssRules[i] === entry.rule) { fontWrapStyleSheet.deleteRule(i); break; }
+      }
+    }
+    if (entry.counted) fontWrapFitCount = Math.max(0, fontWrapFitCount - 1);
+  }
+
+  function clearTextColorAdjustments() {
+    for (const task of [...textColorEntries.keys()]) restoreTextColorOverride(task);
+    textColorStyleElement?.remove();
+    textColorStyleElement = null; textColorStyleSheet = null;
+  }
+
+  function clearFontWrapAdjustments() {
+    for (const el of [...fontWrapFitEntries.keys()]) restoreFontWrapRule(el);
+    fontWrapStyleElement?.remove();
+    fontWrapStyleElement = null;
+    fontWrapStyleSheet = null;
+  }
+
+  function wrapCandidateWidths(task) {
+    const el = task.el;
+    const current = el.getBoundingClientRect().width;
+    if (!(current >= 96) || !el.parentElement) return [];
+    const cs = getComputedStyle(el);
+    if (cs.display === 'inline' || cs.display === 'contents' || cs.position === 'absolute' && !el.offsetParent) return [];
+    if (cs.writingMode && !cs.writingMode.startsWith('horizontal')) return [];
+    const parent = el.parentElement;
+    const parentStyle = getComputedStyle(parent);
+    const parentContentWidth = Math.max(0, parent.clientWidth
+      - (parseFloat(parentStyle.paddingLeft) || 0) - (parseFloat(parentStyle.paddingRight) || 0));
+    const marginLeft = parseFloat(cs.marginLeft) || 0;
+    const marginRight = parseFloat(cs.marginRight) || 0;
+    // Centered auto margins are used-value pixels in getComputedStyle(). They
+    // recalculate when width changes, so treating them as fixed margin cost
+    // incorrectly makes the available expansion zero.
+    const centeredAutoMargins = marginLeft + marginRight > 4
+      && Math.abs(marginLeft - marginRight) < 2
+      && Math.abs(parentContentWidth - current - marginLeft - marginRight) < 3;
+    task.fontWrapCenteredBox = centeredAutoMargins;
+    const marginCost = centeredAutoMargins ? 0 : marginLeft + marginRight;
+    const availableGrow = Math.max(0, parentContentWidth - current - marginCost);
+    const growLimit = Math.min(current * .20, availableGrow * .92);
+    const shrinkLimit = current * .22;
+    const candidates = new Set([current]);
+    for (const fraction of [.04, .08, .12, .16, .20, .22]) {
+      const shrink = Math.max(72, current * (1 - fraction));
+      if (shrink < current - 2) candidates.add(shrink);
+      const grow = current + Math.min(growLimit, current * fraction);
+      if (grow > current + 2) candidates.add(grow);
+    }
+    return [...candidates].filter((width) => width >= current - shrinkLimit - .5
+      && width <= current + growLimit + .5).sort((a, b) => Math.abs(a - current) - Math.abs(b - current));
+  }
+
+  function fitTextWrapToFallback(task, force = false) {
+    if (task.kind !== 'text' || !task.fontReady || !task.parts.length) return false;
+    if (task.fontWrapEvaluated && !force) return false;
+    task.fontWrapEvaluated = true;
+    const baseline = task.fallbackWrapMetrics || textWrapMetrics(task, true);
+    if (!baseline || baseline.lineCount < 2) return false;
+    const currentMetrics = textWrapMetrics(task, false);
+    if (!currentMetrics || currentMetrics.lineCount < 2) return false;
+    const currentScore = wrapMismatchScore(baseline, currentMetrics, 0);
+    const trigger = currentMetrics.singleLetterLines > baseline.singleLetterLines
+      || currentMetrics.splitWords > baseline.splitWords
+      || Math.abs(currentMetrics.lineCount - baseline.lineCount) >= 2
+      || currentScore >= 12;
+    if (!trigger) return false;
+    const widths = wrapCandidateWidths(task);
+    if (widths.length <= 1) return false;
+    const currentBox = task.el.getBoundingClientRect();
+    const currentBoxDoc = { x: currentBox.left + scrollX, y: currentBox.top + scrollY, w: currentBox.width, h: currentBox.height };
+    const currentWidth = currentBox.width;
+    let best = { width: currentWidth, score: currentScore, metrics: currentMetrics };
+    const entry = ensureFontWrapRule(task);
+    if (!entry) return false;
+    entry.centeredMargins = !!task.fontWrapCenteredBox;
+    for (const width of widths) {
+      if (Math.abs(width - currentWidth) < 1.5) continue;
+      setFontWrapRuleWidth(entry, width);
+      // Force layout once per candidate, then use each existing Range. This is
+      // isolated to the affected text owner; no whole-document measurement.
+      task.el.getBoundingClientRect();
+      setDocRect(task);
+      const metrics = textWrapMetrics(task, false);
+      const delta = Math.abs(width - currentWidth) / Math.max(1, currentWidth) * 100;
+      const score = wrapMismatchScore(baseline, metrics, delta);
+      if (score < best.score) best = { width, score, metrics };
+    }
+    const gain = currentScore - best.score;
+    if (best.width !== currentWidth && gain >= 3.5) {
+      setFontWrapRuleWidth(entry, best.width);
+      task.el.getBoundingClientRect();
+      setDocRect(task);
+      entry.width = best.width;
+      entry.summary = {
+        width: Number(best.width.toFixed(2)),
+        baselineLines: baseline.lineCount,
+        originalLines: currentMetrics.lineCount,
+        fittedLines: best.metrics.lineCount,
+        originalSingleLetterLines: currentMetrics.singleLetterLines,
+        fittedSingleLetterLines: best.metrics.singleLetterLines,
+        scoreGain: Number(gain.toFixed(2)),
+        mode: best.width > currentWidth ? 'expanded' : 'narrowed'
+      };
+      task.fontWrapFit = { ...entry.summary };
+      const fittedBox = task.el.getBoundingClientRect();
+      task.fontWrapMotion = {
+        mode: entry.summary.mode,
+        startedAt: task.worker ? now() : 0,
+        played: !!task.worker,
+        duration: 560,
+        from: currentBoxDoc,
+        to: { x: fittedBox.left + scrollX, y: fittedBox.top + scrollY, w: fittedBox.width, h: fittedBox.height }
+      };
+      entry.counted = true;
+      fontWrapFitCount++;
+      return true;
+    }
+    restoreFontWrapRule(task.el);
+    task.fontWrapFit = null;
+    setDocRect(task);
+    return false;
+  }
+
+  function fitLoadedTextWraps(force = false) {
+    let fitted = 0;
+    for (const task of tasks) {
+      if (task.kind !== 'text' || !task.fontReady || task.fontWrapEvaluated && !force) continue;
+      if (fitTextWrapToFallback(task, force)) fitted++;
+    }
+    return fitted;
+  }
+
+  function measureTasks(resetChanged = false) {
+    const sy = scrollY;
+    for (const task of tasks) {
+      const old = task.lastRect;
+      setDocRect(task);
+      if (resetChanged && old) {
+        const d = Math.max(Math.abs(old.x - task.docRect.x), Math.abs(old.y - task.docRect.y), Math.abs(old.w - task.docRect.w), Math.abs(old.h - task.docRect.h));
+        if (d > 2.5 && (task.state === 'done' || task.state === 'active') && !finished) resetTask(task);
+      }
+      if (task.sticky && task.parts.length) {
+        // Range geometry for fixed/sticky text must be remeasured as scroll changes.
+        for (const part of task.parts) {
+          const q = part.range.getBoundingClientRect();
+          part.rect = q.height > 0 ? { x: q.left + scrollX, y: q.top + sy, w: q.width, h: q.height } : null;
+        }
+      }
+    }
+  }
+
+  function resetTask(task) {
+    destroyTypingMirror(task);
+    clearTaskLayerHidden(task);
+    task.morphUntil = 0;
+    restoreTextColorOverride(task);
+    task.colorReview = null;
+    task.colorReviews = []; task.colorReviewsPrepared = false;
+    task.chosenTextColor = null;
+    task.textColorApplied = false;
+    task.formatReview = null;
+    task.formatAppliedCount = 0;
+    for (const run of task.formatRuns || []) { run.progress = 0; run.active = false; run.selected = false; run.applied = false; run.stage = 'queued'; }
+    task.typingFrontier = null; task.caretFrontier = null; task.typingPhase = 'caret-lead';
+    if (task.state === 'done') { completed = Math.max(0, completed - 1); adjustSupervisorTask(task, 'done', 'pending'); }
+    if (task.state === 'active') { activeCount = Math.max(0, activeCount - 1); adjustSupervisorTask(task, 'active', 'pending'); }
+    if (task.worker) task.worker.task = null;
+    task.worker = null;
+    task.state = 'pending';
+    task.progress = 0;
+    if (livePageExposed && incrementalBuildMode && task.el !== root) setTaskLayerHidden(task, true);
+    task.fontApplied = false;
+    task.fontAppliedAt = 0;
+    task.selectionFlashUntil = 0;
+    task.changedAt = now();
+    task.pendingSince = task.changedAt;
+    if (task.kind === 'text') { prepareTextColorReviews(task); configureTextTaskSchedule(task); }
+    queueDirty = true;
+  }
+
+  function buildPerceptualGraph() {
+    const groups = new Map();
+    const ensureSupervisor = (node) => {
+      if (!node) return null;
+      let sup = groups.get(node);
+      if (sup) return sup;
+      if (!visualRegionIds.has(node)) visualRegionIds.set(node, nextVisualRegionId++);
+      sup = {
+        id: visualRegionIds.get(node), node, parentId: null, depth: 0,
+        label: node.getAttribute?.('aria-label') || node.getAttribute?.('data-cs-label') || node.tagName?.toLowerCase() || 'root',
+        layout: layoutDescriptor(node), bounds: null, center: { x: 0, y: 0 },
+        tasks: [], taskCount: 0, directTaskCount: 0, pendingCount: 0, activeCount: 0, doneCount: 0,
+        workerIds: new Set(), priority: 0, maxSalience: 0, visualRoles: {}, status: 'queued', lastAssignedAt: 0, childIds: []
+      };
+      groups.set(node, sup);
+      return sup;
+    };
+
+    // Every task belongs to one leaf region, while its counters roll up to
+    // semantic/layout ancestors. This creates an actual supervisor tree rather
+    // than a flat list of section buckets.
+    for (const task of tasks) {
+      const leaf = task.visualRegionNode || task.regionNode || root;
+      const path = [];
+      let node = leaf;
+      while (node && node !== root.parentElement) {
+        if (node === leaf || node === root || isLayoutBoundary(node)) path.push(node);
+        if (node === root) break;
+        node = node.parentElement;
+      }
+      if (!path.includes(root)) path.push(root);
+      const uniquePath = [...new Set(path)];
+      for (let i = uniquePath.length - 1; i >= 0; i--) ensureSupervisor(uniquePath[i]);
+
+      const leafSupervisor = ensureSupervisor(leaf) || ensureSupervisor(root);
+      task.supervisorId = leafSupervisor.id;
+      task.supervisorPath = uniquePath.map((entry) => visualRegionIds.get(entry));
+
+      const r = task.docRect;
+      for (const regionNode of uniquePath) {
+        const sup = ensureSupervisor(regionNode);
+        sup.tasks.push(task);
+        sup.taskCount++;
+        sup.priority = Math.max(sup.priority, task.priority || 0);
+        sup.maxSalience = Math.max(sup.maxSalience, task.visual?.salience || 0);
+        const visualRole = task.visual?.role || 'content';
+        sup.visualRoles[visualRole] = (sup.visualRoles[visualRole] || 0) + 1;
+        if (task.state === 'done') sup.doneCount++;
+        else if (task.state === 'active') sup.activeCount++;
+        else sup.pendingCount++;
+        if (r) {
+          if (!sup.bounds) sup.bounds = { x: r.x, y: r.y, w: r.w, h: r.h };
+          else {
+            const right = Math.max(sup.bounds.x + sup.bounds.w, r.x + r.w);
+            const bottom = Math.max(sup.bounds.y + sup.bounds.h, r.y + r.h);
+            sup.bounds.x = Math.min(sup.bounds.x, r.x);
+            sup.bounds.y = Math.min(sup.bounds.y, r.y);
+            sup.bounds.w = right - sup.bounds.x;
+            sup.bounds.h = bottom - sup.bounds.y;
+          }
+        }
+      }
+      leafSupervisor.directTaskCount++;
+    }
+
+    // Link each supervisor to its nearest ancestor supervisor. The root is
+    // always represented, even when the host shell is a plain div.
+    ensureSupervisor(root);
+    supervisors = [...groups.values()];
+    supervisorById = new Map(supervisors.map((sup) => [sup.id, sup]));
+    for (const sup of supervisors) {
+      if (sup.bounds) sup.center = { x: sup.bounds.x + sup.bounds.w / 2, y: sup.bounds.y + sup.bounds.h / 2 };
+      let parent = sup.node?.parentElement;
+      while (parent && parent !== root.parentElement) {
+        const parentSup = groups.get(parent);
+        if (parentSup && parentSup !== sup) { sup.parentId = parentSup.id; break; }
+        parent = parent.parentElement;
+      }
+    }
+    // Parent links are acyclic DOM ancestry. Resolve depths top-down.
+    const depthOf = (sup, seen = new Set()) => {
+      if (!sup.parentId) return 0;
+      if (seen.has(sup.id)) return 0;
+      seen.add(sup.id);
+      const parent = supervisorById.get(sup.parentId);
+      return parent ? depthOf(parent, seen) + 1 : 0;
+    };
+    for (const sup of supervisors) {
+      sup.depth = depthOf(sup);
+      if (sup.parentId) supervisorById.get(sup.parentId)?.childIds.push(sup.id);
+      sup.status = sup.activeCount ? 'active' : sup.pendingCount ? 'queued' : 'complete';
+    }
+    for (const task of tasks) {
+      const leaf = supervisorById.get(task.supervisorId);
+      if (task.layout && leaf) {
+        task.layout.visualRegion = { ...leaf.layout, bounds: leaf.bounds ? { ...leaf.bounds } : leaf.layout.bounds };
+        task.layout.visualRegionId = leaf.id;
+        task.layout.supervisorPath = [...(task.supervisorPath || [])];
+      }
+    }
+    for (const worker of workers) {
+      if (worker.task) worker.supervisorId = worker.task.supervisorId;
+      let sup = supervisorById.get(worker.supervisorId);
+      while (sup) {
+        sup.workerIds.add(worker.id);
+        sup = sup.parentId ? supervisorById.get(sup.parentId) : null;
+      }
+    }
+  }
+
+  function detachWorkerFromSupervisors(worker) {
+    let sup = supervisorById.get(worker.supervisorId);
+    while (sup) {
+      sup.workerIds.delete(worker.id);
+      sup = sup.parentId ? supervisorById.get(sup.parentId) : null;
+    }
+    worker.supervisorId = null;
+  }
+
+  function attachWorkerToSupervisors(worker, supervisorId) {
+    if (worker.supervisorId && worker.supervisorId !== supervisorId) detachWorkerFromSupervisors(worker);
+    worker.supervisorId = supervisorId;
+    let sup = supervisorById.get(supervisorId);
+    while (sup) {
+      sup.workerIds.add(worker.id);
+      sup = sup.parentId ? supervisorById.get(sup.parentId) : null;
+    }
+  }
+
+  function supervisorContinuityPenalty(worker, task) {
+    const sup = supervisorById.get(task.supervisorId);
+    if (!sup) return 0;
+    const continuity = worker.supervisorId === sup.id ? -138 : 0;
+    const load = Math.max(0, sup.workerIds.size - 2) * 24;
+    const completionUrgency = sup.pendingCount > 0 && sup.pendingCount <= 3 ? -18 : 0;
+    return continuity + load + completionUrgency;
+  }
+
+  function adjustSupervisorTask(task, from, to) {
+    if (from === to) return;
+    let sup = supervisorById.get(task.supervisorId);
+    const key = (state) => state === 'done' ? 'doneCount' : state === 'active' ? 'activeCount' : 'pendingCount';
+    while (sup) {
+      sup[key(from)] = Math.max(0, sup[key(from)] - 1);
+      sup[key(to)]++;
+      sup.status = sup.activeCount ? 'active' : sup.pendingCount ? 'queued' : 'complete';
+      sup = sup.parentId ? supervisorById.get(sup.parentId) : null;
+    }
+  }
+
+  function rebuildTaskGraph(preserveExisting = false) {
+    const previouslyDiscovered = preserveExisting ? tasks.slice() : [];
+    visualRegionCache = new WeakMap();
+    layoutBoundaryCache = new WeakMap();
+    const previousGeometry = new Map(tasks.map((task) => [task, task.lastRect ? { ...task.lastRect } : null]));
+    const descriptions = discoverDescriptions();
+    const next = [];
+    descriptions.forEach((d, i) => {
+      let byKind = taskIndex.get(d.el);
+      if (!byKind) { byKind = new Map(); taskIndex.set(d.el, byKind); }
+      let task = byKind.get(d.kind);
+      const signature = taskSignature(d.el, d.kind);
+      if (!task) {
+        task = makeTask(d.el, d.kind, i, signature);
+        byKind.set(d.kind, task);
+      } else {
+        if (task.lastRect && !previousGeometry.has(task)) previousGeometry.set(task, { ...task.lastRect });
+        task.domOrder = i;
+        if (task.signature !== signature) {
+          destroyTypingMirror(task);
+          if (d.kind === 'text') restoreTextColorOverride(task);
+          task.signature = signature;
+          if (d.kind === 'text' || d.kind === 'shape') {
+            task.colorReview = null; task.colorReviews = []; task.colorReviewsPrepared = false; task.chosenTextColor = null; task.textColorApplied = false;
+            task.parts = collectTextSegments(d.el);
+            task.hyperlinkTargets = d.kind === 'text' ? collectHyperlinkTargets(d.el, task.parts) : [];
+            task.linkReview = null;
+            task.revealAlpha = new Float32Array(task.parts.length);
+            task.textMode = textBuildMode(d.el, task.parts);
+            task.buildMode = task.textMode;
+            task.wordGroups = task.textMode === 'words' ? makeWordGroups(task.parts) : [];
+            task.charTimeline = task.textMode === 'type' ? characterTimeline(task.parts, d.el) : null;
+            task.typingScript = task.charTimeline?.script || []; task.typoCount = task.charTimeline?.profile?.mistakeCount || 0;
+            task.formatRuns = makeFormatRuns(task.parts, task.textMode === 'type' ? TYPE_REVEAL_FRACTION : .55);
+            task.formatReview = null; task.formatAppliedCount = 0; task.plainStyleCache = new WeakMap();
+            task.wordsTimeline = task.textMode === 'words' ? wordTimeline(task.wordGroups, task.parts) : null;
+            task.typingFraction = task.textMode === 'type' ? TYPE_REVEAL_FRACTION : .55;
+            task.duration = estimateTextTaskDuration(task.textMode, task.parts, task.charTimeline, task.wordGroups);
+            task.typingFrontier = null;
+            task.fontReady = false;
+            task.fontSettled = false;
+            task.fontApplied = false;
+            task.fontAppliedAt = 0;
+            task.selectionFlashUntil = 0;
+          }
+          if (d.kind === 'media') { task.image = createMediaObject(d.el); task.mediaDirection = d.el.getAttribute('data-cs-dir') || 't'; }
+          if (d.kind === 'frame') { task.bgImage = createBackgroundAsset(d.el); }
+          if (d.kind === 'control') task.controlLabel = controlLabel(d.el);
+          task.label = d.el.getAttribute('data-cs-label') || d.el.getAttribute('aria-label') || '';
+          const cs = getComputedStyle(d.el);
+          task.style = {
+            background: cs.backgroundColor, backgroundImage: cs.backgroundImage,
+            borderColor: cs.borderTopColor, borderWidth: parseFloat(cs.borderTopWidth) || 0,
+            borderStyle: cs.borderTopStyle,
+            borders: ['Top','Right','Bottom','Left'].map((side) => ({
+              width: parseFloat(cs[`border${side}Width`]) || 0,
+              style: cs[`border${side}Style`], color: cs[`border${side}Color`]
+            })),
+            borderRadius: parseFloat(cs.borderTopLeftRadius) || 0,
+            boxShadow: cs.boxShadow, backgroundSize: cs.backgroundSize,
+            backgroundPosition: cs.backgroundPosition, objectFit: cs.objectFit,
+            objectPosition: cs.objectPosition, opacity: Number(cs.opacity || 1),
+            color: textColorOriginals.get(d.el) || cs.color, controlColor: cs.color, controlBackground: cs.backgroundColor,
+            controlBorderColor: cs.borderTopColor, controlBorderWidth: parseFloat(cs.borderTopWidth) || 1,
+            controlRadius: parseFloat(cs.borderTopLeftRadius) || 3,
+            lineColor: d.el.tagName === 'HR' ? cs.borderTopColor : (alphaOf(cs.backgroundColor) > 0 ? cs.backgroundColor : cs.borderTopColor),
+            lineWidth: Math.max(parseFloat(cs.borderTopWidth) || 0, parseFloat(cs.borderBottomWidth) || 0, parseFloat(cs.borderLeftWidth) || 0, parseFloat(cs.borderRightWidth) || 0, 1)
+          };
+          resetTask(task);
+        }
+      }
+      task.label = d.el.getAttribute('data-cs-label') || d.el.getAttribute('aria-label') || task.label || '';
+      task.visual = visualProfile(d.el, d.kind);
+      task.priority = clamp(semanticPriority(d.el, d.kind) + task.visual.salience, -2, 6.65);
+      const region = getTaskRegion(d.el);
+      const visualRegion = getVisualRegion(d.el);
+      task.regionNode = region.node;
+      task.regionId = region.id;
+      task.visualRegionNode = visualRegion.node;
+      task.visualRegionId = visualRegion.id;
+      task.supervisorId = visualRegion.id;
+      task.copyEnabled = d.el.getAttribute('data-cs-copy') !== 'false';
+      task.relocateEnabled = d.el.getAttribute('data-cs-relocate') === 'true';
+      if (d.kind === 'media') task.mediaDirection = d.el.getAttribute('data-cs-dir') || 't';
+      next.push(task);
+    });
+    const liveSet = new Set(next);
+    if (preserveExisting) {
+      // Previously discovered task objects are retained for smooth revisits.
+      const openScopes = new Set(openQueryRoots());
+      for (const task of previouslyDiscovered) {
+        const el = task.el;
+        const hint = swarmHint(el) || buildHint(el);
+        const nodeRoot = el?.getRootNode?.();
+        const withinRoot = !!el && (root.contains(el) || openScopes.has(nodeRoot));
+        const eligible = el?.isConnected && withinRoot && visibleElement(el)
+          && !['ignore','skip','none'].includes(hint);
+        if (eligible) liveSet.add(task);
+      }
+    }
+    // New dynamic tasks may not have geometry yet. The bounded-set ranking
+    // reads viewport distance and visibility, so measure only those new tasks
+    // before comparing them (never let a null docRect enter the scheduler).
+    for (const task of liveSet) if (!task.docRect) setDocRect(task);
+    if (liveSet.size > MAX_TASKS) {
+      const ranked = [...liveSet].sort((a, b) => {
+        const rank = (task) => {
+          const active = task.state === 'active' ? -1e9 : 0;
+          const visible = taskInViewport(task) ? -1e7 : 0;
+          const pending = task.state === 'pending' ? -1e5 : 0;
+          const distance = distanceToViewport(task);
+          return active + visible + pending + distance * .12 - (task.priority || 0) * 120;
+        };
+        return rank(a) - rank(b);
+      });
+      liveSet.clear();
+      ranked.slice(0, MAX_TASKS).forEach((task) => liveSet.add(task));
+    }
+    // If the working-set cap evicts a task that was being edited, release its
+    // worker only after the final bounded set is known.
+    for (const task of tasks) if (!liveSet.has(task) && task.worker) {
+      task.worker.task = null; task.worker.state = 'idle'; task.worker.history.length = 0; task.worker = null;
+      if (task.state === 'active') { task.state = 'pending'; task.pendingSince = now(); }
+    }
+    tasks = [...liveSet];
+    sharedTextPalette = null;
+    tasks.sort((a, b) => {
+      if (a.el === b.el) return kindPriority(a.kind) - kindPriority(b.kind);
+      const pos = a.el.compareDocumentPosition(b.el);
+      if (pos & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
+      if (pos & Node.DOCUMENT_POSITION_PRECEDING) return 1;
+      return a.domOrder - b.domOrder;
+    });
+    tasks.forEach((task, index) => { task.domOrder = index; });
+    for (const task of tasks) {
+      if (task.kind !== 'text') continue;
+      prepareTextColorReviews(task);
+      configureTextTaskSchedule(task);
+    }
+    for (const [el] of taskIndex) if (!el.isConnected) taskIndex.delete(el);
+    for (const el of pendingDiscoveryElements) {
+      if (!el.isConnected || taskIndex.has(el)) pendingDiscoveryElements.delete(el);
+    }
+    // Prevent the persistent revisit cache from growing without bound on a
+    // continuously-mutating application. Prefer currently active DOM elements.
+    if (taskIndex.size > MAX_TASKS * 4) {
+      const currentElements = new Set(tasks.map((task) => task.el));
+      for (const [el] of taskIndex) {
+        if (!currentElements.has(el) && taskIndex.size > MAX_TASKS * 3) taskIndex.delete(el);
+      }
+    }
+    taskAncestors = new WeakSet();
+    for (const task of tasks) {
+      let ancestor = task.el.parentElement;
+      while (ancestor) { taskAncestors.add(ancestor); if (ancestor === root) break; ancestor = ancestor.parentElement; }
+    }
+    measureTasks(false);
+    captureFallbackTextRects(true);
+    // If content insertion/reflow moves a previously completed layer, rebuild
+    // that layer rather than silently teleporting the completed drawing.
+    for (const task of tasks) {
+      const old = previousGeometry.get(task);
+      if (!old || !['done','active'].includes(task.state)) continue;
+      const delta = Math.max(Math.abs(old.x - task.docRect.x), Math.abs(old.y - task.docRect.y),
+        Math.abs(old.w - task.docRect.w), Math.abs(old.h - task.docRect.h));
+      if (delta > 10) resetTask(task);
+    }
+    activeCount = tasks.filter((task) => task.state === 'active').length;
+    completed = tasks.filter((task) => task.state === 'done').length;
+    attachDependencies();
+    buildPerceptualGraph();
+    paintTasks = [...tasks].sort((a, b) => kindPriority(a.kind) - kindPriority(b.kind) || a.domOrder - b.domOrder);
+    rebuildPaintBands();
+    refreshVisiblePaintTasks(true);
+    hideUnfinishedTaskLayers(false);
+    if (resizeObserver) tasks.forEach((task) => { try { resizeObserver.observe(task.el); } catch (_) {} });
+    if (tasks.some((task) => task.state === 'pending') && finished) reactivate();
+    completed = tasks.filter((task) => task.state === 'done').length;
+    activeCount = tasks.filter((task) => task.state === 'active').length;
+    queueDirty = true;
+  }
+
+  function attachDependencies() {
+    const frames = tasks.filter((t) => t.kind === 'frame');
+    const childCounts = new Map();
+    const frameByElement = new Map(frames.map((frame) => [frame.el, frame]));
+    for (const task of tasks) {
+      task.parent = null;
+      task.groupMaster = null;
+      task.duplicateIndex = 0;
+      let parent = task.kind === 'frame' ? task.el.parentElement : task.el;
+      while (parent && parent !== root.parentElement) {
+        const found = frameByElement.get(parent);
+        if (found && found !== task) { task.parent = found; break; }
+        parent = parent.parentElement;
+      }
+      if (task.parent) {
+        const n = childCounts.get(task.parent) || 0;
+        task.siblingIndex = n;
+        childCounts.set(task.parent, n + 1);
+      }
+    }
+
+    // Repeated sibling frames are recognised as a master + copies. This is
+    // heuristic, so authors can opt out with data-no-swarm-duplicate.
+    const buckets = new Map();
+    for (const task of frames) {
+      const el = task.el;
+      if (el.hasAttribute('data-no-swarm-duplicate') || task.copyEnabled === false) continue;
+      const parent = el.parentElement;
+      const cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/).filter(Boolean).sort().join('.') : '';
+      if (!parent || !cls) continue;
+      const key = `${el.tagName}|${cls}`;
+      let byKey = buckets.get(parent);
+      if (!byKey) { byKey = new Map(); buckets.set(parent, byKey); }
+      const group = byKey.get(key) || [];
+      group.push(task);
+      byKey.set(key, group);
+    }
+    for (const byKey of buckets.values()) for (const group of byKey.values()) {
+      if (group.length < 2 || group.length > 14) continue;
+      group.sort((a, b) => a.docRect.y - b.docRect.y || a.docRect.x - b.docRect.x);
+      const master = group[0];
+      group.slice(1).forEach((copy, i) => { copy.groupMaster = master; copy.duplicateIndex = i + 1; });
+    }
+
+    for (const task of tasks) {
+      const deps = [];
+      if (task.parent) deps.push(task.parent);
+      if (task.groupMaster) deps.push(task.groupMaster);
+      task.dependencies = deps;
+      task.row = Math.floor(task.docRect.y / 48);
+    }
+  }
+
+  function isTaskAvailable(task) {
+    if (task.state !== 'pending') return false;
+    if (task.kind === 'text' && !task.fontSettled) return false;
+    if (!taskInBuildViewport(task)) return false;
+    // Ancestor dependencies are visual ordering hints, not a document-wide
+    // lock. A parent outside the current viewport must never block a visible
+    // child (for example, opening a long page at its footer). Only wait for a
+    // parent when that parent is itself visible and being reconstructed now.
+    return (task.dependencies || []).every((dep) => !taskInBuildViewport(dep)
+      || dep.state === 'done' || dep.state === 'active' && dep.progress > .68);
+  }
+
+  function distanceToViewport(task) {
+    const y = task.docRect.y + task.docRect.h * .5;
+    const top = scrollY - vh * .08;
+    const bottom = scrollY + vh * 1.02;
+    const center = scrollY + vh * .43;
+    if (y >= top && y <= bottom) return Math.abs(y - center) * .14;
+    if (scrollDirection >= 0 && y > bottom && y <= scrollY + vh * 1.75) return 230 + (y - bottom) * .16;
+    if (scrollDirection < 0 && y < top && y >= scrollY - vh * .75) return 230 + (top - y) * .16;
+    if (y > bottom && y <= scrollY + vh * 1.75) return 430 + (y - bottom) * .22;
+    if (y < top && y >= scrollY - vh * .75) return 430 + (top - y) * .22;
+    return 1700 + Math.min(Math.abs(y - top), Math.abs(y - bottom)) * .55;
+  }
+
+  function waitingBonus(task, t = now()) {
+    return clamp((t - (task.pendingSince || t)) / 22, 0, 150);
+  }
+
+  function regionFairnessPenalty(task, t = now()) {
+    const last = regionLastStarted.get(task.regionNode);
+    if (!last) return 0;
+    const elapsed = t - last;
+    return elapsed < 1250 ? (1250 - elapsed) * .105 : 0;
+  }
+
+  function queueScore(task, t = now()) {
+    const distance = distanceToViewport(task);
+    const priority = (task.priority || 0) * 92;
+    const age = waitingBonus(task, t);
+    const durationCost = clamp((task.duration || 700) / 1400, .35, 1.8) * 18;
+    const longPagePenalty = task.longPage && task.pageBand > 0 ? Math.min(28, task.pageBand * 2.2) : 0;
+    return distance + durationCost + longPagePenalty + regionFairnessPenalty(task, t) - priority - age;
+  }
+
+  function taskStartPoint(task) {
+    const r = task.docRect;
+    if (task.kind === 'text') {
+      const part = task.parts.find((p) => p.rect && p.text.trim());
+      return part ? { x: part.rect.x + (part.style.direction === 'rtl' ? part.rect.w : 0), y: part.rect.y + part.rect.h * .7 } : { x: r.x, y: r.y };
+    }
+    if (task.kind === 'line') return { x: r.x, y: r.y + r.h / 2 };
+    if (task.kind === 'media' || task.kind === 'control') return { x: r.x, y: r.y };
+    return { x: r.x, y: r.y };
+  }
+
+  function taskTarget(task) {
+    const review = task.colorReview;
+    const formatReview = task.formatReview;
+    if (task.kind === 'text' && formatReview?.active) {
+      const part = task.parts[formatReview.startIndex];
+      const rect = part?.rect || part?.fallbackRect;
+      if (rect) return { x: rect.x + rect.w * .5, y: rect.y + rect.h * .55 };
+    }
+    if (task.kind === 'text' && review?.active && review.stage === 'selecting-text') {
+      const part = task.parts[review.startIndex];
+      const rect = part?.rect || part?.fallbackRect;
+      if (rect) return { x: rect.x + rect.w * .5, y: rect.y + rect.h * .55 };
+    }
+    if (task.kind === 'text' && review?.active && ['opening-palette','previewing-color','applying-color'].includes(review.stage)) {
+      const layout = colorPaletteLayout(task);
+      const swatch = layout?.swatches?.[review.previewIndex] || layout?.swatches?.[0];
+      if (swatch) return { x: swatch.x + scrollX, y: swatch.y + scrollY };
+    }
+    const wrapMotion = task.fontWrapMotion;
+    if (wrapMotion?.played && now() - wrapMotion.startedAt < wrapMotion.duration) {
+      return { x: wrapMotion.mode === 'expanded' ? wrapMotion.to.x + wrapMotion.to.w : wrapMotion.to.x,
+        y: wrapMotion.to.y + wrapMotion.to.h * .5 };
+    }
+    const r = task.docRect;
+    const p = task.progress;
+    if (task.kind === 'frame' || task.kind === 'media' || task.kind === 'control') return { x: r.x + r.w * easeOut(p), y: r.y + r.h * easeOut(p) };
+    if (task.kind === 'line') return r.w >= r.h
+      ? { x: r.x + r.w * easeOut(p), y: r.y + r.h / 2 }
+      : { x: r.x + r.w / 2, y: r.y + r.h * easeOut(p) };
+    if (task.kind === 'text') {
+      const n = Math.min(task.parts.length - 1, Math.max(0, Math.floor(task.parts.length * clamp(p / .62))));
+      const part = task.parts[n];
+      const rect = part?.fallbackRect || part?.rect;
+      if (part && rect) return { x: rect.x + rect.w, y: rect.y + rect.h * .68 };
+    }
+    return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+  }
+
+  function makeWorker(i) {
+    const angle = i / MAX_WORKERS * Math.PI * 2;
+    const x = scrollX + vw * (.5 + Math.cos(angle) * .18);
+    const y = scrollY + vh * (.38 + Math.sin(angle) * .15);
+    const roles = ['layout', 'type', 'media'];
+    const role = roles[i % roles.length];
+    const personalities = ['rush', 'tidy', 'drift', 'steady'];
+    const personality = personalities[(i * 3 + Math.floor(i / 2)) % personalities.length];
+    const roleColors = { layout: '#c6b18c', type: '#ece7dc', media: '#aeb9b5' };
+    const profiles = {
+      rush: { speed: rand(900, 1120), force: rand(2200, 2700), curl: rand(-.25, .25) },
+      tidy: { speed: rand(560, 700), force: rand(1400, 1750), curl: rand(-.12, .12) },
+      drift: { speed: rand(700, 880), force: rand(1700, 2200), curl: rand(.55, 1.0) },
+      steady: { speed: rand(720, 920), force: rand(1800, 2300), curl: rand(-.4, .4) }
+    };
+    const profile = profiles[personality];
+    return {
+      id: i, role, personality, x, y, vx: rand(-15,15), vy: rand(-15,15),
+      speed: profile.speed * AGENT_SPEED_MULTIPLIER,
+      force: profile.force * Math.sqrt(AGENT_SPEED_MULTIPLIER),
+      idleSpeed: rand(46, 82), idleForce: rand(145, 225),
+      curl: profile.curl, orbitPhase: rand(0, Math.PI * 2), state: 'idle',
+      color: roleColors[role],
+      history: [], task: null, idle: rand(0,1), supervisorId: null,
+      lastClickAt: 0, commitMark: null, editStage: 'idle', editStageAt: 0,
+      satellites: Array.from({ length: 7 }, (_, j) => ({ x, y, phase: j * 1.05 + angle, size: j === 0 ? 2.25 : j < 3 ? 1.5 : j < 5 ? 1.1 : .75 }))
+    };
+  }
+
+  function rebuildAvailableQueue() {
+    const t = now();
+    availableQueue = tasks.filter(isTaskAvailable).sort((a, b) =>
+      queueScore(a, t) - queueScore(b, t) || a.domOrder - b.domOrder);
+    queueDirty = false;
+  }
+
+  function desiredWorkerCount() {
+    const scrollBoost = Math.floor(scrollVelocity / 340);
+    const queueBoost = Math.floor(Math.sqrt(availableQueue.length) / 2.4);
+    const targetBudget = clamp(Number(config.workerBudgetMs) || 9.5, 5, 16);
+    const framePressure = Math.max(0, lastFrameCost - targetBudget);
+    const pressurePenalty = Math.min(4, Math.floor(framePressure / 2.2));
+    return clamp(BASE_WORKERS + scrollBoost + queueBoost - pressurePenalty, BASE_WORKERS, MAX_WORKERS);
+  }
+
+  function taskRole(task) {
+    if (task.kind === 'text') return 'type';
+    if (task.kind === 'media') return 'media';
+    return 'layout';
+  }
+
+  function workerCanHandle(worker, task) {
+    return worker.role === taskRole(task);
+  }
+
+  function assignmentScore(worker, task, t = now()) {
+    const point = taskStartPoint(task);
+    const travel = Math.hypot(point.x - worker.x, point.y - worker.y);
+    const viewport = distanceToViewport(task);
+    const rolePenalty = workerCanHandle(worker, task) ? 0 : 360;
+    const continuationBonus = task.progress > .02 ? -Math.min(180, task.progress * 180) : 0;
+    const semanticBonus = (task.priority || 0) * 112;
+    const ageBonus = waitingBonus(task, t);
+    const regionPenalty = regionFairnessPenalty(task, t);
+    const supervisorPenalty = supervisorContinuityPenalty(worker, task);
+    const durationPenalty = clamp((task.duration || 700) / 1400, .35, 1.8) * 22;
+    return travel * .43 + viewport * .72 + rolePenalty + continuationBonus + durationPenalty
+      + regionPenalty + supervisorPenalty - semanticBonus - ageBonus;
+  }
+
+  function ensureWorkers() {
+    const desired = desiredWorkerCount();
+    while (workers.length < desired) workers.push(makeWorker(workers.length));
+  }
+
+  function assignTasks(t) {
+    if (queueDirty) rebuildAvailableQueue();
+    ensureWorkers();
+    const tNow = now();
+    const activeBudget = desiredWorkerCount();
+    for (const worker of workers.slice(0, activeBudget)) {
+      if (worker.task || !availableQueue.length) continue;
+      let bestIndex = 0;
+      let bestScore = Infinity;
+      const candidateCount = Math.min(availableQueue.length, MAX_ASSIGNMENT_CANDIDATES);
+      for (let i = 0; i < candidateCount; i++) {
+        const score = assignmentScore(worker, availableQueue[i], tNow);
+        if (score < bestScore) { bestScore = score; bestIndex = i; }
+      }
+      const task = availableQueue.splice(bestIndex, 1)[0];
+      task.state = 'active';
+      setTaskLayerHidden(task, true);
+      adjustSupervisorTask(task, 'pending', 'active');
+      const supervisor = supervisorById.get(task.supervisorId);
+      attachWorkerToSupervisors(worker, task.supervisorId);
+      if (supervisor) supervisor.lastAssignedAt = tNow;
+      task.worker = worker;
+      task.progress = clamp(task.progress || 0);
+      task.startedAt = task.startedAt || t;
+      worker.task = task;
+      worker.activeRole = taskRole(task);
+      worker.state = task.progress > .015 ? 'work' : 'approach';
+      worker.target = task.progress > .015 ? taskTarget(task) : taskStartPoint(task);
+      worker.workStarted = 0;
+      worker.lastClickAt = 0;
+      worker.editStage = 'selecting'; worker.editStageAt = t;
+      worker.history.length = 0;
+      task.guide = { startedAt: t, snappedAt: 0, origin: 'edge' };
+      task.pendingSince = 0;
+      regionLastStarted.set(task.regionNode, t);
+      activeCount++;
+      taskStarts++;
+      emitEvent('taskstart', { taskId: task.id, kind: task.kind, mode: task.buildMode, workerId: worker.id });
+    }
+  }
+
+  function releaseDistantAssignments() {
+    // Build only what the visitor can currently see. A task leaving the visible
+    // viewport returns to the queue with its progress preserved and its real DOM
+    // layer remains masked; it resumes when the visitor comes back.
+    let released = false;
+    for (const worker of workers) {
+      const task = worker.task;
+      if (!task || taskInBuildViewport(task, .025)) continue;
+      // A task that leaves the viewport remains masked in its unfinished
+      // state; it resumes from saved progress when the visitor returns.
+      setTaskLayerHidden(task, true);
+      destroyTypingMirror(task);
+      adjustSupervisorTask(task, 'active', 'pending');
+      task.state = 'pending';
+      task.worker = null;
+      worker.task = null;
+      worker.state = 'idle';
+      worker.activeRole = worker.role;
+      worker.history.length = 0;
+      activeCount = Math.max(0, activeCount - 1);
+      released = true;
+    }
+    if (released) queueDirty = true;
+  }
+
+  function steering(worker, target, dt, limits = null) {
+    const px = target.x - worker.x;
+    const py = target.y - worker.y;
+    let ax = px * 6.4 - worker.vx * 4.15;
+    let ay = py * 6.4 - worker.vy * 4.15;
+    // A mild tangential force bends approach paths into a loose spiral. It
+    // fades near the target so the worker still lands precisely on its layer.
+    const distance = Math.hypot(px, py) || 1;
+    const curl = worker.curl * clamp(distance / 180) * 42;
+    ax += (-py / distance) * curl;
+    ay += (px / distance) * curl;
+    // Separation and local alignment produce a coherent team without drawing
+    // pointer silhouettes. The small swarm particles are the workers' trail.
+    let sx = 0, sy = 0, avx = 0, avy = 0, cx = 0, cy = 0, neighbours = 0;
+    for (const other of workers) {
+      if (other === worker) continue;
+      const dx = worker.x - other.x;
+      const dy = worker.y - other.y;
+      const d2 = dx * dx + dy * dy;
+      const neighbourRadius = limits?.neighbourRadius ?? 78;
+      if (d2 < neighbourRadius * neighbourRadius && d2 > .01) {
+        const d = Math.sqrt(d2);
+        const f = (neighbourRadius - d) / neighbourRadius;
+        const separation = limits?.separation ?? 520;
+        sx += dx / d * f * separation;
+        sy += dy / d * f * separation;
+        avx += other.vx; avy += other.vy; cx += other.x; cy += other.y; neighbours++;
+      }
+    }
+    if (neighbours) {
+      ax += sx + (avx / neighbours - worker.vx) * (limits?.alignment ?? .16);
+      ay += sy + (avy / neighbours - worker.vy) * (limits?.alignment ?? .16);
+      // Cohesion can be increased for the compact end-state without affecting build work.
+      ax += (cx / neighbours - worker.x) * (limits?.cohesion ?? .018);
+      ay += (cy / neighbours - worker.y) * (limits?.cohesion ?? .018);
+    }
+    const maxForce = limits?.force ?? worker.force;
+    const mag = Math.hypot(ax, ay) || 1;
+    if (mag > maxForce) { ax = ax / mag * maxForce; ay = ay / mag * maxForce; }
+    worker.vx += ax * dt;
+    worker.vy += ay * dt;
+    const speed = Math.hypot(worker.vx, worker.vy);
+    const maxSpeed = limits?.speed ?? worker.speed;
+    if (speed > maxSpeed) { worker.vx *= maxSpeed / speed; worker.vy *= maxSpeed / speed; }
+    worker.x += worker.vx * dt;
+    worker.y += worker.vy * dt;
+  }
+
+  function completeTask(task, worker, t) {
+    if (task.state === 'done') return;
+    if (task.kind === 'text') { for (const run of task.formatRuns || []) { if (!run.applied) { run.applied = true; run.progress = 1; run.stage = 'format-committed'; task.formatAppliedCount++; } } }
+    if (task.kind === 'text' && task.colorReviews?.length) {
+      for (const review of task.colorReviews) {
+        if (review.applied) continue;
+        applyTextColor(task, review.bestColor, review);
+        review.applied = true; review.active = false; review.stage = 'color-committed'; review.appliedAt = t;
+        if (review.preserved) textColorPreservedCount++;
+      }
+      task.colorReview = task.colorReviews[task.colorReviews.length - 1];
+    }
+    task.progress = 1;
+    if (task.kind === 'text') destroyTypingMirror(task);
+    if (livePageExposed && incrementalBuildMode) task.morphUntil = t + TASK_MORPH_MS;
+    setTaskLayerHidden(task, false);
+    adjustSupervisorTask(task, 'active', 'done');
+    task.state = 'done';
+    task.doneAt = t;
+    if (task.guide) task.guide.snappedAt = t;
+    if (task.kind === 'text' && !task.fontApplied) {
+      // Commit the selection/font action at task completion, even if the
+      // visitor has already scrolled this layer outside the paint viewport.
+      task.fontApplied = true;
+      task.fontAppliedAt = task.fontReady ? t : 0;
+      task.selectionFlashUntil = task.fontReady ? t + 105 : 0;
+    }
+    worker.commitMark = { x: worker.x, y: worker.y, at: t, color: worker.color, kind: task.kind };
+    worker.editStage = 'committed'; worker.editStageAt = t;
+    task.worker = null;
+    worker.task = null;
+    worker.state = 'idle';
+    worker.activeRole = worker.role;
+    const completedSupervisor = supervisorById.get(task.supervisorId);
+    if (completedSupervisor?.status === 'complete') detachWorkerFromSupervisors(worker);
+    completed++;
+    taskCompletions++;
+    activeCount = Math.max(0, activeCount - 1);
+    queueDirty = true;
+    emitEvent('taskcomplete', { taskId: task.id, kind: task.kind, mode: task.buildMode, workerId: worker.id });
+  }
+
+  function updateWorkers(dt, t) {
+    const dtSec = dt / 1000;
+    for (const worker of workers) {
+      if (!worker.task) {
+        worker.idle += dtSec;
+        // Idle agents gather into a loose constellation around the live
+        // viewport, rather than disappearing or impersonating a cursor.
+        const anchorX = ambientMode ? ambientCenter.x : scrollX + vw * .5;
+        const anchorY = ambientMode ? ambientCenter.y : scrollY + vh * .40;
+        const radiusX = ambientMode
+          ? clamp(vw * .008, 5, 12) + (worker.id % 3) * .8
+          : Math.min(142, vw * .19) + (worker.id % 3) * 8;
+        const radiusY = ambientMode
+          ? clamp(vh * .007, 4, 8) + (worker.id % 4) * .55
+          : Math.min(92, vh * .14) + (worker.id % 4) * 6;
+        const tx = anchorX + Math.cos(t * (ambientMode ? .00044 : .00059) + worker.orbitPhase) * radiusX;
+        const ty = anchorY + Math.sin(t * (ambientMode ? .00051 : .00067) + worker.orbitPhase * 1.35) * radiusY;
+        steering(worker, { x: tx, y: ty }, dtSec, ambientMode ? {
+          speed: worker.idleSpeed * .34, force: worker.idleForce * .42,
+          neighbourRadius: 28, separation: 20, alignment: .30, cohesion: .22
+        } : null);
+        worker.history.push({ x: worker.x, y: worker.y });
+        if (worker.history.length > 18) worker.history.shift();
+        for (let i = 0; i < worker.satellites.length; i++) {
+          const sat = worker.satellites[i];
+          sat.phase += dtSec * (1.15 + i * .21);
+          const radius = ambientMode ? 2.5 + i * 1.25 : 4 + i * 3.1;
+          const targetX = worker.x + Math.cos(sat.phase + worker.orbitPhase) * radius;
+          const targetY = worker.y + Math.sin(sat.phase + worker.orbitPhase) * radius;
+          sat.x += (targetX - sat.x) * Math.min(1, dtSec * 13);
+          sat.y += (targetY - sat.y) * Math.min(1, dtSec * 13);
+        }
+        continue;
+      }
+      const task = worker.task;
+      if (worker.state === 'approach') {
+        // Construction begins while the agent is arriving. This removes the
+        // dead air of a long traverse: the frame/text grows with the worker's
+        // movement instead of waiting for it to reach a precise starting pixel.
+        const beforeProgress = task.progress;
+        if (!(task.kind === 'text' && task.textMode === 'type')) {
+          task.progress = clamp(task.progress + dtSec * (1000 / task.duration) * tempo * .52);
+        }
+        updateWorkerEditStage(worker, task, t);
+        if (beforeProgress < .68 && task.progress >= .68) queueDirty = true;
+        const target = taskTarget(task);
+        worker.target = target;
+        steering(worker, target, dtSec);
+        if (Math.hypot(target.x - worker.x, target.y - worker.y) < 22) {
+          worker.state = 'work';
+          worker.workStarted = t;
+          worker.lastClickAt = t;
+          updateWorkerEditStage(worker, task, t);
+        }
+        if (task.progress >= 1) completeTask(task, worker, t);
+      } else {
+        const beforeProgress = task.progress;
+        task.progress = clamp(task.progress + dtSec * (1000 / task.duration)
+          * ((task.kind === 'text' && task.textMode === 'type') ? 1 : tempo));
+        updateWorkerEditStage(worker, task, t);
+        if (beforeProgress < .68 && task.progress >= .68) queueDirty = true;
+        const target = taskTarget(task);
+        worker.target = target;
+        steering(worker, target, dtSec);
+        if (task.progress >= 1) completeTask(task, worker, t);
+      }
+      worker.history.push({ x: worker.x, y: worker.y });
+      if (worker.history.length > 18) worker.history.shift();
+      for (let i = 0; i < worker.satellites.length; i++) {
+        const sat = worker.satellites[i];
+        sat.phase += dtSec * (1.4 + i * .18);
+        const radius = 4 + i * 3.2;
+        const targetX = worker.x + Math.cos(sat.phase + worker.orbitPhase) * radius;
+        const targetY = worker.y + Math.sin(sat.phase + worker.orbitPhase) * radius;
+        sat.x += (targetX - sat.x) * Math.min(1, dtSec * 14);
+        sat.y += (targetY - sat.y) * Math.min(1, dtSec * 14);
+      }
+    }
+  }
+
+  function cubicPoint(curve, p) {
+    const u = 1 - p;
+    return {
+      x: u*u*u*curve.p0.x + 3*u*u*p*curve.p1.x + 3*u*p*p*curve.p2.x + p*p*p*curve.p3.x,
+      y: u*u*u*curve.p0.y + 3*u*u*p*curve.p1.y + 3*u*p*p*curve.p2.y + p*p*p*curve.p3.y
+    };
+  }
+
+  function cubicFromVelocity(start, velocity, target, durationMs, bend = 0) {
+    const durationSec = Math.max(.1, durationMs / 1000);
+    const p1 = {
+      x: start.x + velocity.x * durationSec / 3,
+      y: start.y + velocity.y * durationSec / 3
+    };
+    const dx = target.x - start.x, dy = target.y - start.y;
+    const d = Math.hypot(dx, dy) || 1;
+    const arc = { x: -dy / d * bend, y: dx / d * bend };
+    // The curve's final tangent is zero; a separate sin² side arc adds curl
+    // while keeping both endpoint velocities continuous.
+    const p2 = { ...target };
+    return { p0: { ...start }, p1, p2, p3: { ...target }, arc };
+  }
+
+  function ambientWorkerTarget(worker, center, atTime) {
+    const radiusX = clamp(vw * .008, 5, 12) + (worker.id % 3) * .8;
+    const radiusY = clamp(vh * .007, 4, 8) + (worker.id % 4) * .55;
+    return {
+      x: center.x + Math.cos(atTime * .00044 + worker.orbitPhase) * radiusX,
+      y: center.y + Math.sin(atTime * .00051 + worker.orbitPhase * 1.35) * radiusY
+    };
+  }
+
+  function ambientAnchor() {
+    const rightInset = vw <= 480 ? 17 : 22;
+    const bottomInset = vh <= 560 ? 17 : 22;
+    return {
+      x: scrollX + vw - rightInset,
+      y: scrollY + vh - bottomInset
+    };
+  }
+
+  function beginFinish(t) {
+    if (finishing || finished) return;
+    finishing = true;
+    finishStartedAt = t;
+    finishSparks = [];
+    handoffMotes = [];
+    handoffWorkerDeltaPx = 0; handoffMoteDeltaPx = 0;
+
+    const center = ambientAnchor();
+    const rx = clamp(vw * .012, 6, 16);
+    const ry = clamp(vh * .010, 6, 11);
+    for (const worker of workers) {
+      const angle = (worker.id / Math.max(1, workers.length)) * Math.PI * 2 - Math.PI / 2;
+      const exitTarget = { x: center.x + Math.cos(angle) * rx, y: center.y + Math.sin(angle) * ry };
+      const start = { x: worker.x, y: worker.y };
+      const velocity = { x: worker.vx, y: worker.vy };
+      worker.exitStart = start;
+      worker.exitTarget = exitTarget;
+      worker.exitDelay = 0;
+      worker.exitDuration = 1640 + rand(0, 180);
+      worker.exitCurve = cubicFromVelocity(start, velocity, exitTarget,
+        worker.exitDuration, (worker.id % 2 ? 1 : -1) * Math.min(34, Math.hypot(exitTarget.x-start.x, exitTarget.y-start.y) * .035));
+      worker.state = 'regrouping';
+      worker.task = null;
+      worker.history = worker.history.slice(-8);
+
+      for (let j = 0; j < 4; j++) {
+        const sx = worker.x + rand(-5, 5);
+        const sy = worker.y + rand(-5, 5);
+        const dx = center.x - sx;
+        const dy = center.y - sy;
+        const distance = Math.hypot(dx, dy) || 1;
+        const direction = (j % 2 ? 1 : -1) * rand(.10, .34);
+        const speed = rand(52, 96);
+        const tx = dx / distance, ty = dy / distance;
+        const sparkTarget = {
+          x: center.x + Math.cos(angle + j * .5) * rand(3, 9),
+          y: center.y + Math.sin(angle + j * .5) * rand(2, 7)
+        };
+        const sparkVelocity = {
+          x: (tx - ty * direction) * speed + worker.vx * .08,
+          y: (ty + tx * direction) * speed + worker.vy * .08
+        };
+        const isHandoff = (j === 0 || (j === 1 && worker.id < 2)) && handoffMotes.length < 10;
+        const duration = isHandoff ? 1720 + rand(0, 120) : rand(900, 1350);
+        const spark = {
+          x: sx, y: sy, vx: sparkVelocity.x, vy: sparkVelocity.y,
+          targetX: sparkTarget.x, targetY: sparkTarget.y,
+          curve: cubicFromVelocity({ x: sx, y: sy }, sparkVelocity, sparkTarget, duration, direction * Math.min(42, distance * .06)),
+          size: rand(.7, 1.35), color: worker.color,
+          rotation: rand(0, Math.PI), spin: rand(-2.8, 2.8),
+          age: 0, delay: worker.exitDelay + rand(0, 65), life: 0,
+          duration: duration / 1000, isHandoff, phase: angle + j * .5,
+          orbit: rand(.45, .92), pulse: rand(0, Math.PI * 2), history: []
+        };
+        finishSparks.push(spark);
+        if (isHandoff) handoffMotes.push(spark);
+      }
+    }
+    const latestSpark = finishSparks.reduce((latest, spark) =>
+      Math.max(latest, spark.delay + spark.duration * 1000), 0);
+    const latestWorker = workers.reduce((latest, worker) =>
+      Math.max(latest, (worker.exitDelay || 0) + (worker.exitDuration || 1600)), 0);
+    finishDuration = incrementalBuildMode
+      ? Math.max(980, Math.min(1420, latestSpark + 80))
+      : Math.max(2240, latestSpark + 120, latestWorker + 120);
+
+    // Keep agents in motion until the handoff frame. Previously they completed
+    // their shorter individual curves and visibly waited at the corner while
+    // the last motes were still travelling, which caused a second visual beat.
+    for (const worker of workers) worker.exitDuration = finishDuration;
+
+    // End each worker exactly on the orbital phase it will occupy on the first
+    // ambient frame. The worker is not repositioned during the state hand-off.
+    const handoffTime = t + finishDuration;
+    for (const worker of workers) {
+      worker.exitTarget = ambientWorkerTarget(worker, center, handoffTime);
+      worker.exitCurve = cubicFromVelocity(worker.exitStart, { x: worker.vx, y: worker.vy },
+        worker.exitTarget, worker.exitDuration,
+        (worker.id % 2 ? 1 : -1) * Math.min(34, Math.hypot(worker.exitTarget.x-worker.exitStart.x, worker.exitTarget.y-worker.exitStart.y) * .035));
+    }
+
+    // Place the persistent motes on the same orbital loci used after the handoff.
+    const count = handoffMotes.length;
+    const rxMote = clamp(vw * .012, 8, 15);
+    const ryMote = clamp(vh * .010, 6, 10);
+    handoffMotes.forEach((mote, i) => {
+      mote.phase = (i / Math.max(1, count)) * Math.PI * 2 + mote.phase * .08;
+      const radial = .26 + .72 * ((i % 5) + 1) / 5;
+      const angle = mote.phase + handoffTime * .00008 * mote.orbit;
+      mote.targetX = center.x + Math.cos(angle) * rxMote * radial;
+      mote.targetY = center.y + Math.sin(angle * 1.27 + i * .08) * ryMote * radial;
+      const start = { x: mote.x, y: mote.y };
+      const velocity = { x: mote.vx, y: mote.vy };
+      const duration = Math.max(500, finishDuration - mote.delay);
+      mote.duration = duration / 1000;
+      mote.curve = cubicFromVelocity(start, velocity, { x: mote.targetX, y: mote.targetY }, duration, 12 * (i % 2 ? 1 : -1));
+    });
+
+    finishSnapshotValid = false;
+    if (!incrementalBuildMode) captureFinishSnapshot(t);
+    syncPhase('all-layers-complete');
+    emitEvent('settlingstart', { finishDuration, handoffMoteCount: handoffMotes.length, snapshotCaptured: finishSnapshotValid });
+  }
+
+  function updateFinishMotion(dt, t) {
+    const dtSec = dt / 1000;
+    for (const worker of workers) {
+      if (worker.exitCurve) {
+        const workerAge = t - finishStartedAt - (worker.exitDelay || 0);
+        const p = clamp(workerAge / (worker.exitDuration || 1600));
+        if (workerAge > 0) {
+          const previousX = worker.x, previousY = worker.y;
+          const point = cubicPoint(worker.exitCurve, p);
+          // A small zero-derivative side arc adds a deliberate orbital sweep
+          // without changing the initial velocity or creating an endpoint snap.
+          const arc = worker.exitCurve.arc;
+          const arcWeight = Math.sin(Math.PI * p) ** 2;
+          worker.x = point.x + arc.x * arcWeight;
+          worker.y = point.y + arc.y * arcWeight;
+          worker.vx = (worker.x - previousX) / Math.max(.001, dtSec);
+          worker.vy = (worker.y - previousY) / Math.max(.001, dtSec);
+        }
+      }
+      worker.history.push({ x: worker.x, y: worker.y });
+      if (worker.history.length > 18) worker.history.shift();
+      const depart = clamp((t - finishStartedAt - (worker.exitDelay || 0)) / (worker.exitDuration || 1600));
+      for (let i = 0; i < worker.satellites.length; i++) {
+        const sat = worker.satellites[i];
+        sat.phase += dtSec * (1.45 + i * .16);
+        const radius = lerp(4 + i * 2.2, 2.5 + i * 1.25, smooth(depart));
+        const targetX = worker.x + Math.cos(sat.phase + worker.orbitPhase) * radius;
+        const targetY = worker.y + Math.sin(sat.phase + worker.orbitPhase) * radius;
+        const follow = 1 - Math.exp(-dtSec * 10.5);
+        sat.x += (targetX - sat.x) * follow;
+        sat.y += (targetY - sat.y) * follow;
+      }
+    }
+    for (const spark of finishSparks) {
+      spark.age += dtSec * 1000;
+      if (spark.age < spark.delay) continue;
+      spark.life = clamp((spark.age - spark.delay) / (spark.duration * 1000));
+      const previousX = spark.x, previousY = spark.y;
+      const point = cubicPoint(spark.curve, spark.life);
+      const arc = spark.curve.arc;
+      const arcWeight = Math.sin(Math.PI * spark.life) ** 2;
+      spark.x = point.x + arc.x * arcWeight;
+      spark.y = point.y + arc.y * arcWeight;
+      spark.vx = (spark.x - previousX) / Math.max(.001, dtSec);
+      spark.vy = (spark.y - previousY) / Math.max(.001, dtSec);
+      spark.rotation += spark.spin * dtSec;
+      if (spark.isHandoff) {
+        spark.history.push({ x: spark.x, y: spark.y });
+        if (spark.history.length > 5) spark.history.shift();
+      }
+    }
+    // Handoff sparks stay alive as the exact same mote objects after settling.
+    finishSparks = finishSparks.filter((spark) => spark.isHandoff || spark.life < 1);
+  }
+
+  function glowRgba(color, alpha) {
+    const value = String(color || '#c6b18c').trim();
+    let match = value.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+    if (match) {
+      let hex = match[1];
+      if (hex.length === 3) hex = [...hex].map((c) => c + c).join('');
+      const n = parseInt(hex, 16);
+      return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
+    }
+    match = value.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
+    if (match) return `rgba(${match[1]},${match[2]},${match[3]},${alpha})`;
+    return value;
+  }
+
+  function getGlowSprite(color, radius = 5) {
+    const r = clamp(radius, 1.5, 10);
+    const key = `${color}|${r.toFixed(1)}|soft-v3`;
+    if (glowSpriteCache.has(key)) return glowSpriteCache.get(key);
+    const size = Math.ceil(r * 2.35 + 3);
+    const sprite = document.createElement('canvas');
+    sprite.width = size; sprite.height = size;
+    const gctx = sprite.getContext('2d');
+    const center = size / 2;
+    const gradient = gctx.createRadialGradient(center, center, .1, center, center, size / 2);
+    // A small warm halo rather than the broad luminous disc used in v5.4.
+    // The particle itself is painted separately as a crisp geometric core.
+    gradient.addColorStop(0, glowRgba(color, .20));
+    gradient.addColorStop(.10, glowRgba(color, .12));
+    gradient.addColorStop(.26, glowRgba(color, .045));
+    gradient.addColorStop(.55, glowRgba(color, .006));
+    gradient.addColorStop(1, 'rgba(0,0,0,0)');
+    gctx.fillStyle = gradient; gctx.fillRect(0, 0, size, size);
+    if (glowSpriteCache.size > 48) glowSpriteCache.delete(glowSpriteCache.keys().next().value);
+    glowSpriteCache.set(key, sprite);
+    return sprite;
+  }
+
+  function drawGlow(x, y, color, radius = 5, alpha = 1) {
+    const sprite = getGlowSprite(color, radius);
+    const half = sprite.width / 2;
+    ctx.save();
+    ctx.globalAlpha *= clamp(alpha, 0, 1) * GLOW_INTENSITY;
+    ctx.drawImage(sprite, x - half, y - half, sprite.width, sprite.height);
+    ctx.restore();
+  }
+
+  function drawFinishSparks() {
+    if (!finishing || !finishSparks.length) return;
+    for (const spark of finishSparks) {
+      if (spark.age < spark.delay) continue;
+      const life = clamp(spark.life);
+      const alpha = spark.isHandoff ? lerp(.28, .54, smooth(life)) : (1 - smooth(life)) * .62;
+      const scale = spark.isHandoff ? lerp(1.0, .78, smooth(life)) : Math.max(.06, 1 - easeOut(life) * .86);
+      if (scale < .08 || alpha < .01) continue;
+      const x = spark.x - scrollX, y = spark.y - scrollY;
+      if (x < -10 || x > vw + 10 || y < -10 || y > vh + 10) continue;
+      drawGlow(x, y, spark.color, 3.8 * (1 - life) + 1.8, alpha * .30);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(spark.rotation); ctx.scale(scale, scale);
+      ctx.globalAlpha = alpha; ctx.fillStyle = spark.color;
+      ctx.fillRect(-spark.size, -spark.size, spark.size * 2, spark.size * 2);
+      ctx.restore();
+    }
+  }
+
+  function seedAmbientField(t = now()) {
+    ambientStartedAt = t;
+    ambientCenter = ambientAnchor();
+    const count = Math.max(8, handoffMotes.length || Math.round(clamp(vw / 160, 8, 10)));
+    const rx = clamp(vw * .012, 8, 15);
+    const ry = clamp(vh * .010, 6, 10);
+    if (handoffMotes.length) {
+      ambientMotes = handoffMotes.map((mote, i) => {
+        const phase = mote.phase;
+        const radial = .26 + .72 * ((i % 5) + 1) / 5;
+        return {
+          x: mote.x, y: mote.y, vx: mote.vx * .12, vy: mote.vy * .12,
+          phase, orbit: mote.orbit || rand(.45, .92), size: rand(.48, .88), color: mote.color,
+          history: mote.history || [], pulse: mote.pulse || rand(0, Math.PI * 2), radial
+        };
+      });
+    } else {
+      ambientMotes = Array.from({ length: count }, (_, i) => {
+        const phase = (i / count) * Math.PI * 2 + rand(-.18, .18);
+        const radius = .24 + .72 * ((i % 5) + 1) / 5;
+        const angle = phase + t * .00008;
+        return {
+          x: ambientCenter.x + Math.cos(angle) * rx * radius,
+          y: ambientCenter.y + Math.sin(angle * 1.27 + i * .08) * ry * radius,
+          vx: rand(-2, 2), vy: rand(-2, 2), phase,
+          orbit: rand(.45, .92), size: rand(.48, .88),
+          color: ['#c6b18c', '#ece7dc', '#aeb9b5'][i % 3],
+          history: [], pulse: rand(0, Math.PI * 2), radial: radius
+        };
+      });
+    }
+    workers.forEach((worker) => {
+      worker.task = null;
+      worker.exitTarget = null;
+      worker.exitStart = null;
+      worker.exitCurve = null;
+      worker.state = 'idle';
+      worker.activeRole = worker.role;
+      worker.idle = 0;
+      worker.history.length = 0;
+      // Preserve the endpoint reached by the settling curve. Only damp residual
+      // velocity; the first ambient orbit continues from this exact coordinate.
+      worker.vx *= .12;
+      worker.vy *= .12;
+    });
+    handoffMotes = [];
+  }
+
+  function updateAmbientMotes(dt, t) {
+    const dtSec = Math.min(.038, dt / 1000);
+    const target = ambientAnchor();
+    ambientCenter.x += (target.x - ambientCenter.x) * Math.min(1, dtSec * 3.2);
+    ambientCenter.y += (target.y - ambientCenter.y) * Math.min(1, dtSec * 3.2);
+    const rx = clamp(vw * .012, 8, 15);
+    const ry = clamp(vh * .010, 6, 10);
+
+    for (let i = 0; i < ambientMotes.length; i++) {
+      const mote = ambientMotes[i];
+      mote.phase += dtSec * (.16 + mote.orbit * .12);
+      mote.pulse += dtSec * (.8 + mote.orbit * .35);
+      const angle = mote.phase + t * .00008 * mote.orbit;
+      const radial = mote.radial || (.26 + .72 * ((i % 5) + 1) / 5);
+      const tx = ambientCenter.x + Math.cos(angle) * rx * radial;
+      const ty = ambientCenter.y + Math.sin(angle * 1.27 + i * .08) * ry * radial;
+      const dx = tx - mote.x, dy = ty - mote.y;
+      let ax = dx * 1.65 - mote.vx * 1.9 - dy * .16;
+      let ay = dy * 1.65 - mote.vy * 1.9 + dx * .16;
+      for (let j = 0; j < ambientMotes.length; j++) {
+        if (i === j) continue;
+        const other = ambientMotes[j];
+        const sx = mote.x - other.x, sy = mote.y - other.y;
+        const d2 = sx * sx + sy * sy;
+        if (d2 > .01 && d2 < 10 * 10) {
+          const d = Math.sqrt(d2), f = (10 - d) / 10;
+          ax += sx / d * f * 5.5;
+          ay += sy / d * f * 5.5;
+        }
+      }
+      mote.vx += ax * dtSec;
+      mote.vy += ay * dtSec;
+      const speed = Math.hypot(mote.vx, mote.vy);
+      const maxSpeed = 14 + mote.orbit * 8;
+      if (speed > maxSpeed) { mote.vx *= maxSpeed / speed; mote.vy *= maxSpeed / speed; }
+      mote.x += mote.vx * dtSec;
+      mote.y += mote.vy * dtSec;
+      mote.history.push({ x: mote.x, y: mote.y });
+      if (mote.history.length > 5) mote.history.shift();
+    }
+  }
+
+  function drawAmbientField(t, clear = true) {
+    if (!ambientMode) return;
+    if (clear) ctx.clearRect(0, 0, vw, vh);
+    const nodes = ambientMotes.map((m) => ({ x: m.x - scrollX, y: m.y - scrollY, color: m.color }));
+    ctx.save();
+    ctx.lineWidth = .45;
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const a = nodes[i], b = nodes[j];
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        if (d > 30) continue;
+        ctx.strokeStyle = a.color;
+        ctx.globalAlpha = (1 - d / 30) * .085;
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      }
+    }
+    ctx.restore();
+
+    // A compact drafting constellation, deliberately anchored to the lower-right edge.
+    for (const mote of ambientMotes) {
+      const x = mote.x - scrollX, y = mote.y - scrollY;
+      if (x < -8 || x > vw + 8 || y < -8 || y > vh + 8) continue;
+      if (mote.history.length > 2) {
+        ctx.save(); ctx.strokeStyle = mote.color; ctx.lineWidth = .5;
+        ctx.globalAlpha = .065 + (Math.sin(mote.pulse) + 1) * .018;
+        ctx.beginPath();
+        mote.history.forEach((p, i) => i ? ctx.lineTo(p.x - scrollX, p.y - scrollY) : ctx.moveTo(p.x - scrollX, p.y - scrollY));
+        ctx.stroke(); ctx.restore();
+      }
+      const pulse = .58 + (Math.sin(mote.pulse) + 1) * .10;
+      drawGlow(x, y, mote.color, 3.8, pulse * .24);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(mote.phase * .55);
+      ctx.fillStyle = mote.color; ctx.globalAlpha = pulse * .56;
+      ctx.fillRect(-mote.size, -mote.size, mote.size * 2, mote.size * 2);
+      ctx.restore();
+    }
+    for (const worker of workers) {
+      // Only a few worker glyphs remain visible in ambient mode. The rest keep
+      // participating in the flock simulation, but do not inflate the corner motif.
+      if (worker.id % 3 !== 0) continue;
+      const x = worker.x - scrollX, y = worker.y - scrollY;
+      const moteAlpha = .52 + (Math.sin(t * .0014 + worker.orbitPhase) + 1) * .10;
+      drawGlow(x, y, worker.color, 3.8, moteAlpha * .24);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(Math.PI / 4 + Math.sin(t * .0011 + worker.orbitPhase) * .12);
+      ctx.fillStyle = worker.color;
+      ctx.globalAlpha = moteAlpha;
+      ctx.fillRect(-1.25, -1.25, 2.5, 2.5);
+      ctx.restore();
+      const sat = worker.satellites[0];
+      if (sat) {
+        ctx.save(); ctx.fillStyle = worker.color; ctx.globalAlpha = .38;
+        ctx.beginPath(); ctx.arc(sat.x - scrollX, sat.y - scrollY, .8, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+      }
+    }
+  }
+
+  function cancelFinish() {
+    if (!finishing) return;
+    finishing = false;
+    finishStartedAt = 0;
+    finishDuration = 2240;
+    finishSparks = [];
+    handoffMotes = [];
+    finishSnapshotValid = false;
+    for (const worker of workers) {
+      worker.exitCurve = null;
+      worker.exitTarget = null;
+      worker.state = worker.task ? 'approach' : 'idle';
+      worker.history.length = 0;
+    }
+    if (canvas) canvas.style.opacity = '1';
+    syncPhase('settling-cancelled');
+    emitEvent('settlingcancel');
+  }
+
+  function beginPageReveal(t = now()) {
+    if (!finishing || revealing || finished) return;
+    // Do not switch directly from the opaque blueprint to a transparent swarm.
+    // Keep both render layers alive for a short compositor-friendly crossfade.
+    finishing = false;
+    revealing = true;
+    revealStartedAt = t;
+    ambientMode = true;
+    setBuildingState(false);
+    const workerHandoffSource = workers.map((worker) => ({ x: worker.x, y: worker.y }));
+    const moteHandoffSource = handoffMotes.map((mote) => ({ x: mote.x, y: mote.y }));
+    seedAmbientField(t);
+    handoffWorkerDeltaPx = Math.max(0, ...workers.map((worker, index) => {
+      const source = workerHandoffSource[index]; return source ? Math.hypot(worker.x - source.x, worker.y - source.y) : 0;
+    }));
+    handoffMoteDeltaPx = Math.max(0, ...ambientMotes.map((mote, index) => {
+      const source = moteHandoffSource[index]; return source ? Math.hypot(mote.x - source.x, mote.y - source.y) : 0;
+    }));
+    // Handoff particles now live in ambientMotes; drawing their settling copies
+    // as well would double their brightness for the duration of the crossfade.
+    finishSparks = [];
+    lastScroll = scrollY;
+    lastScrollX = scrollX;
+    lastFrame = t;
+    lastIdlePaintAt = 0;
+    syncPhase('live-page-reveal-start');
+    emitEvent('pagerevealstart', { revealDuration, taskCount: tasks.length });
+    requestRender();
+  }
+
+  function completePageReveal(t = now()) {
+    if (!revealing || finished) return;
+    revealing = false;
+    revealStartedAt = 0;
+    finished = true;
+    ambientMode = true;
+    incrementalBuildMode = false;
+    finishSnapshotValid = false;
+    lastScroll = scrollY;
+    lastScrollX = scrollX;
+    lastFrame = t;
+    lastIdlePaintAt = 0;
+    syncPhase('build-complete');
+    emitEvent('buildcomplete', { finishDuration, revealDuration, taskCount: tasks.length });
+    requestRender();
+  }
+
+  function shiftAmbientWorld(dx, dy) {
+    if (!ambientMode || (!dx && !dy)) return;
+    ambientCenter.x += dx; ambientCenter.y += dy;
+    for (const worker of workers) {
+      worker.x += dx; worker.y += dy;
+      for (const sat of worker.satellites) { sat.x += dx; sat.y += dy; }
+      for (const point of worker.history) { point.x += dx; point.y += dy; }
+    }
+    for (const mote of ambientMotes) {
+      mote.x += dx; mote.y += dy;
+      for (const point of mote.history) { point.x += dx; point.y += dy; }
+    }
+  }
+
+  function worldToScreen(r) { return { x: r.x - scrollX, y: r.y - scrollY, w: r.w, h: r.h }; }
+  function inside(r) { return r.x + r.w > -8 && r.x < vw + 8 && r.y + r.h > 20 && r.y < vh + 8; }
+
+  function roundRectPath(x, y, w, h, radius) {
+    const r = clamp(radius, 0, Math.min(w, h) / 2);
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, w, h, r);
+    else {
+      ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+    }
+  }
+
+  function drawCorner(x, y, size = 3) {
+    ctx.save(); ctx.fillStyle = palette.paper; ctx.strokeStyle = palette.accent; ctx.lineWidth = .9;
+    ctx.fillRect(x - size, y - size, size * 2, size * 2); ctx.strokeRect(x - size + .5, y - size + .5, size * 2 - 1, size * 2 - 1); ctx.restore();
+  }
+
+  function paintBackgroundImage(value, x, y, w, h) {
+    if (!value || value === 'none') return false;
+    const linear = value.match(/linear-gradient\((.*)\)/i);
+    if (linear) {
+      const tokens = linear[1].split(/,(?![^()]*\))/).map((v) => v.trim());
+      const colorTokens = tokens.filter((v) => /#(?:[0-9a-f]{3,8})\b|rgba?\(|hsla?\(/i.test(v));
+      if (colorTokens.length >= 2) {
+        const angleToken = tokens[0];
+        let angle = 135;
+        const angleMatch = angleToken.match(/(-?[\d.]+)deg/i);
+        if (angleMatch) angle = Number(angleMatch[1]);
+        const rad = (angle - 90) * Math.PI / 180;
+        const dx = Math.cos(rad) * w * .5;
+        const dy = Math.sin(rad) * h * .5;
+        const g = ctx.createLinearGradient(x + w / 2 - dx, y + h / 2 - dy, x + w / 2 + dx, y + h / 2 + dy);
+        colorTokens.forEach((token, i) => {
+          const stop = token.match(/\s([\d.]+)%\s*$/);
+          const color = token.replace(/\s[\d.]+%\s*$/, '').trim();
+          g.addColorStop(stop ? clamp(Number(stop[1]) / 100) : i / (colorTokens.length - 1), color);
+        });
+        ctx.fillStyle = g;
+        ctx.fillRect(x, y, w, h);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function drawBackgroundAsset(image, style, rect) {
+    if (!image || !image.complete || image.naturalWidth < 1) return false;
+    const size = (style.backgroundSize || 'cover').split(',')[0].trim();
+    const iw = image.naturalWidth, ih = image.naturalHeight;
+    let w = rect.w, h = rect.h;
+    if (size === 'contain' || size === 'cover') {
+      const scale = size === 'contain' ? Math.min(rect.w / iw, rect.h / ih) : Math.max(rect.w / iw, rect.h / ih);
+      w = iw * scale; h = ih * scale;
+    } else if (size.endsWith('%')) {
+      const scale = (parseFloat(size) || 100) / 100; w = rect.w * scale; h = ih * (w / iw);
+    }
+    const pos = (style.backgroundPosition || 'center center').split(' ');
+    const horizontal = pos[0] || 'center', vertical = pos[1] || 'center';
+    const x = horizontal === 'left' ? rect.x : horizontal === 'right' ? rect.x + rect.w - w : rect.x + (rect.w - w) / 2;
+    const y = vertical === 'top' ? rect.y : vertical === 'bottom' ? rect.y + rect.h - h : rect.y + (rect.h - h) / 2;
+    ctx.drawImage(image, x, y, w, h);
+    return true;
+  }
+
+  function hasClosedBorderFrame(sides) {
+    return Array.isArray(sides) && sides.length === 4
+      && sides.every((side) => side && side.width >= .5 && side.style !== 'none' && alphaOf(side.color) > .01);
+  }
+
+  function drawFrameBorders(task, rect) {
+    const sides = task.style.borders || [];
+    const paths = [
+      [rect.x, rect.y, rect.x + rect.w, rect.y],
+      [rect.x + rect.w, rect.y, rect.x + rect.w, rect.y + rect.h],
+      [rect.x + rect.w, rect.y + rect.h, rect.x, rect.y + rect.h],
+      [rect.x, rect.y + rect.h, rect.x, rect.y]
+    ];
+    sides.forEach((side, i) => {
+      if (!side || side.width <= 0 || side.style === 'none' || alphaOf(side.color) <= 0) return;
+      const path = paths[i];
+      ctx.save(); ctx.strokeStyle = side.color; ctx.lineWidth = Math.max(.5, side.width);
+      if (side.style === 'dashed' || side.style === 'dotted') ctx.setLineDash(side.style === 'dotted' ? [1, 2] : [4, 3]);
+      ctx.beginPath(); ctx.moveTo(path[0], path[1]); ctx.lineTo(path[2], path[3]); ctx.stroke(); ctx.restore();
+    });
+  }
+
+  function drawFrame(task) {
+    const target = worldToScreen(task.docRect);
+    if (!inside(target)) return;
+    const cs = task.style;
+    if (task.state === 'done') {
+      const bgAlpha = alphaOf(cs.background);
+      if (bgAlpha > 0 || (cs.backgroundImage && cs.backgroundImage !== 'none')) {
+        ctx.save(); ctx.globalAlpha = cs.opacity;
+        roundRectPath(target.x, target.y, target.w, target.h, cs.borderRadius); ctx.clip();
+        if (bgAlpha > 0) { ctx.fillStyle = cs.background; ctx.fill(); }
+        paintBackgroundImage(cs.backgroundImage, target.x, target.y, target.w, target.h);
+        drawBackgroundAsset(task.bgImage, cs, target);
+        ctx.restore();
+      }
+      drawFrameBorders(task, target);
+      return;
+    }
+
+    const p = clamp(task.progress);
+    const grow = easeOut(clamp(p / .64));
+    const fillIn = smooth((p - .54) / .42);
+    let r = { x: target.x, y: target.y, w: Math.max(1, target.w * grow), h: Math.max(1, target.h * grow) };
+    if (task.relocateEnabled) {
+      const settle = easeOut(clamp(p / .88));
+      r.x += (1 - settle) * Math.min(44, target.w * .16);
+      r.y += (1 - settle) * -Math.min(28, target.h * .12);
+    }
+
+    // Repeated siblings feel like a master frame being duplicated and dragged
+    // into the next measured slot rather than independently popping in.
+    if (task.groupMaster && task.copyEnabled && task.groupMaster.docRect) {
+      const master = worldToScreen(task.groupMaster.docRect);
+      const t = easeOut(clamp(p / .82));
+      r = {
+        x: lerp(master.x, target.x, t), y: lerp(master.y, target.y, t),
+        w: lerp(master.w, target.w, t), h: lerp(master.h, target.h, t)
+      };
+      // The duplicate/drag target is represented by the moving frame itself.
+      // Do not draw a second full rectangle around borderless sections: this
+      // was the large stray square visible around headings such as Structure.
+      if (hasClosedBorderFrame(cs.borders)) {
+        ctx.save(); ctx.strokeStyle = 'rgba(197,111,100,.28)'; ctx.setLineDash([2, 5]);
+        ctx.strokeRect(target.x, target.y, target.w, target.h); ctx.restore();
+      }
+    }
+
+    ctx.save();
+    ctx.globalAlpha = .95;
+    if (fillIn > 0 && alphaOf(cs.background) > 0) {
+      roundRectPath(r.x, r.y, r.w, r.h, cs.borderRadius);
+      ctx.fillStyle = cs.background;
+      ctx.globalAlpha = cs.opacity * fillIn;
+      ctx.fill();
+      ctx.globalAlpha = .95;
+    }
+    // Transparent layout wrappers are not visible surfaces. Do not invent a
+    // gray placeholder fill for them: that created a giant square behind text
+    // such as the Structure section even when the page has no box there.
+    // The moving frame is a temporary construction guide, not an authored
+    // border. Fade it before handoff so borderless sections (for example the
+    // hero line containing “structure”) do not finish with a stray square.
+    const constructionGuideAlpha = hasClosedBorderFrame(cs.borders)
+      ? .62 * (1 - smooth(clamp((p - .34) / .60))) : 0;
+    if (constructionGuideAlpha > .008) {
+      ctx.save();
+      ctx.globalAlpha *= constructionGuideAlpha;
+      ctx.strokeStyle = palette.accent;
+      ctx.lineWidth = .8;
+      ctx.setLineDash(p < .84 ? [5, 3] : []);
+      roundRectPath(r.x, r.y, Math.max(1, r.w), Math.max(1, r.h), Math.min(cs.borderRadius, 12));
+      ctx.stroke();
+      ctx.restore();
+    }
+    // Reveal only the source element's real border near the end of the build.
+    // The completed layer uses the exact captured border sides below.
+    const authoredBorderProgress = smooth(clamp((p - .38) / .58));
+    if (authoredBorderProgress > .008) {
+      ctx.save(); ctx.globalAlpha *= authoredBorderProgress;
+      drawFrameBorders(task, target);
+      ctx.restore();
+    }
+    ctx.restore();
+
+    if (task.bgImage && task.bgImage.complete && task.bgImage.naturalWidth > 0 && fillIn > 0) {
+      ctx.save(); ctx.globalAlpha = fillIn * cs.opacity;
+      roundRectPath(r.x, r.y, r.w, r.h, cs.borderRadius); ctx.clip();
+      drawBackgroundAsset(task.bgImage, cs, r); ctx.restore();
+    }
+
+    // Corner anchors and dimension rails belong only to an authored, closed
+    // box. Borderless section wrappers are invisible layout containers; drawing
+    // their measured bounds created the unwanted giant square around Structure.
+    const authoredBox = hasClosedBorderFrame(cs.borders);
+    if (authoredBox) {
+      const handleSize = 2.7;
+      drawCorner(r.x, r.y, handleSize);
+      drawCorner(r.x + r.w, r.y, handleSize);
+      drawCorner(r.x + r.w, r.y + r.h, handleSize);
+      drawCorner(r.x, r.y + r.h, handleSize);
+    }
+    if (task.groupMaster) drawDuplicateGuide(task, target, grow);
+    if (p > .10 && p < .98) {
+      const name = (task.label || task.id).slice(0, 15).toUpperCase();
+      const bx = clamp(r.x, 26, Math.max(26, vw - 140));
+      const by = clamp(r.y - 19, 31, vh - 18);
+      drawLabel(`${name}  ${round(r.w)} × ${round(r.h)}`, bx, by, palette.accent, 6.1);
+      if (authoredBox) {
+        // Dimension rails are useful only when a real box is being measured.
+        ctx.save(); ctx.strokeStyle = palette.guide; ctx.globalAlpha = .28; ctx.setLineDash([2, 4]);
+        ctx.beginPath(); ctx.moveTo(r.x, r.y + r.h + 5); ctx.lineTo(r.x + r.w, r.y + r.h + 5); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(r.x + r.w + 5, r.y); ctx.lineTo(r.x + r.w + 5, r.y + r.h); ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+
+  function drawDuplicateGuide(task, r, p) {
+    if (!task.groupMaster) return;
+    const m = worldToScreen(task.groupMaster.docRect);
+    if (!inside(m) && !inside(r)) return;
+    ctx.save(); ctx.strokeStyle = palette.guide; ctx.lineWidth = .8; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(m.x + m.w, m.y + m.h / 2); ctx.lineTo(r.x + r.w * p, r.y + r.h / 2); ctx.stroke();
+    ctx.setLineDash([]); ctx.fillStyle = palette.guide;
+    const gap = Math.abs((r.y - (m.y + m.h)) || (r.x - (m.x + m.w)));
+    drawLabel(`${round(gap)} PX`, clamp((m.x + r.x) / 2, 30, vw - 50), clamp(Math.min(m.y, r.y) + 12, 32, vh - 8), palette.guide, 6);
+    ctx.restore();
+  }
+
+  function drawLine(task) {
+    const r = worldToScreen(task.docRect);
+    if (!inside(r)) return;
+    const horizontal = r.w >= r.h;
+    const p = task.state === 'done' ? 1 : easeOut(task.progress);
+    const style = task.style.lineColor || palette.line;
+    ctx.save(); ctx.strokeStyle = style; ctx.lineWidth = Math.max(task.style.lineWidth || 1, horizontal ? r.h : r.w); ctx.lineCap = 'square';
+    ctx.beginPath();
+    if (horizontal) { ctx.moveTo(r.x, r.y + r.h / 2); ctx.lineTo(r.x + r.w * p, r.y + r.h / 2); }
+    else { ctx.moveTo(r.x + r.w / 2, r.y); ctx.lineTo(r.x + r.w / 2, r.y + r.h * p); }
+    ctx.stroke(); ctx.restore();
+    return horizontal ? { x: r.x + r.w * p, y: r.y + r.h / 2 } : { x: r.x + r.w / 2, y: r.y + r.h * p };
+  }
+
+  function canvasStretchValue(value) {
+    const normalized = String(value || 'normal').trim().toLowerCase();
+    const keywords = ['ultra-condensed','extra-condensed','condensed','semi-condensed','normal','semi-expanded','expanded','extra-expanded','ultra-expanded'];
+    if (keywords.includes(normalized)) return normalized;
+    const percent = Number.parseFloat(normalized);
+    if (!Number.isFinite(percent)) return 'normal';
+    if (percent <= 50) return 'ultra-condensed';
+    if (percent <= 62.5) return 'extra-condensed';
+    if (percent <= 75) return 'condensed';
+    if (percent < 100) return 'semi-condensed';
+    if (percent === 100) return 'normal';
+    if (percent <= 112.5) return 'semi-expanded';
+    if (percent <= 125) return 'expanded';
+    if (percent <= 150) return 'extra-expanded';
+    return 'ultra-expanded';
+  }
+
+  function canvasFont(style, family, size = style.fontSize) {
+    const fam = family || style.family || 'Arial, sans-serif';
+    ctx.font = `${style.fontStyle || 'normal'} ${style.weight || '400'} ${size}px ${fam}`;
+    ctx.textBaseline = 'alphabetic';
+    if ('fontKerning' in ctx) ctx.fontKerning = style.fontKerning || 'auto';
+    if ('direction' in ctx) ctx.direction = style.direction || 'ltr';
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${Number(style.letterSpacing) || 0}px`;
+    if ('wordSpacing' in ctx) ctx.wordSpacing = `${Number(style.wordSpacing) || 0}px`;
+    if ('fontStretch' in ctx && style.fontStretch) ctx.fontStretch = canvasStretchValue(style.fontStretch);
+    if ('fontVariantCaps' in ctx) ctx.fontVariantCaps = style.fontVariantCaps || 'normal';
+    if ('textRendering' in ctx && style.textRendering) ctx.textRendering = style.textRendering;
+  }
+
+  function glyphBaseline(r, style) {
+    return r.y + (r.h - style.fontSize) * .5 + style.fontSize * .80;
+  }
+
+  function sameTextPaintStyle(a, b) {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    return ['family','fallback','fontSize','weight','fontStyle','color','lineHeight','letterSpacing','wordSpacing',
+      'textTransform','textDecoration','fontVariant','fontVariantCaps','fontStretch','fontKerning','fontOpticalSizing',
+      'fontVariationSettings','fontFeatureSettings','fontVariantLigatures','fontVariantNumeric','fontSynthesis',
+      'textRendering','textShadow','direction','writingMode','textOrientation','textAlign','textIndent','unicodeBidi']
+      .every((key) => a[key] === b[key]);
+  }
+
+  function drawGlyph(part, familyMode, alpha = 1, selected = false, rectOverride = null, colorOverride = null, styleOverride = null) {
+    const sourceRect = rectOverride || part.rect;
+    if (!sourceRect || !part.text || /^\s+$/u.test(part.text)) return;
+    const r = worldToScreen(sourceRect);
+    if (!inside(r)) return;
+    const st = styleOverride || part.style;
+    let glyph = part.text;
+    if (st.textTransform === 'uppercase') glyph = glyph.toLocaleUpperCase();
+    else if (st.textTransform === 'lowercase') glyph = glyph.toLocaleLowerCase();
+    const family = familyMode === 'fallback' ? st.fallback : st.family;
+    canvasFont(st, family);
+    const metricKey = `${family}|${st.fontStyle}|${st.weight}|${st.fontSize}|${st.letterSpacing}|${st.wordSpacing}|${st.direction}|${glyph}`;
+    let measured = glyphMetricCache.get(metricKey);
+    if (!measured) {
+      measured = Math.max(.1, ctx.measureText(glyph).width);
+      if (glyphMetricCache.size > 6000) glyphMetricCache.clear();
+      glyphMetricCache.set(metricKey, measured);
+    }
+    const vertical = String(st.writingMode || '').startsWith('vertical') || String(st.writingMode || '').startsWith('sideways');
+    const latinLike = /[\p{Script=Latin}\p{Number}]/u.test(glyph);
+    const rotateGlyph = vertical && (st.textOrientation === 'sideways' || st.textOrientation === 'mixed' && latinLike);
+    const target = Math.max(.45, vertical ? r.h : r.w);
+    const sx = clamp(target / measured, .68, 1.35);
+    const baseline = glyphBaseline(r, st);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (vertical) {
+      ctx.translate(r.x + r.w / 2, r.y + r.h / 2);
+      if (rotateGlyph) ctx.rotate(Math.PI / 2);
+    } else {
+      ctx.translate(r.x + r.w / 2, baseline);
+    }
+    ctx.scale(sx, 1);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = selected ? '#f3f0e8' : (colorOverride || st.color);
+    ctx.fillText(glyph, 0, vertical ? st.fontSize * .34 : 0);
+    if (st.textDecoration.includes('underline')) {
+      ctx.strokeStyle = selected ? '#f3f0e8' : (colorOverride || st.color);
+      ctx.lineWidth = Math.max(.55, st.fontSize / 18);
+      ctx.beginPath(); ctx.moveTo(-measured * .45, st.fontSize * .18);
+      ctx.lineTo(measured * .45, st.fontSize * .18); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawShapedTextRuns(task, revealAlpha, revealCount, renderTime, globalAlpha = 1) {
+    let index = 0;
+    while (index < revealCount) {
+      const first = task.parts[index];
+      if (!first || revealAlpha[index] <= .004 || !first.rect) { index++; continue; }
+      const runColor = textPartRenderColor(task, index);
+      const style = textPartRenderStyle(task, index);
+      const vertical = String(style.writingMode || '').startsWith('vertical') || String(style.writingMode || '').startsWith('sideways');
+      if (vertical) {
+        const face = task.fontReady && task.fontApplied && task.fontAppliedAt > 0 ? 'custom' : 'fallback';
+        drawGlyph(first, face, revealAlpha[index] * globalAlpha, false, first.rect, runColor, style);
+        index++;
+        continue;
+      }
+      const node = first.node;
+      const lineY = first.rect.y + first.rect.h * .5;
+      const runParts = [];
+      let alphaTotal = 0;
+      let end = index;
+      while (end < revealCount) {
+        const part = task.parts[end];
+        const partStyle = textPartRenderStyle(task, end);
+        if (!part || revealAlpha[end] <= .004 || !part.rect || part.node !== node
+          || !sameTextPaintStyle(partStyle, style) || textPartRenderColor(task, end) !== runColor) break;
+        const partVertical = String(partStyle.writingMode || '').startsWith('vertical') || String(partStyle.writingMode || '').startsWith('sideways');
+        if (partVertical || Math.abs((part.rect.y + part.rect.h * .5) - lineY) > Math.max(2.5, style.fontSize * .13)) break;
+        runParts.push(part); alphaTotal += revealAlpha[end]; end++;
+      }
+      if (!runParts.length) { index++; continue; }
+      const rects = runParts.map((part) => part.rect);
+      const left = Math.min(...rects.map((r) => r.x));
+      const right = Math.max(...rects.map((r) => r.x + r.w));
+      const top = Math.min(...rects.map((r) => r.y));
+      const bottom = Math.max(...rects.map((r) => r.y + r.h));
+      const screen = worldToScreen({ x: left, y: top, w: Math.max(.1, right - left), h: Math.max(.1, bottom - top) });
+      if (inside(screen)) {
+        let value = runParts.map((part) => part.text).join('');
+        if (style.textTransform === 'uppercase') value = value.toLocaleUpperCase();
+        else if (style.textTransform === 'lowercase') value = value.toLocaleLowerCase();
+        const custom = task.fontReady && task.fontApplied && task.fontAppliedAt > 0;
+        const alpha = (alphaTotal / runParts.length) * globalAlpha;
+        const family = custom ? style.family : style.fallback;
+        canvasFont(style, family);
+        ctx.save();
+        ctx.direction = style.direction || 'ltr';
+        ctx.textAlign = style.direction === 'rtl' ? 'right' : 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.globalAlpha = alpha * (custom ? smooth(clamp((renderTime - task.fontAppliedAt) / 135)) : 1);
+        ctx.fillStyle = runColor;
+        const baselineY = glyphBaseline(screen, style);
+        const anchorX = style.direction === 'rtl' ? screen.x + screen.w : screen.x;
+        ctx.fillText(value, anchorX, baselineY);
+        if (String(style.textDecoration || '').includes('underline')) {
+          ctx.strokeStyle = runColor;
+          ctx.lineWidth = Math.max(.55, style.fontSize / 18);
+          ctx.beginPath(); ctx.moveTo(screen.x, baselineY + Math.max(1, style.fontSize * .12));
+          ctx.lineTo(screen.x + screen.w, baselineY + Math.max(1, style.fontSize * .12)); ctx.stroke();
+        }
+        ctx.restore();
+      }
+      index = Math.max(index + 1, end);
+    }
+  }
+
+  function drawProgressiveShapedTextRuns(task, frontier, renderTime, globalAlpha = 1) {
+    if (!frontier || !task.parts.length) return;
+    const parts = task.parts;
+    const customReady = task.fontReady && task.fontApplied && task.fontAppliedAt > 0;
+    const blend = customReady ? smooth(clamp((renderTime - task.fontAppliedAt) / 135)) : 0;
+    let index = 0;
+
+    while (index < parts.length) {
+      const first = parts[index];
+      const firstRect = first?.rect || first?.fallbackRect;
+      if (!first || !firstRect) { index++; continue; }
+      const style = textPartRenderStyle(task, index);
+      const runColor = textPartRenderColor(task, index);
+      const vertical = String(style.writingMode || '').startsWith('vertical') || String(style.writingMode || '').startsWith('sideways');
+      const lineY = firstRect.y + firstRect.h * .5;
+      let end = index + 1;
+      while (end < parts.length) {
+        const part = parts[end];
+        const rect = part?.rect || part?.fallbackRect;
+        if (!part || !rect || part.node !== first.node || !sameTextPaintStyle(textPartRenderStyle(task, end), style) || textPartRenderColor(task, end) !== runColor) break;
+        if (vertical !== (String(part.style.writingMode || '').startsWith('vertical') || String(part.style.writingMode || '').startsWith('sideways'))) break;
+        if (!vertical && Math.abs((rect.y + rect.h * .5) - lineY) > Math.max(2.5, style.fontSize * .13)) break;
+        end++;
+      }
+
+      // Runs beyond the single insertion frontier are never painted. Earlier
+      // runs are complete; only the run containing the frontier is clipped.
+      if (index > frontier.index) { index = end; continue; }
+      const currentInRun = frontier.index >= index && frontier.index < end;
+      const runParts = parts.slice(index, end);
+      const rects = runParts.map((part) => part.rect || part.fallbackRect).filter(Boolean);
+      if (!rects.length) { index = end; continue; }
+
+      if (vertical) {
+        const face = customReady && blend >= .999 ? 'custom' : 'fallback';
+        for (let local = 0; local < runParts.length; local++) {
+          const globalIndex = index + local;
+          if (globalIndex > frontier.index) break;
+          const part = runParts[local];
+          const rect = part.rect || part.fallbackRect;
+          if (globalIndex === frontier.index && currentInRun) {
+            const screen = worldToScreen(rect);
+            const reveal = smooth(clamp(frontier.fraction));
+            const caretY = screen.y + screen.h * reveal;
+            ctx.save(); ctx.beginPath(); ctx.rect(screen.x - 1, screen.y, screen.w + 2, Math.max(0, caretY - screen.y)); ctx.clip();
+            if (customReady && blend > 0) {
+              if (blend < 1) drawGlyph(part, 'fallback', 1 - blend, false, rect, textPartRenderColor(task, globalIndex), textPartRenderStyle(task, globalIndex));
+              drawGlyph(part, 'custom', blend, false, rect, textPartRenderColor(task, globalIndex), textPartRenderStyle(task, globalIndex));
+            } else drawGlyph(part, 'fallback', 1, false, rect, textPartRenderColor(task, globalIndex), textPartRenderStyle(task, globalIndex));
+            ctx.restore();
+          } else {
+            if (customReady && blend > 0) {
+              if (blend < 1) drawGlyph(part, 'fallback', 1 - blend, false, rect, textPartRenderColor(task, globalIndex), textPartRenderStyle(task, globalIndex));
+              drawGlyph(part, 'custom', blend, false, rect, textPartRenderColor(task, globalIndex), textPartRenderStyle(task, globalIndex));
+            } else drawGlyph(part, face, 1, false, rect, textPartRenderColor(task, globalIndex), textPartRenderStyle(task, globalIndex));
+          }
+        }
+        index = end;
+        continue;
+      }
+
+      const left = Math.min(...rects.map((r) => r.x));
+      const right = Math.max(...rects.map((r) => r.x + r.w));
+      const top = Math.min(...rects.map((r) => r.y));
+      const bottom = Math.max(...rects.map((r) => r.y + r.h));
+      const screen = worldToScreen({ x: left, y: top, w: Math.max(.1, right - left), h: Math.max(.1, bottom - top) });
+      if (!inside(screen)) { index = end; continue; }
+      let clipLeft = screen.x;
+      let clipRight = screen.x + screen.w;
+      if (currentInRun) {
+        const part = parts[frontier.index];
+        const rect = part?.rect || part?.fallbackRect;
+        if (rect) {
+          const r = worldToScreen(rect);
+          const fraction = smooth(clamp(frontier.fraction));
+          const caretX = style.direction === 'rtl' ? r.x + r.w * (1 - fraction) : r.x + r.w * fraction;
+          if (style.direction === 'rtl') clipLeft = clamp(caretX, screen.x, screen.x + screen.w);
+          else clipRight = clamp(caretX, screen.x, screen.x + screen.w);
+        }
+      }
+      const valueRaw = runParts.map((part) => part.text).join('');
+      let value = valueRaw;
+      if (style.textTransform === 'uppercase') value = value.toLocaleUpperCase();
+      else if (style.textTransform === 'lowercase') value = value.toLocaleLowerCase();
+      const baselineY = glyphBaseline(screen, style);
+
+      const drawFace = (family, alpha) => {
+        if (alpha <= .001 || clipRight <= clipLeft) return;
+        canvasFont(style, family);
+        const measured = Math.max(.1, ctx.measureText(value).width);
+        const scaleX = clamp(screen.w / measured, .65, 1.45);
+        ctx.save();
+        ctx.beginPath(); ctx.rect(clipLeft, screen.y - 1, Math.max(0, clipRight - clipLeft), screen.h + 2); ctx.clip();
+        ctx.globalAlpha = alpha * globalAlpha;
+        ctx.fillStyle = runColor;
+        const rtl = style.direction === 'rtl';
+        const anchorX = rtl ? screen.x + screen.w : screen.x;
+        ctx.translate(anchorX, baselineY);
+        ctx.scale(scaleX, 1);
+        ctx.textAlign = rtl ? 'right' : 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText(value, 0, 0);
+        if (String(style.textDecoration || '').includes('underline')) {
+          ctx.strokeStyle = runColor; ctx.lineWidth = Math.max(.55, style.fontSize / 18);
+          ctx.beginPath(); ctx.moveTo(rtl ? -measured : 0, Math.max(1, style.fontSize * .12));
+          ctx.lineTo(rtl ? 0 : measured, Math.max(1, style.fontSize * .12)); ctx.stroke();
+        }
+        ctx.restore();
+      };
+
+      if (customReady && blend > 0) {
+        if (blend < 1) drawFace(style.fallback, 1 - blend);
+        drawFace(style.family, blend);
+      } else drawFace(style.fallback, 1);
+      index = end;
+    }
+  }
+
+  function caretPosition(part, fraction) {
+    const rect = part?.rect || part?.fallbackRect;
+    if (!part || !rect) return null;
+    const screen = worldToScreen(rect);
+    const vertical = String(part.style.writingMode || '').startsWith('vertical') || String(part.style.writingMode || '').startsWith('sideways');
+    const progress = smooth(clamp(fraction));
+    if (vertical) return {
+      vertical: true, x: screen.x + screen.w * .5, y: screen.y + screen.h * progress,
+      top: screen.y, height: screen.h, rect: screen
+    };
+    const x = part.style.direction === 'rtl'
+      ? screen.x + screen.w * (1 - progress)
+      : screen.x + screen.w * progress;
+    return { vertical: false, x, y: glyphBaseline(screen, part.style) - part.style.fontSize * .80,
+      top: glyphBaseline(screen, part.style) - part.style.fontSize * .80,
+      height: Math.max(12, part.style.fontSize), rect: screen };
+  }
+
+  function typingState(task, typingP) {
+    const parts = task.parts || [];
+    const script = task.typingScript || [];
+    const length = parts.length;
+    const leadMs = 0;
+    const scriptMs = task.charTimeline?.total || 1;
+    const leadPhase = 0;
+    let step = { index: 0, fraction: 0, complete: false };
+    let scriptProgress = 0;
+    let committed = 0;
+    let mistake = null;
+    let visibleCount = 0;
+    let current = null;
+    let typingPhase = 'typing';
+    let caretFrontier = null;
+    let lastInputToken = -1;
+
+    if (typingP < leadPhase && length) {
+      // A quick inline caret preflight: sweep a short distance through the real
+      // text flow first, then let discrete key events reveal characters behind
+      // it. Boundary is the number of graphemes before the caret (0 = start).
+      typingPhase = 'caret-lead';
+      const sweepTarget = Math.max(1, Math.min(length, Math.round(length * TYPE_CARET_SWEEP_RATIO)));
+      const pos = smooth(clamp(typingP / Math.max(.001, leadPhase))) * sweepTarget;
+      const boundary = Math.min(length, Math.floor(pos));
+      const fraction = boundary >= length ? 0 : pos - Math.floor(pos);
+      caretFrontier = { index: boundary, fraction, boundary };
+      return { step, scriptProgress, committed, mistake, current, visibleCount,
+        caretFrontier, typingPhase, lastInputToken };
+    }
+
+    scriptProgress = clamp((typingP - leadPhase) / Math.max(.001, 1 - leadPhase));
+    step = timelineStep(task.charTimeline, scriptProgress);
+    const upto = Math.min(step.index, script.length);
+    for (let i = 0; i < upto; i++) {
+      const event = script[i];
+      if (event.kind === 'insert') {
+        committed = Math.max(committed, event.charIndex + 1);
+        mistake = null;
+        lastInputToken = i;
+      } else if (event.kind === 'mistake') {
+        committed = Math.max(committed, event.charIndex);
+        mistake = event;
+        lastInputToken = i;
+      } else if (event.kind === 'backspace') {
+        committed = Math.min(committed, event.charIndex);
+        mistake = null;
+        lastInputToken = i;
+      }
+    }
+    current = script[step.index] || null;
+    visibleCount = committed;
+    let caretBoundary = committed;
+
+    let caretFraction = 0;
+    const leadTarget = task.charTimeline?.profile?.leadTarget || Math.max(1, Math.round(length * TYPE_CARET_SWEEP_RATIO));
+    if (current?.kind === 'insert') {
+      const inserted = step.fraction >= .985;
+      visibleCount = Math.max(committed, current.charIndex + (inserted ? 1 : 0));
+      caretBoundary = inserted ? current.charIndex + 1 : current.charIndex;
+      caretFraction = inserted ? 0 : smooth(clamp(step.fraction / .985));
+      if (inserted) lastInputToken = step.index;
+    } else if (current?.kind === 'mistake') {
+      const inserted = step.fraction >= .985;
+      if (inserted) {
+        visibleCount = Math.max(committed, current.charIndex + 1);
+        mistake = current;
+        caretBoundary = current.charIndex + 1;
+        lastInputToken = step.index;
+      } else {
+        caretBoundary = current.charIndex;
+        caretFraction = smooth(clamp(step.fraction / .985));
+      }
+    } else if (current?.kind === 'backspace') {
+      // Keep the wrong glyph visible throughout the 180 ms hold and while the
+      // Backspace key is travelling; remove it only when the key action lands.
+      if (step.fraction < .985) {
+        const previous = script.slice(0, step.index).reverse()
+          .find((event) => event.kind === 'mistake' && event.charIndex === current.charIndex);
+        mistake = previous || mistake;
+        visibleCount = current.charIndex + 1;
+        caretBoundary = current.charIndex + 1;
+      } else {
+        mistake = null;
+        visibleCount = current.charIndex;
+        caretBoundary = current.charIndex;
+        lastInputToken = step.index;
+      }
+    } else {
+      // During the deliberate post-mistake pause, keep the wrong character on
+      // screen. Other pauses leave the last committed insertion untouched.
+      if (current?.kind === 'pause' && current.reason === 'mistake-hold' && mistake) {
+        visibleCount = mistake.charIndex + 1;
+        caretBoundary = mistake.charIndex + 1;
+      } else {
+        caretBoundary = committed;
+      }
+    }
+
+    // v5.9.1 deliberately disables the detached lead sweep. The caret and
+    // visible text share one insertion boundary for every key action.
+
+    if (step.complete || typingP >= 1) {
+      visibleCount = length;
+      committed = length;
+      mistake = null;
+      caretBoundary = length;
+      typingPhase = 'complete';
+    }
+    if (length) {
+      caretFrontier = {
+        index: Math.max(0, Math.min(length - 1, caretBoundary)),
+        fraction: clamp(caretFraction),
+        boundary: clamp(caretBoundary, 0, length)
+      };
+    }
+    return { step, scriptProgress, committed, mistake, current, visibleCount,
+      caretFrontier, typingPhase, lastInputToken };
+  }
+  function drawTypingMistake(task, state) {
+    const event = state?.current;
+    if (!event || !['mistake','backspace'].includes(event.kind)) return;
+    const part = task.parts[event.charIndex];
+    const rect = part?.rect || part?.fallbackRect;
+    if (!part || !rect) return;
+    const alpha = event.kind === 'mistake' ? smooth(clamp(state.step.fraction / .78)) : 1 - smooth(clamp(state.step.fraction));
+    if (alpha <= .015) return;
+    const plain = textPartRenderStyle(task, event.charIndex);
+    const ghost = { ...part, text: event.value || part.text, style: plain };
+    drawGlyph(ghost, task.fontReady && task.fontApplied ? 'custom' : 'fallback', alpha, false, rect, BUILD_TEXT_COLOR, plain);
+    const screen = worldToScreen(rect);
+    if (inside(screen)) {
+      ctx.save(); ctx.globalAlpha = alpha * .82; ctx.strokeStyle = '#c56f64'; ctx.lineWidth = .85;
+      ctx.beginPath(); ctx.moveTo(screen.x + 1, screen.y + screen.h * .78);
+      ctx.lineTo(screen.x + Math.max(4, screen.w - 1), screen.y + screen.h * .72); ctx.stroke(); ctx.restore();
+    }
+  }
+
+  function drawText(task, t) {
+    const p = task.state === 'done' ? 1 : clamp(task.progress);
+    updateTextFormatting(task, p, t);
+    updateTextColorReview(task, p, t);
+    const typingFraction = task.typingFraction || (task.textMode === 'type' ? TYPE_REVEAL_FRACTION : .55);
+    const typingP = clamp(p / typingFraction);
+    let revealCount = 0;
+    let typeFrontier = null;
+    let caretFrontier = null;
+    let typingInfo = null;
+    if (!task.revealAlpha || task.revealAlpha.length !== task.parts.length) task.revealAlpha = new Float32Array(task.parts.length);
+    const revealAlpha = task.revealAlpha;
+    revealAlpha.fill(0);
+
+    if (task.textMode === 'words' && task.wordGroups?.length) {
+      const step = timelineStep(task.wordsTimeline, typingP);
+      const current = task.wordGroups[step.index];
+      for (let i = 0; i < step.index; i++) {
+        const group = task.wordGroups[i];
+        for (let j = group.start; j < group.end; j++) revealAlpha[j] = 1;
+        revealCount = Math.max(revealCount, group.end);
+      }
+      if (current && !step.complete) {
+        const wordAlpha = smooth(clamp(step.fraction / .16));
+        for (let j = current.start; j < current.end; j++) revealAlpha[j] = wordAlpha;
+        revealCount = Math.max(revealCount, current.end);
+      }
+      if (step.complete || task.state === 'done') {
+        for (let i = 0; i < task.parts.length; i++) revealAlpha[i] = 1;
+        revealCount = task.parts.length;
+      }
+      if (current) caretFrontier = { index: Math.min(task.parts.length - 1, Math.max(current.start, current.end - 1)), fraction: 1 };
+    } else {
+      typingInfo = typingState(task, typingP);
+      task.typingPhase = task.state === 'done' ? 'complete' : typingInfo.typingPhase;
+      task.typingAction = typingInfo.current ? {
+        kind: typingInfo.current.kind, reason: typingInfo.current.reason || '',
+        charIndex: Number.isInteger(typingInfo.current.charIndex) ? typingInfo.current.charIndex : -1,
+        value: typingInfo.current.value || '', weight: typingInfo.current.weight || 0,
+        fraction: Number((typingInfo.step?.fraction || 0).toFixed(3)),
+        visibleCount: typingInfo.visibleCount, caretBoundary: typingInfo.caretFrontier?.boundary ?? typingInfo.visibleCount,
+        lastInputToken: typingInfo.lastInputToken ?? -1, mistakeVisible: !!typingInfo.mistake
+      } : { kind: typingInfo.typingPhase, reason: '', charIndex: -1, value: '', weight: 0,
+        fraction: 1, visibleCount: typingInfo.visibleCount, caretBoundary: typingInfo.caretFrontier?.boundary ?? typingInfo.visibleCount,
+        lastInputToken: typingInfo.lastInputToken ?? -1, mistakeVisible: false };
+      typeFrontier = task.state === 'done' ? { index: task.parts.length, fraction: 1, complete: true } : { index: typingInfo.visibleCount, fraction: 1, complete: typingInfo.visibleCount >= task.parts.length };
+      caretFrontier = typingInfo.caretFrontier;
+      task.typingFrontier = typeFrontier;
+      task.caretFrontier = caretFrontier;
+      revealCount = task.state === 'done' ? task.parts.length : typingInfo.visibleCount;
+      const editingStarted = p >= (task.textEditStartProgress ?? (task.typingFraction || TYPE_REVEAL_FRACTION) + .045);
+      const keepMirror = task.state !== 'done' && !editingStarted;
+      if (keepMirror) updateTypingMirror(task, typingInfo, t);
+      else destroyTypingMirror(task);
+      if (!task.typingMirror) drawTypingMistake(task, typingInfo);
+    }
+
+    const typingComplete = typingP >= 1 || task.state === 'done';
+    const postTypingReviewStarted = p >= (task.textEditStartProgress ?? (task.typingFraction || TYPE_REVEAL_FRACTION) + .045);
+    if (typingComplete && postTypingReviewStarted && !task.fontApplied) {
+      task.fontApplied = true;
+      task.fontAppliedAt = task.fontReady ? t : 0;
+      task.selectionFlashUntil = task.fontReady ? t + 105 : 0;
+    }
+    const formatReview = task.formatReview;
+    const colorReview = task.colorReview;
+    const formatSelectionActive = !!formatReview?.selected;
+    const colorSelectionActive = !!colorReview?.selected;
+    const fontSelectionActive = !!task.selectionFlashUntil && t <= task.selectionFlashUntil;
+    const selected = fontSelectionActive || formatSelectionActive || colorSelectionActive;
+    let firstSelected = null, lastSelected = null;
+
+    for (let i = 0; i < revealCount; i++) {
+      const part = task.parts[i];
+      const glyphRect = part?.rect || part?.fallbackRect;
+      if (!glyphRect) continue;
+      const phraseSelected = colorSelectionActive && colorReview && i >= colorReview.startIndex && i < colorReview.endIndex;
+      const formatSelected = formatSelectionActive && formatReview && i >= formatReview.startIndex && i < formatReview.endIndex;
+      const selectedThisGlyph = fontSelectionActive || phraseSelected || formatSelected;
+      if (!selectedThisGlyph) continue;
+      const glyphScreen = worldToScreen(glyphRect);
+      if (glyphScreen.w > 0 && glyphScreen.h > 0 && inside(glyphScreen)) {
+        ctx.save(); ctx.fillStyle = phraseSelected ? 'rgba(70, 112, 151, .42)' : 'rgba(91, 132, 170, .78)';
+        ctx.fillRect(glyphScreen.x, glyphScreen.y + glyphScreen.h * .08,
+          Math.max(.65, glyphScreen.w), glyphScreen.h * .84);
+        ctx.restore();
+        if (!firstSelected) firstSelected = glyphScreen;
+        lastSelected = glyphScreen;
+      }
+    }
+
+    if (task.textMode === 'type' && !task.typingMirror) {
+      // The canvas fallback is retained for browsers without CSS Highlights;
+      // supported browsers use a real inline DOM caret in the isolated mirror.
+      // The caret leads the reveal frontier: it sweeps ahead quickly, then the
+      // actual glyph mask catches up with a variable, punctuation-aware cadence.
+      drawProgressiveShapedTextRuns(task, typeFrontier, t, 1);
+    } else {
+      drawShapedTextRuns(task, revealAlpha, revealCount, t, 1);
+    }
+
+    // Text selection is rendered as a phrase-scoped soft glyph highlight above.
+    // Do not add rectangular handles/bounds here: they formed a second square
+    // around short italic runs such as the word “structure”.
+
+    if (!typingComplete && task.parts.length && !task.typingUsedInlineDOM && !task.typingMirror) {
+      let caret = null;
+      if (caretFrontier) {
+        const part = task.parts[Math.min(task.parts.length - 1, caretFrontier.index)];
+        caret = caretPosition(part, caretFrontier.fraction);
+      }
+      if (caret && inside(caret.rect)) {
+        const visible = task.textMode === 'type' || Math.floor(t / 530) % 2 === 0;
+        if (visible) {
+          ctx.save(); ctx.fillStyle = palette.accent;
+          ctx.shadowColor = 'rgba(182,165,138,.22)'; ctx.shadowBlur = 1.15;
+          if (caret.vertical) ctx.fillRect(caret.x - 6, caret.y - .75, 12, 1.5);
+          else ctx.fillRect(caret.x - .65, caret.top, 1.3, caret.height);
+          ctx.restore();
+        }
+      }
+    }
+
+    const fontLabelEligible = task.parts.some((part) => part.style.fontSize >= 18) || task.parts.length >= 28;
+    if (fontLabelEligible && task.state !== 'done' && p >= typingFraction && p < Math.min(.99, typingFraction + .32)) {
+      const bounds = worldToScreen(task.docRect);
+      if (inside(bounds)) {
+        const label = colorSelectionActive ? `HIGHLIGHT / ${String(colorReview.targetText || '').slice(0, 22).toUpperCase()}`
+          : formatSelectionActive ? `FORMAT / ${formatReview.label}`
+          : selected ? `FONT / ${firstFontFamily(task.parts[0]?.style.family || '')}` : 'TYPE / INSERTION';
+        // Keep the editor label, but avoid a second rectangle around the whole
+        // heading/paragraph while a word-level format pass is active.
+        drawLabel(label, clamp(bounds.x, 26, vw - 190), clamp(bounds.y - 18, 56, vh - 10), palette.guide, 6.1);
+      }
+    }
+  }
+  function drawControl(task) {
+    const r = worldToScreen(task.docRect);
+    if (!inside(r)) return;
+    const el = task.el;
+    const style = task.style;
+    const p = task.state === 'done' ? 1 : clamp(task.progress);
+    const pop = easeOut(clamp(p / .78));
+    const bounce = p < .9 ? Math.sin(p * Math.PI) * .035 : 0;
+    const scale = .82 + .18 * pop + bounce;
+    const w = Math.max(1, r.w * scale), h = Math.max(1, r.h * scale);
+    const x = r.x + (r.w - w) / 2, y = r.y + (r.h - h) / 2;
+    ctx.save();
+    ctx.globalAlpha = pop;
+    roundRectPath(x, y, w, h, style.controlRadius || 3);
+    ctx.fillStyle = style.controlBackground && style.controlBackground !== 'rgba(0, 0, 0, 0)' ? style.controlBackground : 'rgba(255,255,255,.025)';
+    ctx.fill();
+    ctx.strokeStyle = style.controlBorderColor || palette.line;
+    ctx.lineWidth = Math.max(.75, style.controlBorderWidth || 1);
+    ctx.stroke();
+    if (el.tagName === 'INPUT' && ['checkbox','radio'].includes((el.getAttribute('type') || '').toLowerCase())) {
+      if (el.checked && pop > .6) {
+        ctx.strokeStyle = palette.accent; ctx.lineWidth = 1.6; ctx.beginPath();
+        ctx.moveTo(x + w * .22, y + h * .52); ctx.lineTo(x + w * .42, y + h * .72); ctx.lineTo(x + w * .78, y + h * .27); ctx.stroke();
+      }
+    } else if (task.controlLabel && pop > .15) {
+      const st = textStyle(el);
+      const label = { text: task.controlLabel, style: { ...st, color: style.controlColor || palette.muted }, rect: { x: r.x + 9, y: r.y + (r.h - st.fontSize) / 2, w: Math.max(8, r.w - 18), h: Math.min(r.h, st.fontSize * 1.35) } };
+      ctx.save(); ctx.beginPath(); ctx.rect(r.x + 5, r.y, Math.max(0, r.w - 10), r.h); ctx.clip();
+      drawGlyph(label, pop > .72 ? 'custom' : 'fallback', pop, false); ctx.restore();
+    }
+    if (task.state !== 'done') {
+      ctx.strokeStyle = palette.accent; ctx.setLineDash([3, 2]); ctx.strokeRect(x, y, w, h);
+      drawCorner(x, y); drawCorner(x + w, y + h);
+      if (p < .55) {
+        ctx.strokeStyle = 'rgba(182,165,138,.36)'; ctx.lineWidth = .7;
+        ctx.beginPath(); ctx.arc(r.x + r.w / 2, r.y + r.h / 2, (1 - p / .55) * Math.min(13, r.w * .35), 0, Math.PI * 2); ctx.stroke();
+      }
+      drawLabel(`POP  ${round(r.w)} × ${round(r.h)}`, clamp(x, 24, vw - 90), clamp(y - 7, 30, vh - 8), palette.accent, 6);
+    }
+    ctx.restore();
+  }
+
+  function drawMedia(task) {
+    const r = worldToScreen(task.docRect);
+    if (!inside(r)) return;
+    const p = task.state === 'done' ? 1 : clamp(task.progress);
+    const direction = task.mediaDirection || 't';
+    let clip = { x: r.x, y: r.y, w: r.w, h: r.h };
+    if (task.relocateEnabled && task.state !== 'done') {
+      const settle = easeOut(clamp(p / .9));
+      r.x += (1 - settle) * Math.min(36, r.w * .12);
+      r.y += (1 - settle) * -Math.min(24, r.h * .10);
+      clip = { x: r.x, y: r.y, w: r.w, h: r.h };
+    }
+    if (direction === 'l') clip.w = r.w * p;
+    else if (direction === 'r') { clip.w = r.w * p; clip.x = r.x + r.w - clip.w; }
+    else if (direction === 'b') { clip.h = r.h * p; clip.y = r.y + r.h - clip.h; }
+    else clip.h = r.h * p;
+
+    ctx.save();
+    roundRectPath(r.x, r.y, r.w, r.h, Math.min(8, task.style.borderRadius || 0)); ctx.clip();
+    ctx.fillStyle = palette.placeholder; ctx.fillRect(r.x, r.y, r.w, r.h);
+    if (task.image && task.image.complete && task.image.naturalWidth > 0) {
+      const fit = task.style.objectFit || 'fill';
+      const iw = task.image.naturalWidth, ih = task.image.naturalHeight;
+      let w = r.w, hh = r.h;
+      if (fit !== 'fill') {
+        let scale = 1;
+        if (fit === 'contain' || fit === 'cover' || fit === 'scale-down') {
+          const contain = Math.min(r.w / iw, r.h / ih);
+          const cover = Math.max(r.w / iw, r.h / ih);
+          scale = fit === 'cover' ? cover : fit === 'scale-down' ? Math.min(1, contain) : contain;
+        }
+        if (fit === 'none') scale = 1;
+        w = iw * scale; hh = ih * scale;
+      }
+      const pos = (task.style.objectPosition || '50% 50%').split(' ');
+      const parsePosition = (token, axisSize) => {
+        if (token === 'left' || token === 'top') return 0;
+        if (token === 'right' || token === 'bottom') return 1;
+        if (token === 'center' || !token) return .5;
+        const n = parseFloat(token);
+        if (!Number.isFinite(n)) return .5;
+        return clamp(token.includes('%') ? n / 100 : n / Math.max(1, axisSize), 0, 1);
+      };
+      const ox = parsePosition(pos[0], r.w), oy = parsePosition(pos[1], r.h);
+      ctx.save(); ctx.beginPath(); ctx.rect(clip.x, clip.y, clip.w, clip.h); ctx.clip();
+      ctx.globalAlpha = task.state === 'done' ? 1 : smooth(clamp(p / .84));
+      ctx.drawImage(task.image, r.x + (r.w - w) * ox, r.y + (r.h - hh) * oy, w, hh);
+      ctx.restore();
+    } else {
+      ctx.strokeStyle = 'rgba(182,165,138,.45)'; ctx.setLineDash([4, 4]); ctx.strokeRect(r.x + 4, r.y + 4, Math.max(1, r.w - 8), Math.max(1, r.h - 8));
+      drawLabel(task.el.tagName === 'IFRAME' ? 'EMBED / FRAME' : 'MEDIA', r.x + 9, r.y + 15, palette.accent, 6.5);
+    }
+    ctx.restore();
+
+    if (task.state !== 'done') {
+      const edgeX = direction === 'l' ? clip.x + clip.w : direction === 'r' ? clip.x : r.x + r.w / 2;
+      const edgeY = direction === 't' ? clip.y + clip.h : direction === 'b' ? clip.y : r.y + r.h / 2;
+      ctx.save(); ctx.strokeStyle = palette.accent; ctx.globalAlpha = .8; ctx.lineWidth = 1;
+      ctx.shadowColor = 'rgba(182,165,138,.28)'; ctx.shadowBlur = 2.5;
+      if (direction === 'l' || direction === 'r') { ctx.beginPath(); ctx.moveTo(edgeX, r.y); ctx.lineTo(edgeX, r.y + r.h); ctx.stroke(); }
+      else { ctx.beginPath(); ctx.moveTo(r.x, edgeY); ctx.lineTo(r.x + r.w, edgeY); ctx.stroke(); }
+      ctx.restore();
+      ctx.save(); ctx.strokeStyle = palette.accent; ctx.lineWidth = .8; ctx.setLineDash([4, 3]); ctx.strokeRect(r.x, r.y, r.w, r.h); ctx.restore();
+    }
+  }
+
+  function drawShape(task) {
+    const r = worldToScreen(task.docRect);
+    if (!inside(r)) return;
+    const p = task.state === 'done' ? 1 : easeOut(task.progress);
+    const size = Math.max(2, Math.min(r.w, r.h) * p);
+    ctx.save(); ctx.translate(r.x + r.w / 2, r.y + r.h / 2); ctx.rotate(Math.PI / 4);
+    ctx.strokeStyle = palette.accent; ctx.globalAlpha = .75; ctx.strokeRect(-size / 2, -size / 2, size, size); ctx.restore();
+    for (const part of task.parts) if (part.rect) drawGlyph(part, 'custom', p, false);
+  }
+
+  function drawLabel(text, x, y, color = palette.accent, size = 7) {
+    ctx.save(); ctx.font = `500 ${size}px ${cssVar('--mono', 'monospace')}`;
+    ctx.fillStyle = 'rgba(17,17,15,.94)';
+    const w = ctx.measureText(text).width + 10;
+    ctx.fillRect(x - 4, y - 8, w, 13);
+    ctx.fillStyle = color; ctx.textBaseline = 'alphabetic'; ctx.fillText(text, x + 1, y + 1); ctx.restore();
+  }
+
+  function drawWorker(worker, t) {
+    const departure = finishing ? clamp((t - finishStartedAt - (worker.exitDelay || 0)) / 1120) : 0;
+    const departureEase = easeOut(departure);
+    const visibility = finishing ? 1 - departureEase * .16 : 1;
+    const scale = finishing ? 1 - departureEase * .22 : 1;
+    if (visibility <= .008) return;
+    const sx = worker.x - scrollX;
+    const sy = worker.y - scrollY;
+    if (sx < -80 || sx > vw + 80 || sy < -80 || sy > vh + 80) return;
+    const hist = worker.history;
+    if (hist.length > 1) {
+      ctx.save();
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.strokeStyle = worker.color; ctx.globalAlpha = (worker.task ? .23 : .16) * visibility;
+      ctx.lineWidth = worker.task ? 1.05 : .8;
+      ctx.beginPath();
+      hist.forEach((p, i) => {
+        if (!i) ctx.moveTo(p.x - scrollX, p.y - scrollY);
+        else {
+          const prev = hist[i - 1];
+          const mx = (prev.x + p.x) / 2 - scrollX;
+          const my = (prev.y + p.y) / 2 - scrollY;
+          ctx.quadraticCurveTo(prev.x - scrollX, prev.y - scrollY, mx, my);
+          if (i === hist.length - 1) ctx.lineTo(p.x - scrollX, p.y - scrollY);
+        }
+      });
+      ctx.stroke(); ctx.restore();
+    }
+    // A faint orbital field keeps the geometric workers visibly alive even
+    // when the scroll queue is empty. It is intentionally not a pointer icon.
+    if (!worker.task) {
+      ctx.save(); ctx.strokeStyle = worker.color; ctx.globalAlpha = .105 * visibility; ctx.lineWidth = .65;
+      ctx.setLineDash([1.5, 4]); ctx.beginPath();
+      ctx.ellipse(sx, sy, 13 + Math.sin(t * .001 + worker.orbitPhase) * 2.2,
+        8 + Math.cos(t * .0013 + worker.orbitPhase) * 1.6, worker.orbitPhase, 0, Math.PI * 2);
+      ctx.stroke(); ctx.restore();
+    }
+    for (let i = 0; i < worker.satellites.length; i++) {
+      const sat = worker.satellites[i];
+      const ax = sat.x - scrollX, ay = sat.y - scrollY;
+      drawGlow(ax, ay, worker.color, i < 2 ? 4.6 : 3.1, (.24 + (1 - i / worker.satellites.length) * .40) * visibility * .26);
+      ctx.save(); ctx.translate(ax, ay); ctx.rotate(Math.PI / 4 + Math.sin(t * .002 + i) * .18);
+      ctx.fillStyle = worker.color; ctx.globalAlpha = (.24 + (1 - i / worker.satellites.length) * .40) * visibility;
+      ctx.fillRect(-sat.size, -sat.size, sat.size * 2, sat.size * 2); ctx.restore();
+    }
+    drawGlow(sx, sy, worker.color, worker.task ? 7 : 5.2, .28 * visibility);
+    ctx.save(); ctx.translate(sx, sy); ctx.rotate(Math.PI / 4 + Math.atan2(worker.vy, worker.vx) * .12);
+    ctx.fillStyle = worker.color; ctx.globalAlpha = .98 * visibility;
+    ctx.scale(scale, scale); ctx.fillRect(-3, -3, 6, 6); ctx.restore();
+    if (worker.task) {
+      const pulse = (t - (worker.workStarted || t)) % 620 / 620;
+      ctx.save(); ctx.strokeStyle = worker.color; ctx.globalAlpha = (1 - pulse) * .38;
+      ctx.lineWidth = .9; ctx.beginPath(); ctx.arc(sx, sy, 5 + pulse * 13, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+      const tag = `${(worker.activeRole || worker.role).toUpperCase()} / ${String(worker.id + 1).padStart(2, '0')}`;
+      drawLabel(tag, clamp(sx + 9, 24, vw - 110), clamp(sy - 10, 35, vh - 12), worker.color, 5.7);
+    }
+  }
+
+  function drawGuides(t = now()) {
+    const rect = root.getBoundingClientRect();
+    const boot = easeOut(clamp((t - studioStartedAt) / 620));
+    const topY = 52;
+    const leftX = 20;
+    const rulerW = vw * boot;
+    const rulerH = (vh - 72) * boot;
+    ctx.save();
+
+    // Composition grid grows out from the page edges as the studio arrives.
+    const breathe = .024 + (Math.sin(t * .00052) + 1) * .004;
+    ctx.strokeStyle = palette.accent; ctx.globalAlpha = breathe; ctx.lineWidth = .55;
+    for (let i = 0; i <= 12; i++) {
+      const x = rect.left + rect.width * i / 12;
+      ctx.beginPath(); ctx.moveTo(x, topY); ctx.lineTo(x, Math.min(vh - 18, topY + rulerH)); ctx.stroke();
+    }
+
+    // Top and left rulers slide in from the actual viewport edges.
+    ctx.globalAlpha = .96;
+    ctx.fillStyle = 'rgba(20,19,17,.97)';
+    ctx.fillRect(0, 30, rulerW, 22);
+    ctx.fillRect(0, 52, 20, rulerH);
+    ctx.strokeStyle = 'rgba(182,165,138,.34)'; ctx.lineWidth = .6;
+    ctx.beginPath();
+    ctx.moveTo(0, topY - .5); ctx.lineTo(rulerW, topY - .5);
+    ctx.moveTo(leftX - .5, topY); ctx.lineTo(leftX - .5, topY + rulerH);
+    ctx.stroke();
+
+    ctx.fillStyle = palette.muted;
+    ctx.font = `500 6px ${cssVar('--mono', 'monospace')}`;
+    ctx.textBaseline = 'top';
+    // Minor and major ticks are measured from the document origin, not the viewport origin.
+    const xOffset = Math.floor(scrollX / 8) * 8;
+    for (let x = 0; x <= rulerW; x += 8) {
+      const docX = xOffset + x;
+      const major = docX % 160 === 0;
+      const medium = !major && docX % 40 === 0;
+      ctx.strokeStyle = 'rgba(182,165,138,.48)';
+      ctx.beginPath(); ctx.moveTo(x, topY); ctx.lineTo(x, topY - (major ? 8 : medium ? 5 : 2.5)); ctx.stroke();
+      if (major && x < rulerW - 20) ctx.fillText(String(docX), x + 2, 33);
+    }
+    const yOffset = Math.floor(scrollY / 8) * 8;
+    for (let y = 0; y <= rulerH; y += 8) {
+      const docY = yOffset + y;
+      const major = docY % 160 === 0;
+      const medium = !major && docY % 40 === 0;
+      ctx.strokeStyle = 'rgba(182,165,138,.48)';
+      ctx.beginPath(); ctx.moveTo(leftX, topY + y); ctx.lineTo(leftX - (major ? 8 : medium ? 5 : 2.5), topY + y); ctx.stroke();
+      if (major && y < rulerH - 10) {
+        ctx.save(); ctx.translate(7, topY + y + 1); ctx.rotate(-Math.PI / 2);
+        ctx.fillText(String(docY), 0, 0); ctx.restore();
+      }
+    }
+
+    // The active worker pulls a guide directly out of the nearest ruler edge.
+    // Recently completed guides linger briefly and then settle into the shared grid.
+    const guideCandidates = tasks.filter((task) => task.guide &&
+      (task.state === 'active' || task.state === 'done' && task.guide.snappedAt && t - task.guide.snappedAt < 1150))
+      .sort((a, b) => (b.guide.startedAt || 0) - (a.guide.startedAt || 0)).slice(0, 4);
+
+    for (const task of guideCandidates) {
+      const r = worldToScreen(task.docRect);
+      if (!inside(r)) continue;
+      const guide = task.guide;
+      const pulling = easeOut(clamp((t - guide.startedAt) / 520));
+      const fade = task.state === 'done' ? 1 - smooth(clamp((t - guide.snappedAt) / 1150)) : 1;
+      let yDoc = task.docRect.y;
+      if (task.kind === 'text' && task.parts.length) {
+        const first = task.parts.find((part) => part.rect && part.text.trim());
+        if (first) yDoc = first.rect.y + first.rect.h * .82;
+      } else if (task.kind === 'line') {
+        yDoc = task.docRect.y + task.docRect.h * .5;
+      }
+      const sx = task.docRect.x - scrollX;
+      const sy = yDoc - scrollY;
+      const verticalEnd = topY + (sy - topY) * pulling;
+      const horizontalEnd = leftX + (sx - leftX) * pulling;
+      if (sx > leftX && sx < vw - 4) {
+        ctx.save();
+        ctx.strokeStyle = palette.guide; ctx.lineWidth = .78; ctx.globalAlpha = .62 * fade;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath(); ctx.moveTo(sx, topY); ctx.lineTo(sx, verticalEnd); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(leftX, sy); ctx.lineTo(horizontalEnd, sy); ctx.stroke();
+        ctx.setLineDash([]);
+        // Small snap diamond at the point where both guides meet the layer.
+        if (pulling > .92) {
+          ctx.translate(sx, sy); ctx.rotate(Math.PI / 4);
+          ctx.fillStyle = palette.guide; ctx.globalAlpha = .72 * fade;
+          ctx.fillRect(-2.3, -2.3, 4.6, 4.6);
+        }
+        ctx.restore();
+        if (task.state === 'active' && pulling > .35) {
+          drawLabel(`X ${round(task.docRect.x)}  /  Y ${round(yDoc)}`,
+            clamp(sx + 8, 26, vw - 122), clamp(sy - 13, 62, vh - 12), palette.guide, 5.8);
+        }
+      }
+    }
+
+    // Shared edges and text baselines remain as faint alignment references.
+    const xs = new Map(), ys = new Map();
+    for (const task of visiblePaintTasks) {
+      if (!['done','active'].includes(task.state)) continue;
+      const r = task.docRect;
+      if (r.y + r.h < scrollY || r.y > scrollY + vh) continue;
+      const xKey = Math.round(r.x / 4) * 4; xs.set(xKey, (xs.get(xKey) || 0) + 1);
+      if (task.kind === 'text' && task.parts.length) {
+        const part = task.parts.find((p) => p.rect && p.text.trim());
+        if (part) { const yKey = Math.round((part.rect.y + part.rect.h * .82) / 4) * 4; ys.set(yKey, (ys.get(yKey) || 0) + 1); }
+      }
+    }
+    ctx.setLineDash([3, 5]); ctx.strokeStyle = palette.guide; ctx.globalAlpha = .16;
+    [...xs.entries()].filter(([,count]) => count >= 2).slice(0, 4).forEach(([x]) => {
+      const sx = x - scrollX;
+      ctx.beginPath(); ctx.moveTo(sx, topY); ctx.lineTo(sx, vh - 12); ctx.stroke();
+    });
+    [...ys.entries()].filter(([,count]) => count >= 2).slice(0, 4).forEach(([y]) => {
+      const sy = y - scrollY;
+      ctx.beginPath(); ctx.moveTo(leftX, sy); ctx.lineTo(vw, sy); ctx.stroke();
+    });
+    ctx.restore();
+  }
+
+  function drawHud() {
+    if (config.showHud === false) return;
+    ctx.save();
+    ctx.fillStyle = 'rgba(17,17,15,.97)'; ctx.fillRect(0, 0, vw, 30);
+    ctx.strokeStyle = 'rgba(182,165,138,.42)'; ctx.beginPath(); ctx.moveTo(0, 29.5); ctx.lineTo(vw, 29.5); ctx.stroke();
+    // Tiny tool glyphs: select, frame, type, pen, media. Decorative only.
+    const icons = ['select','frame','type','pen','media'];
+    let ix = 208;
+    for (const name of icons) {
+      ctx.save(); ctx.strokeStyle = name === 'type' ? palette.accent : 'rgba(182,165,138,.48)';
+      ctx.lineWidth = .8;
+      if (name === 'frame') ctx.strokeRect(ix, 10, 10, 8);
+      else if (name === 'type') { ctx.beginPath(); ctx.moveTo(ix, 10); ctx.lineTo(ix + 10, 10); ctx.moveTo(ix + 5, 10); ctx.lineTo(ix + 5, 20); ctx.stroke(); }
+      else if (name === 'pen') { ctx.beginPath(); ctx.moveTo(ix, 18); ctx.lineTo(ix + 5, 10); ctx.lineTo(ix + 10, 18); ctx.stroke(); }
+      else if (name === 'media') ctx.strokeRect(ix + 1, 10, 8, 9);
+      else { ctx.beginPath(); ctx.moveTo(ix + 1, 10); ctx.lineTo(ix + 8, 10); ctx.lineTo(ix + 8, 17); ctx.stroke(); }
+      ctx.restore(); ix += 18;
+    }
+    ctx.restore();
+    drawLabel('EVERISTENOIR  /  COMPOSITION STUDIO', 9, 17, palette.ink, 6.4);
+    const total = tasks.length || 1;
+    const pct = round(completed / total * 100);
+    const status = activeCount ? `${activeCount} WORKING` : availableQueue.length ? 'TASK QUEUE' : 'IDLE / FIELD ACTIVE';
+    drawLabel(`${status}  ·  ${pct}%  ·  ${workers.length} AGENTS`, Math.max(28, vw - 200), 17, palette.accent, 6.1);
+  }
+
+  function drawInspector(t) {
+    const active = workers.find((worker) => worker.task)?.task || null;
+    const candidate = active || visiblePaintTasks.find((task) => task.state === 'pending') || null;
+    const width = Math.min(192, Math.max(152, vw * .34));
+    const height = 88;
+    const x = vw - width - 14;
+    const y = vh - height - 14;
+    ctx.save();
+    ctx.fillStyle = 'rgba(17,17,15,.88)'; ctx.fillRect(x, y, width, height);
+    ctx.strokeStyle = 'rgba(182,165,138,.42)'; ctx.lineWidth = .7; ctx.strokeRect(x + .5, y + .5, width - 1, height - 1);
+    ctx.fillStyle = palette.accent; ctx.font = `500 6px ${cssVar('--mono','monospace')}`; ctx.textBaseline = 'top';
+    ctx.fillText('INSPECTOR  /  COMPOSITION', x + 9, y + 8);
+    ctx.strokeStyle = 'rgba(182,165,138,.2)'; ctx.beginPath(); ctx.moveTo(x + 8, y + 20); ctx.lineTo(x + width - 8, y + 20); ctx.stroke();
+    const kind = candidate ? ({ frame: 'FRAME TOOL', line: 'PEN TOOL', control: 'POP TOOL', media: 'MEDIA TOOL', shape: 'VECTOR TOOL', text: candidate.textMode === 'words' ? 'TEXT / WORDS' : 'TEXT / TYPE' }[candidate.kind] || 'ALIGN TOOL') : 'ALIGNMENT / IDLE';
+    ctx.fillStyle = palette.ink; ctx.font = `500 7px ${cssVar('--mono','monospace')}`; ctx.fillText(kind, x + 9, y + 29);
+    if (candidate?.docRect) {
+      const r = candidate.docRect;
+      ctx.fillStyle = palette.muted; ctx.font = `400 6px ${cssVar('--mono','monospace')}`;
+      ctx.fillText(`X ${round(r.x)}  Y ${round(r.y)}`, x + 9, y + 43);
+      ctx.fillText(`W ${round(r.w)}  H ${round(r.h)}`, x + 9, y + 56);
+      if (candidate.kind === 'text' && candidate.parts[0]) {
+        ctx.textAlign = 'right'; ctx.fillStyle = palette.accent;
+        ctx.fillText(candidate.parts[0].style.family.split(',')[0].replace(/['"]/g,''), x + width - 9, y + 56);
+      }
+    } else {
+      ctx.fillStyle = palette.muted; ctx.font = `400 6px ${cssVar('--mono','monospace')}`;
+      ctx.fillText(`${workers.length} AGENTS  /  ${tasks.length} LAYERS`, x + 9, y + 45);
+      ctx.fillText('VECTOR FIELD ACTIVE  /  IDLE MOTION', x + 9, y + 58);
+      ctx.fillText('SNAP 8 PX  ·  GRID 12 COL', x + 9, y + 70);
+    }
+    ctx.restore();
+  }
+
+  function renderBlueprint(t, options = {}) {
+    const liveOverlay = incrementalBuildMode && livePageExposed;
+    if (options.background !== false && !liveOverlay) {
+      ctx.fillStyle = palette.paper;
+      ctx.fillRect(0, 0, vw, vh);
+    } else if (options.clear || liveOverlay) ctx.clearRect(0, 0, vw, vh);
+
+    if (liveOverlay && initialViewportMorph && finishSnapshotValid) {
+      const morphP = clamp((t - initialViewportMorph.startedAt) / initialViewportMorph.duration);
+      if (morphP < 1) {
+        ctx.save(); ctx.globalAlpha *= 1 - smooth(morphP);
+        ctx.drawImage(finishSnapshotCanvas, 0, 0, vw, vh); ctx.restore();
+      } else { initialViewportMorph = null; finishSnapshotValid = false; }
+    }
+    const finishProgress = finishing ? clamp((t - finishStartedAt) / finishDuration) : 0;
+    const studioAlpha = finishing ? 1 - smooth(finishProgress / .64) : 1;
+    if (!liveOverlay && options.guides !== false && config.showGuides !== false) {
+      ctx.save(); ctx.globalAlpha *= studioAlpha; drawGuides(t); ctx.restore();
+    }
+    for (const task of visiblePaintTasks) {
+      const morphingDone = liveOverlay && task.state === 'done' && task.morphUntil > t;
+      if (liveOverlay ? !(task.state === 'active' || morphingDone) : (task.state !== 'done' && task.state !== 'active')) continue;
+      ctx.save();
+      if (morphingDone) ctx.globalAlpha *= 1 - smooth(clamp(1 - (task.morphUntil - t) / TASK_MORPH_MS));
+      if (task.clipRect) {
+        const clip = worldToScreen(task.clipRect);
+        ctx.beginPath(); ctx.rect(clip.x, clip.y, clip.w, clip.h); ctx.clip();
+      }
+      if (task.kind === 'frame') drawFrame(task);
+      else if (task.kind === 'line') drawLine(task);
+      else if (task.kind === 'control') drawControl(task);
+      else if (task.kind === 'media') drawMedia(task);
+      else if (task.kind === 'shape') drawShape(task);
+      else if (task.kind === 'text') drawText(task, t);
+      ctx.restore();
+    }
+    if (options.drawSparks !== false) drawFinishSparks(t);
+    if (options.drawWorkers !== false) {
+      for (const worker of workers) drawWorker(worker, t);
+      if (!options.staticOnly) drawEditorActions(t);
+    }
+    if (options.chrome !== false && !liveOverlay) {
+      ctx.save(); ctx.globalAlpha *= studioAlpha;
+      drawHud();
+      drawInspector(t);
+      ctx.restore();
+    }
+    if (liveOverlay && options.chrome !== false) drawLiveEditStatus();
+  }
+
+  function captureFinishSnapshot(t) {
+    if (incrementalBuildMode || !finishSnapshotCanvas || !finishSnapshotCtx || !canvas) return false;
+    finishSnapshotCanvas.width = canvas.width;
+    finishSnapshotCanvas.height = canvas.height;
+    finishSnapshotCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    finishSnapshotCtx.clearRect(0, 0, vw, vh);
+    const liveContext = ctx;
+    ctx = finishSnapshotCtx;
+    try {
+      // Completed geometry, rulers and inspector are rasterized once. The
+      // settling loop then composites this immutable frame and only animates
+      // workers, cursors and sparks, instead of rebuilding thousands of paths.
+      renderBlueprint(t, { drawWorkers: false, drawSparks: false, drawActions: false, staticOnly: true });
+      finishSnapshotValid = true;
+      return true;
+    } catch (error) {
+      finishSnapshotValid = false;
+      console.warn('[everisteNoir] finish snapshot skipped:', error);
+      return false;
+    } finally {
+      ctx = liveContext;
+    }
+  }
+
+  function drawLiveEditStatus() {
+    ctx.save();
+    const label = `${activeCount} AGENT${activeCount === 1 ? '' : 'S'}  /  LIVE EDIT`;
+    const width = Math.max(108, label.length * 4.15 + 16);
+    const x = vw - width - 14, y = 14;
+    ctx.fillStyle = 'rgba(17,17,15,.82)';
+    roundRectPath(x, y, width, 22, 4); ctx.fill();
+    ctx.strokeStyle = 'rgba(155,145,207,.55)'; ctx.lineWidth = .7;
+    roundRectPath(x + .5, y + .5, width - 1, 21, 4); ctx.stroke();
+    ctx.fillStyle = palette.selection;
+    ctx.font = `500 6px ${cssVar('--mono', 'monospace')}`;
+    ctx.textBaseline = 'middle'; ctx.fillText(label, x + 8, y + 11);
+    ctx.restore();
+  }
+
+  function drawTeamCoordination(activeWorkers, t) {
+    const groups = new Map();
+    for (const worker of activeWorkers) {
+      const id = worker.task?.supervisorId;
+      if (id == null) continue;
+      if (!groups.has(id)) groups.set(id, []);
+      groups.get(id).push(worker);
+    }
+    for (const [supervisorId, members] of groups) {
+      if (members.length < 2) continue;
+      members.sort((a, b) => a.id - b.id);
+      const leader = members[0];
+      const leaderTask = leader.task;
+      const leaderRect = worldToScreen(leaderTask.docRect);
+      const a = { x: leaderRect.x + leaderRect.w * .5, y: leaderRect.y + leaderRect.h * .5 };
+      for (let i = 1; i < Math.min(members.length, 3); i++) {
+        const partner = members[i];
+        const partnerRect = worldToScreen(partner.task.docRect);
+        const b = { x: partnerRect.x + partnerRect.w * .5, y: partnerRect.y + partnerRect.h * .5 };
+        if (!inside({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x) || 1, h: Math.abs(a.y - b.y) || 1 })) continue;
+        const mx = (a.x + b.x) * .5, my = (a.y + b.y) * .5;
+        const bend = Math.min(22, Math.hypot(a.x - b.x, a.y - b.y) * .08);
+        ctx.save();
+        ctx.strokeStyle = palette.guide; ctx.globalAlpha = .14; ctx.lineWidth = .75;
+        ctx.setLineDash([2, 4]);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.quadraticCurveTo(mx, my - bend, b.x, b.y); ctx.stroke();
+        ctx.setLineDash([]);
+        const phase = (t * .00022 + leader.id * .17 + partner.id * .11) % 1;
+        const u = 1 - phase;
+        const px = u * u * a.x + 2 * u * phase * mx + phase * phase * b.x;
+        const py = u * u * a.y + 2 * u * phase * (my - bend) + phase * phase * b.y;
+        ctx.fillStyle = palette.guide; ctx.globalAlpha = .48;
+        ctx.beginPath(); ctx.arc(px, py, 1.45, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+        if (i === 1 && Math.hypot(a.x - b.x, a.y - b.y) > 70) {
+          drawLabel(`CO-EDIT  /  R${supervisorId}`, clamp(mx - 35, 24, vw - 120), clamp(my - bend - 7, 34, vh - 12), palette.guide, 5.1);
+        }
+      }
+    }
+  }
+
+  function editorSelectionRect(task) {
+    if (task.kind === 'text' && task.colorReview?.active && task.colorReview.selected) {
+      return worldToScreen(textTargetDocumentRect(task, task.colorReview));
+    }
+    if (task.kind === 'text' && task.el?.isConnected) {
+      const rect = task.el.getBoundingClientRect();
+      return { x: rect.left, y: rect.top, w: rect.width, h: rect.height };
+    }
+    return worldToScreen(task.docRect);
+  }
+
+  function colorPaletteLayout(task) {
+    const review = task?.colorReview;
+    if (!review?.options?.length) return null;
+    const width = 156, height = 48;
+    const rect = worldToScreen(textTargetDocumentRect(task, review));
+    let x = clamp(rect.x + rect.w * .5 - width * .5, 22, Math.max(22, vw - width - 22));
+    let y = rect.y > 72 ? rect.y - height - 12 : rect.y + rect.h + 12;
+    y = clamp(y, 60, Math.max(60, vh - height - 22));
+    const swatches = review.options.map((option, index) => ({
+      x: x + 19 + index * 29,
+      y: y + 34,
+      color: option.color,
+      index
+    }));
+    return { x, y, width, height, swatches };
+  }
+
+  function drawTextColorPalette(task, worker, t) {
+    const review = task.colorReview;
+    if (!review?.active || !review.options?.length) return;
+    const layout = colorPaletteLayout(task);
+    if (!layout) return;
+    const { x, y, width, height, swatches } = layout;
+    const q = review.progress || 0;
+    const appear = easeOut(clamp(q / .18));
+    const pulse = .5 + .5 * Math.sin(t * .006);
+    ctx.save();
+    ctx.globalAlpha *= appear;
+    ctx.fillStyle = 'rgba(19,18,16,.96)';
+    ctx.strokeStyle = 'rgba(190,179,156,.52)'; ctx.lineWidth = .75;
+    roundRectPath(x, y, width, height, 5); ctx.fill(); ctx.stroke();
+    ctx.font = `500 5.8px ${cssVar('--mono', 'monospace')}`;
+    ctx.textBaseline = 'alphabetic'; ctx.fillStyle = '#bcb6aa';
+    const targetName = String(review.targetText || '').trim().slice(0, 18).toUpperCase();
+    const title = review.stage === 'selecting-text' ? `SELECT  /  ${targetName}`
+      : review.stage === 'opening-palette' ? `PALETTE  /  ${targetName}`
+      : review.stage === 'previewing-color' ? 'TRYING COLORS'
+      : review.stage === 'applying-color' ? 'APPLY COLOR'
+      : 'COLOR CHECKED';
+    ctx.fillText(title, x + 9, y + 12);
+    swatches.forEach((swatch, index) => {
+      ctx.save();
+      const active = index === review.previewIndex;
+      const chosen = index === review.bestIndex;
+      ctx.globalAlpha = active ? 1 : .86;
+      ctx.beginPath(); ctx.arc(swatch.x, swatch.y, active ? 7.2 + pulse * .7 : 6.1, 0, Math.PI * 2);
+      ctx.fillStyle = swatch.color; ctx.fill();
+      ctx.lineWidth = active ? 1.35 : .65;
+      ctx.strokeStyle = active ? '#f4f1e9' : 'rgba(238,234,225,.48)'; ctx.stroke();
+      if (chosen && review.stage === 'applying-color' || chosen && review.stage === 'color-committed') {
+        ctx.beginPath(); ctx.arc(swatch.x, swatch.y, 9.2, 0, Math.PI * 2);
+        ctx.strokeStyle = '#c7b68e'; ctx.lineWidth = .85; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(swatch.x - 2, swatch.y); ctx.lineTo(swatch.x - .4, swatch.y + 1.7);
+        ctx.lineTo(swatch.x + 2.8, swatch.y - 2.1); ctx.stroke();
+      }
+      ctx.restore();
+    });
+    if (worker) {
+      const swatch = swatches[review.previewIndex] || swatches[0];
+      const cursorX = worker.x - scrollX + 5, cursorY = worker.y - scrollY + 5;
+      ctx.save(); ctx.strokeStyle = 'rgba(198,182,142,.55)'; ctx.lineWidth = .65; ctx.setLineDash([2, 3]);
+      ctx.beginPath(); ctx.moveTo(cursorX, cursorY); ctx.lineTo(swatch.x, swatch.y); ctx.stroke(); ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  function drawHyperlinkAction(task, worker, t) {
+    const targets = task?.hyperlinkTargets || [];
+    const start = task?.textLinkStartProgress ?? 1;
+    const end = task?.textLinkEndProgress ?? 1;
+    if (!targets.length || task.progress < start || task.progress >= end || end <= start) return;
+    const overall = clamp((task.progress - start) / (end - start));
+    const scaled = overall * targets.length;
+    const index = Math.min(targets.length - 1, Math.floor(scaled));
+    const local = clamp(scaled - index);
+    const target = targets[index];
+    const rect = target.el?.getBoundingClientRect?.();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    const linkRect = worldToScreen({ x: rect.left + scrollX, y: rect.top + scrollY, w: rect.width, h: rect.height });
+    if (!inside(linkRect)) return;
+
+    const select = easeOut(clamp(local / .22));
+    ctx.save();
+    ctx.globalAlpha = .22 + .78 * easeOut(clamp(local / .12));
+    ctx.fillStyle = 'rgba(101,139,166,.24)';
+    ctx.fillRect(linkRect.x - 2, linkRect.y - 1, linkRect.w * select + 4, linkRect.h + 2);
+    ctx.strokeStyle = 'rgba(141,178,201,.88)'; ctx.lineWidth = .8; ctx.setLineDash([3, 2]);
+    ctx.strokeRect(linkRect.x - 2, linkRect.y - 1, linkRect.w + 4, linkRect.h + 2);
+    ctx.setLineDash([]);
+
+    const width = Math.min(238, Math.max(160, Math.min(238, target.display.length * 4.1 + 52)));
+    const height = 47;
+    const x = clamp(linkRect.x + linkRect.w * .5 - width * .5, 16, Math.max(16, vw - width - 16));
+    const y = clamp(linkRect.y > 82 ? linkRect.y - height - 12 : linkRect.y + linkRect.h + 12, 42, Math.max(42, vh - height - 16));
+    ctx.fillStyle = 'rgba(18,20,21,.97)';
+    ctx.strokeStyle = 'rgba(141,178,201,.72)'; ctx.lineWidth = .8;
+    roundRectPath(x, y, width, height, 5); ctx.fill(); ctx.stroke();
+
+    const stage = local < .20 ? 'SELECT LINK TEXT'
+      : local < .42 ? 'INSERT  /  LINK'
+      : local < .76 ? 'PASTE DESTINATION'
+      : local < .92 ? 'APPLY HYPERLINK'
+      : 'LINK ATTACHED';
+    task.linkReview = { targetIndex: index, stage: stage.toLowerCase().replace(/\s+/g, '-'), progress: local, display: target.display, committed: local >= .92 };
+    ctx.fillStyle = '#b6d2e2'; ctx.font = `500 6px ${cssVar('--mono','monospace')}`;
+    ctx.textBaseline = 'alphabetic'; ctx.fillText(stage, x + 9, y + 12);
+    ctx.fillStyle = '#e8e5de'; ctx.font = `400 6.1px ${cssVar('--mono','monospace')}`;
+    const address = target.display.length > 34 ? `${target.display.slice(0, 31)}…` : target.display;
+    ctx.fillText(address, x + 9, y + 25);
+    const barX = x + 9, barY = y + 34, barW = width - 18;
+    ctx.fillStyle = 'rgba(180,192,198,.18)'; ctx.fillRect(barX, barY, barW, 2);
+    ctx.fillStyle = '#9dbdce'; ctx.fillRect(barX, barY, barW * local, 2);
+    // Link glyph: two joined rounded strokes, then an outbound arrow on commit.
+    ctx.strokeStyle = '#b6d2e2'; ctx.lineWidth = 1.05;
+    ctx.beginPath(); ctx.arc(x + width - 16, y + 13, 3.3, -.8, 2.35); ctx.stroke();
+    ctx.beginPath(); ctx.arc(x + width - 11, y + 13, 3.3, 2.3, 5.45); ctx.stroke();
+    if (local > .90) {
+      ctx.beginPath(); ctx.moveTo(x + width - 18, y + 21); ctx.lineTo(x + width - 10, y + 21); ctx.lineTo(x + width - 10, y + 17); ctx.stroke();
+    }
+    if (worker) {
+      ctx.strokeStyle = 'rgba(141,178,201,.54)'; ctx.setLineDash([2, 3]);
+      ctx.beginPath(); ctx.moveTo(worker.x - scrollX + 5, worker.y - scrollY + 5);
+      ctx.lineTo(x + width - 14, y + height * .5); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  function drawEditorActions(t) {
+    const limit = clamp(Number(config.agentCursors) || 3, 1, 5);
+    const active = workers.filter((worker) => worker.task && worker.task.state === 'active' && taskInViewport(worker.task))
+      .sort((a, b) => (b.task.priority || 0) - (a.task.priority || 0) || a.id - b.id)
+      .slice(0, limit);
+    drawTeamCoordination(active, t);
+    for (const worker of active) {
+      const task = worker.task;
+      if (task.kind === 'text' && task.hyperlinkTargets?.length) drawHyperlinkAction(task, worker, t);
+      const r = editorSelectionRect(task);
+      if (inside(r)) drawSelectionChrome(task, worker, r, t);
+      if (task.kind === 'text' && task.colorReview?.active) drawTextColorPalette(task, worker, t);
+      drawAgentCursor(worker, t);
+    }
+    for (const worker of workers) {
+      const mark = worker.commitMark;
+      if (!mark) continue;
+      const age = t - mark.at;
+      if (age > 520) { worker.commitMark = null; continue; }
+      const p = clamp(age / 520), x = mark.x - scrollX, y = mark.y - scrollY;
+      if (x < -16 || x > vw + 16 || y < -16 || y > vh + 16) continue;
+      ctx.save(); ctx.globalAlpha = 1 - smooth(p); ctx.strokeStyle = mark.color; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(x, y, 4 + 11 * easeOut(p), 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x - 2, y); ctx.lineTo(x, y + 2); ctx.lineTo(x + 4, y - 3); ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawSelectionChrome(task, worker, r, t) {
+    const age = Math.max(0, t - (worker.workStarted || task.startedAt || t));
+    const wrapMotion = task.fontWrapMotion;
+    const wrapProgress = wrapMotion ? clamp((t - wrapMotion.startedAt) / wrapMotion.duration) : 1;
+    if (wrapMotion?.played && wrapProgress >= 1) task.fontWrapMotion = null;
+    const motionActive = !!wrapMotion?.played && wrapProgress < 1;
+    let frameRect = r;
+    if (motionActive) {
+      const q = smooth(wrapProgress);
+      frameRect = {
+        x: lerp(wrapMotion.from.x - scrollX, wrapMotion.to.x - scrollX, q),
+        y: lerp(wrapMotion.from.y - scrollY, wrapMotion.to.y - scrollY, q),
+        w: lerp(wrapMotion.from.w, wrapMotion.to.w, q),
+        h: lerp(wrapMotion.from.h, wrapMotion.to.h, q)
+      };
+    }
+    const approachDistance = worker.target ? Math.hypot(worker.target.x - worker.x, worker.target.y - worker.y) : 0;
+    const proximity = worker.state === 'approach' ? 1 - smooth(clamp((approachDistance - 12) / 110)) : 1;
+    const appear = easeOut(clamp(age / 190)) * Math.max(.12, proximity);
+    const inset = 2 + (1 - appear) * 5;
+    const x = frameRect.x - inset, y = frameRect.y - inset, w = frameRect.w + inset * 2, h = frameRect.h + inset * 2;
+    const progress = clamp(task.progress || 0);
+    const phase = worker.editStage || (task.kind === 'text' ? 'typing' : 'dragging');
+    ctx.save();
+    ctx.globalAlpha = (.62 + appear * .34) * Math.max(.18, proximity);
+    const handles = [
+      [x, y], [x + w / 2, y], [x + w, y], [x + w, y + h / 2],
+      [x + w, y + h], [x + w / 2, y + h], [x, y + h], [x, y + h / 2]
+    ];
+    const activeHandle = motionActive ? (wrapMotion.mode === 'expanded' ? 3 : 7) : Math.floor((t / 210 + worker.id * 1.7) % handles.length);
+    // Layout/media workers still show transform bounds and handles. Text tasks
+    // use glyph-level selection and the DOM caret; a box around the text would
+    // look like an accidental square around short words or a single line.
+    const showTransformFrame = task.kind !== 'text'
+      && (task.kind !== 'frame' || hasClosedBorderFrame(task.style?.borders));
+    if (showTransformFrame) {
+      ctx.strokeStyle = palette.selection; ctx.lineWidth = .9;
+      ctx.setLineDash([4, 3]); ctx.lineDashOffset = -t * .018;
+      roundRectPath(x, y, w, h, 2.5); ctx.stroke(); ctx.setLineDash([]);
+      handles.forEach(([hx, hy], index) => {
+        const pulse = index === activeHandle && (motionActive || task.kind === 'frame' || task.kind === 'media')
+          ? 1 + (Math.sin(t * .012) + 1) * .17 : 1;
+        const size = 4.6 * pulse;
+        ctx.fillStyle = index === activeHandle ? '#fffdf7' : '#f0eee9';
+        ctx.strokeStyle = palette.selection; ctx.lineWidth = .8;
+        ctx.fillRect(hx - size / 2, hy - size / 2, size, size);
+        ctx.strokeRect(hx - size / 2, hy - size / 2, size, size);
+      });
+    }
+    if (showTransformFrame && (task.kind === 'frame' || task.kind === 'media')) {
+      ctx.strokeStyle = palette.selection; ctx.lineWidth = .8;
+      ctx.beginPath(); ctx.moveTo(x + w / 2, y); ctx.lineTo(x + w / 2, y - 12 * appear); ctx.stroke();
+      ctx.beginPath(); ctx.arc(x + w / 2, y - 15 * appear, 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#f0eee9'; ctx.fill(); ctx.stroke();
+    }
+    if (showTransformFrame && (task.kind === 'frame' || task.kind === 'media' || motionActive)) {
+      // The nearest corner/edge feels like the active transform handle.
+      const [hx, hy] = handles[activeHandle];
+      ctx.save(); ctx.globalAlpha *= .34; ctx.setLineDash([2, 3]);
+      ctx.beginPath(); ctx.moveTo(worker.x - scrollX, worker.y - scrollY); ctx.lineTo(hx, hy); ctx.stroke();
+      ctx.restore();
+    }
+    // Text agents expose a small insertion caret inside the selection frame.
+    if (task.kind === 'text' && !task.typingUsedInlineDOM && task.caretFrontier && task.parts[task.caretFrontier.index]) {
+      const part = task.parts[task.caretFrontier.index];
+      const point = caretPosition(part, task.caretFrontier.fraction);
+      if (point && inside({ x: point.x, y: point.y, w: 1, h: point.height })) {
+        ctx.strokeStyle = '#f0eee9'; ctx.lineWidth = 1.1; ctx.globalAlpha *= .8;
+        ctx.beginPath(); ctx.moveTo(point.x, point.top); ctx.lineTo(point.x, point.top + point.height); ctx.stroke();
+      }
+    }
+    ctx.restore();
+    const tool = task.kind === 'text' ? 'TEXT' : task.kind === 'media' ? 'CROP' : task.kind === 'line' ? 'PEN' : 'LAYOUT';
+    const stageNames = { selecting: 'SELECT', measuring: 'MEASURE', typing: 'TYPE', cropping: 'CROP', dragging: 'MOVE', resizing: motionActive ? (wrapMotion.mode === 'expanded' ? 'EXPAND' : 'NARROW') : 'RESIZE', 'selecting-text': 'HIGHLIGHT', 'selecting-format': 'SELECT FORMAT', 'applying-format': 'APPLY FORMAT', 'opening-palette': 'PALETTE', 'previewing-color': 'TRY COLOR', 'applying-color': 'APPLY COLOR', 'color-committed': 'COLOR OK', aligning: 'ALIGN', committing: 'COMMIT', committed: 'DONE' };
+    const stage = stageNames[phase] || 'EDIT';
+    drawLabel(`${tool}  /  ${stage}  ·  ${String(worker.id + 1).padStart(2, '0')}`,
+      clamp(x, 25, vw - 134), clamp(y - 19, 36, vh - 12), palette.selection, 5.8);
+    if (w > 44 && h > 22) {
+      const measure = task.kind === 'text' && task.parts[0]
+        ? `${round(task.parts[0].style.fontSize)} PX  ·  ${round(task.parts[0].style.lineHeight)} LH`
+        : `${round(r.w)} × ${round(r.h)}`;
+      drawLabel(measure, clamp(x + w - 90, 25, vw - 94), clamp(y + h + 8, 35, vh - 10), palette.selection, 5.4);
+    }
+    // A slim task progress rail makes the agent's editing operation legible.
+    ctx.save(); ctx.globalAlpha = .72; ctx.fillStyle = 'rgba(155,145,207,.18)';
+    ctx.fillRect(x, y + h + 3, Math.max(0, w), 1.4);
+    ctx.fillStyle = palette.selection; ctx.fillRect(x, y + h + 3, Math.max(0, w) * progress, 1.4);
+    ctx.restore();
+  }
+
+  function drawAgentCursor(worker, t) {
+    const task = worker.task;
+    const x = worker.x - scrollX + 5, y = worker.y - scrollY + 5;
+    if (x < -24 || x > vw + 24 || y < -24 || y > vh + 24) return;
+    const angle = clamp(Math.atan2(worker.vy, worker.vx) * .10, -.24, .24);
+    const clickAge = t - (worker.lastClickAt || 0);
+    if (clickAge >= 0 && clickAge < 360) {
+      const pulse = clickAge / 360;
+      ctx.save(); ctx.globalAlpha = (1 - pulse) * .48; ctx.strokeStyle = worker.color; ctx.lineWidth = .9;
+      ctx.beginPath(); ctx.arc(x, y, 4 + pulse * 13, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+    }
+    // A short, tapered trail gives the pointer weight without leaving a long
+    // particle streak over the actual page content.
+    if (worker.history.length > 2) {
+      ctx.save(); ctx.strokeStyle = worker.color; ctx.lineWidth = .8; ctx.globalAlpha = .18;
+      ctx.beginPath();
+      const trail = worker.history.slice(-5);
+      trail.forEach((point, index) => {
+        const px = point.x - scrollX + 5, py = point.y - scrollY + 5;
+        if (index) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+      });
+      ctx.stroke(); ctx.restore();
+    }
+    const kind = task?.kind;
+    if (kind === 'text' && (task.colorReview?.active && ['opening-palette','previewing-color','applying-color'].includes(task.colorReview.stage)
+      || task.formatReview?.active && ['selecting-format','applying-format'].includes(task.formatReview.stage))) {
+      // Selection/color work uses a compact hand pointer rather than the text I-beam.
+      ctx.save(); ctx.translate(x, y); ctx.fillStyle = '#f2f0eb'; ctx.strokeStyle = '#25231f'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(1, 0); ctx.lineTo(1, 15); ctx.lineTo(4.2, 11.7); ctx.lineTo(6.8, 18);
+      ctx.lineTo(9.3, 16.8); ctx.lineTo(6.9, 10.7); ctx.lineTo(12.5, 10.3); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
+    } else if (kind === 'text' && task.fontWrapMotion?.played && t - task.fontWrapMotion.startedAt < task.fontWrapMotion.duration) {
+      ctx.save(); ctx.translate(x, y); ctx.strokeStyle = '#f2f0eb'; ctx.lineWidth = 1.15;
+      ctx.beginPath(); ctx.moveTo(-8, 9); ctx.lineTo(8, 9); ctx.moveTo(-8, 9); ctx.lineTo(-4, 5);
+      ctx.moveTo(-8, 9); ctx.lineTo(-4, 13); ctx.moveTo(8, 9); ctx.lineTo(4, 5); ctx.moveTo(8, 9); ctx.lineTo(4, 13);
+      ctx.stroke(); ctx.restore();
+    } else if (kind === 'text') {
+      // The text's insertion caret is rendered inside the DOM mirror (or by
+      // the canvas text fallback). A second cursor glyph at the worker position
+      // looked like a detached/faint ghost '|', so text agents use a small
+      // geometric marker instead of an additional I-beam.
+      ctx.save(); ctx.translate(x, y); ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = worker.color; ctx.globalAlpha = .96;
+      ctx.fillRect(-2.2, -2.2, 4.4, 4.4); ctx.restore();
+    } else if (kind === 'media') {
+      ctx.save(); ctx.translate(x, y); ctx.rotate(Math.PI / 4);
+      ctx.strokeStyle = '#f2f0eb'; ctx.lineWidth = 1;
+      ctx.strokeRect(-6, -6, 12, 12); ctx.beginPath(); ctx.arc(0, 0, 1.5, 0, Math.PI * 2); ctx.fillStyle = '#f2f0eb'; ctx.fill();
+      ctx.restore();
+    } else {
+      ctx.save(); ctx.translate(x, y); ctx.rotate(angle);
+      ctx.fillStyle = '#f2f0eb'; ctx.strokeStyle = '#25231f'; ctx.lineWidth = 1.1;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, 17); ctx.lineTo(4.3, 12.8);
+      ctx.lineTo(8, 20); ctx.lineTo(11, 18.5); ctx.lineTo(7.1, 11.8);
+      ctx.lineTo(13, 11.3); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
+    }
+    const role = (worker.activeRole || worker.role).toUpperCase();
+    drawLabel(`${role}  /  ${String(worker.id + 1).padStart(2, '0')}`,
+      clamp(x + 13, 24, vw - 88), clamp(y - 10, 34, vh - 10), worker.color, 5.5);
+  }
+
+  function requestRender() {
+    if (destroyed || paused || raf || !canvas || document.visibilityState === 'hidden') return;
+    raf = requestAnimationFrame(render);
+  }
+
+  function startFrontier() {
+    const next = scrollY + vh * VIEWPORT_TRIGGER;
+    if (Math.abs(next - frontier) > 1) { frontier = next; queueDirty = true; }
+  }
+
+  function taskInViewport(task) {
+    const r = task.docRect;
+    return !!r && r.y + r.h >= scrollY - 8 && r.y <= scrollY + vh + 8;
+  }
+
+  function allDone() {
+    if (!tasks.length || completed < tasks.length) return false;
+    return tasks.every((task) => task.kind !== 'text' || task.fontApplied || task.state !== 'done');
+  }
+
+  function finalise(t) {
+    if (finished || finishing || !allDone() || now() < finishCooldownUntil) return;
+    // Every discovered layer is complete. Lazy-loaded or newly inserted content
+    // will produce new tasks and reactivate the build when its DOM mutation lands.
+    beginFinish(t);
+  }
+
+  function updateWorkerEditStage(worker, task, t) {
+    const p = clamp(task.progress || 0);
+    const action = task.kind === 'text' ? 'typing' : task.kind === 'media' ? 'cropping' : 'dragging';
+    if (task.fontWrapMotion && !task.fontWrapMotion.played && worker.state === 'work') {
+      task.fontWrapMotion.played = true;
+      task.fontWrapMotion.startedAt = t;
+    }
+    const wrapMotionActive = task.fontWrapMotion?.played && t - task.fontWrapMotion.startedAt < task.fontWrapMotion.duration;
+    const formatReview = task.kind === 'text' ? updateTextFormatting(task, p, t) : null;
+    const colorReview = task.kind === 'text' ? updateTextColorReview(task, p, t) : null;
+    const specialStage = colorReview?.active ? colorReview.stage : formatReview?.active ? formatReview.stage : null;
+    const stage = wrapMotionActive ? 'resizing' : specialStage || (p < .12 ? 'selecting'
+      : p < .29 ? 'measuring'
+      : p < .82 ? action
+      : p < .965 ? 'aligning' : 'committing');
+    if (worker.editStage !== stage) {
+      worker.editStage = stage;
+      worker.editStageAt = t;
+      if (['selecting','aligning','selecting-text','opening-palette','applying-color','selecting-format','applying-format'].includes(stage)) worker.lastClickAt = t;
+    }
+  }
+
+  function stepSimulation(dtMs, t, includeAmbientMotes = false) {
+    // A dropped frame must not turn into one large physics impulse. Integrate
+    // flock steering in bounded <= 60 Hz slices while keeping task clocks tied
+    // to the same monotonic RAF timeline.
+    let remaining = clamp(dtMs, 1, 38);
+    let cursor = t - remaining;
+    const maxStep = 1000 / 60;
+    while (remaining > .01) {
+      const step = Math.min(maxStep, remaining);
+      cursor += step;
+      updateWorkers(step, cursor);
+      if (includeAmbientMotes) updateAmbientMotes(step, cursor);
+      remaining -= step;
+    }
+  }
+
+  function render(t) {
+    raf = 0;
+    if (destroyed || paused || !canvas) return;
+    const idleInterval = 1000 / clamp(Number(config.idleFps) || 48, 24, 60);
+    if ((ambientMode || (activeCount === 0 && scrollVelocity < 5 && !queueDirty && availableQueue.length === 0))
+      && lastIdlePaintAt && t - lastIdlePaintAt < idleInterval) {
+      requestRender();
+      return;
+    }
+    const frameStarted = now();
+    const dt = clamp(t - lastFrame, 1, 38);
+    lastFrame = t;
+    scrollVelocity *= Math.pow(.84, dt / 16.67);
+    if (scrollVelocity < 5) scrollVelocity = 0;
+
+    if (finishing) {
+      lastPaintAt = t;
+      updateFinishMotion(dt, t);
+      // The immutable blueprint is rasterized once at finish start. Every
+      // subsequent frame composites one cached image plus moving agents.
+      ctx.clearRect(0, 0, vw, vh);
+      if (finishSnapshotValid && !incrementalBuildMode) ctx.drawImage(finishSnapshotCanvas, 0, 0, vw, vh);
+      drawFinishSparks(t);
+      for (const worker of workers) drawWorker(worker, t);
+      drawEditorActions(t);
+      if (t - finishStartedAt >= finishDuration) beginPageReveal(t);
+      if (finishing || revealing) requestRender();
+      lastFrameCost = now() - frameStarted; frameSamples++; frameTimeTotal += lastFrameCost;
+      return;
+    }
+
+    if (revealing) {
+      lastPaintAt = t;
+      stepSimulation(dt, t, true);
+      const revealProgress = clamp((t - revealStartedAt) / revealDuration);
+      // Crossfade one cached frame, not the entire DOM's opacity. The page is
+      // already visible underneath; only the editor canvas is being removed.
+      ctx.clearRect(0, 0, vw, vh);
+      if (!incrementalBuildMode && finishSnapshotValid) {
+        ctx.save(); ctx.globalAlpha *= 1 - smooth(revealProgress);
+        ctx.drawImage(finishSnapshotCanvas, 0, 0, vw, vh); ctx.restore();
+      }
+      drawAmbientField(t, false);
+      if (revealProgress >= 1) completePageReveal(t);
+      lastIdlePaintAt = t;
+      requestRender();
+      lastFrameCost = now() - frameStarted; frameSamples++; frameTimeTotal += lastFrameCost;
+      return;
+    }
+
+    if (ambientMode) {
+      lastPaintAt = t;
+      stepSimulation(dt, t, true);
+      drawAmbientField(t);
+      // Ambient motion is intentionally perpetual; scrolling is not required
+      // to keep the living geometric field moving above the real DOM.
+      lastIdlePaintAt = t;
+      requestRender();
+      lastFrameCost = now() - frameStarted; frameSamples++; frameTimeTotal += lastFrameCost;
+      return;
+    }
+
+    const idleFrame = activeCount === 0 && scrollVelocity < 5 && !queueDirty && availableQueue.length === 0;
+    lastPaintAt = t;
+    const velocityBoost = clamp(scrollVelocity / 2100, 0, 1.35);
+    const backlogBoost = clamp(Math.sqrt(availableQueue.length) / 10, 0, 1.15);
+    tempo = clamp((1 + velocityBoost + backlogBoost) * speedMultiplier, .5, 4.5);
+    startFrontier();
+    assignTasks(t);
+    stepSimulation(dt, t, false);
+    renderBlueprint(t);
+    if (!livePageExposed) exposeInitialViewport(t);
+    if (allDone()) finalise(t);
+    if (idleFrame) lastIdlePaintAt = t;
+    if (!finished && config.continuousIdle !== false) requestRender();
+    else if (!finished && (activeCount > 0 || availableQueue.length > 0 || queueDirty)) requestRender();
+    lastFrameCost = now() - frameStarted; frameSamples++; frameTimeTotal += lastFrameCost;
+  }
+
+  function firstFontFamily(stack) {
+    const match = String(stack || '').match(/^\s*(?:"([^"]+)"|'([^']+)'|([^,]+))/);
+    return normalizeFontName(match?.[1] || match?.[2] || match?.[3] || '');
+  }
+
+  function fontDescriptor(style) {
+    return `${style.fontStyle || 'normal'} ${style.weight || '400'} ${Math.max(10, style.fontSize || 16)}px ${style.family}`;
+  }
+
+  function hasLoadedFontFace(family) {
+    const target = normalizeFontName(family);
+    return [...(document.fonts || [])].some((face) => normalizeFontName(face.family) === target && face.status === 'loaded');
+  }
+
+  function settleTaskFont(task, ready) {
+    task.fontReady = !!ready;
+    task.fontSettled = true;
+    for (const part of task.parts) part.fontReady = !!ready;
+  }
+
+  function remeasureAfterFontSettlement() {
+    // Capture the pre-switch Arial line map, measure the loaded face, and make
+    // a small, reversible box-width correction if the new face creates a lone
+    // one-letter line or badly diverges from the original word wrapping.
+    captureFallbackTextRects(true);
+    measureTasks(false);
+    const fitted = fitLoadedTextWraps(false);
+    if (fitted) {
+      measureTasks(false);
+      // Keep fallback glyph anchors aligned with the chosen text-box geometry,
+      // while retaining the original line signature for diagnostics.
+      captureFallbackTextRects(true);
+      measureTasks(false);
+    }
+    refreshVisiblePaintTasks(true);
+    queueDirty = true;
+    requestRender();
+  }
+
+  function warmCustomFonts() {
+    const candidates = tasks.filter((task) => task.kind === 'text' && task.parts.length && !task.fontSettled);
+    if (!candidates.length || fontWarmupPromise) return;
+    if (!document.fonts?.load) {
+      candidates.forEach((task) => settleTaskFont(task, false));
+      remeasureAfterFontSettlement();
+      return;
+    }
+
+    // One coordinated font transaction replaces dozens of per-element timers.
+    // Tasks added while this transaction is pending are picked up immediately
+    // after it settles, so late content cannot be left waiting indefinitely.
+    const taskDescriptors = new Map();
+    const groups = new Map();
+    for (const task of candidates) {
+      const descriptors = new Set();
+      for (const part of task.parts) {
+        const descriptor = fontDescriptor(part.style);
+        const family = firstFontFamily(part.style.family);
+        part.fontLoadKey = descriptor;
+        descriptors.add(descriptor);
+        let group = groups.get(descriptor);
+        if (!group) { group = { family, text: '' }; groups.set(descriptor, group); }
+        group.text += part.text;
+      }
+      taskDescriptors.set(task, descriptors);
+    }
+
+    const requests = [...groups.entries()].map(([descriptor, group]) => {
+      const sample = `${group.text.slice(0, 120) || 'BESbswy'} ĐĂÂÊÔƠƯđăâêôơư`;
+      if (hasLoadedFontFace(group.family) && document.fonts.check(descriptor, sample)) {
+        return Promise.resolve([descriptor, true]);
+      }
+      let promise = fontPromises.get(descriptor);
+      if (!promise) {
+        promise = document.fonts.load(descriptor, sample)
+          .then((faces) => faces.some((face) => normalizeFontName(face.family) === group.family && face.status === 'loaded'))
+          .catch(() => false);
+        fontPromises.set(descriptor, promise);
+      }
+      return promise.then((loaded) => [descriptor,
+        !!loaded && hasLoadedFontFace(group.family) && document.fonts.check(descriptor, sample)]);
+    });
+
+    let timeoutId = 0;
+    const timeout = new Promise((resolve) => {
+      timeoutId = window.setTimeout(() => resolve(null), 2600);
+    });
+    fontWarmupPromise = Promise.race([Promise.all(requests), timeout])
+      .then((results) => {
+        if (destroyed) return;
+        const readyByDescriptor = new Map(Array.isArray(results) ? results : []);
+        let changed = false;
+        for (const task of candidates) {
+          if (task.fontSettled) continue;
+          const descriptors = taskDescriptors.get(task) || new Set();
+          const ready = Array.isArray(results) && descriptors.size > 0
+            && [...descriptors].every((descriptor) => readyByDescriptor.get(descriptor) === true);
+          settleTaskFont(task, ready);
+          changed = true;
+        }
+        if (changed) remeasureAfterFontSettlement();
+      })
+      .catch((error) => {
+        if (destroyed) return;
+        let changed = false;
+        for (const task of candidates) if (!task.fontSettled) {
+          settleTaskFont(task, false);
+          changed = true;
+        }
+        if (changed) remeasureAfterFontSettlement();
+        emitEvent('error', { stage: 'font-warmup', message: String(error?.message || error) });
+      })
+      .finally(() => {
+        if (timeoutId) clearTimeout(timeoutId);
+        fontWarmupPromise = null;
+        if (!destroyed && tasks.some((task) => task.kind === 'text' && task.parts.length && !task.fontSettled)) {
+          window.setTimeout(warmCustomFonts, 0);
+        }
+      });
+  }
+
+  function watchFontStylesheets() {
+    const links = [...document.querySelectorAll('link[rel="stylesheet"]')]
+      .filter((link) => /fonts\.googleapis\.com|fonts\.gstatic\.com/i.test(link.href));
+    for (const link of links) link.addEventListener('load', () => {
+      fontPromises.clear();
+      for (const task of tasks) {
+        if (task.kind === 'text' && task.parts.some((part) => !hasLoadedFontFace(firstFontFamily(part.style.family)))) {
+          task.fontSettled = false;
+        }
+      }
+      warmCustomFonts();
+    }, { once: true });
+  }
+
+  function onFontsLoaded() {
+    fontPromises.clear(); glyphMetricCache.clear();
+    let appliedLateFace = false;
+    for (const task of tasks) {
+      if (task.kind !== 'text' || !task.parts.length) continue;
+      const ready = task.parts.every((part) => {
+        const descriptor = part.fontLoadKey || fontDescriptor(part.style);
+        return hasLoadedFontFace(firstFontFamily(part.style.family)) && document.fonts.check(descriptor, task.el.textContent || 'BESbswy');
+      });
+      if (!ready) continue;
+      const wasReady = task.fontReady;
+      settleTaskFont(task, true);
+      if (!wasReady) {
+        appliedLateFace = true;
+        if (task.state === 'done' || task.progress >= .55) {
+          task.fontApplied = true;
+          task.fontAppliedAt = now();
+          task.selectionFlashUntil = task.fontAppliedAt + 105;
+        }
+      }
+    }
+    remeasureAfterFontSettlement();
+    if (appliedLateFace && finished) reactivate();
+  }
+
+  function onScroll() {
+    const t = now();
+    // A viewport snapshot is valid only for the viewport in which it was
+    // captured. If the visitor scrolls during the first morph, stop the stale
+    // crossfade rather than painting an old viewport over the new one.
+    if (initialViewportMorph && Math.abs(scrollY - lastScroll) > 2) {
+      initialViewportMorph = null;
+      finishSnapshotValid = false;
+    }
+    if (finishing) cancelFinish();
+    // Keep postponing the final regroup while the visitor is actively scrolling.
+    // Once the gesture settles, the workers can finish their hand-off to ambient.
+    if (tasks.length && completed >= tasks.length) finishCooldownUntil = t + 520;
+    const y = scrollY;
+    const x = scrollX;
+    const dt = Math.max(8, t - lastScrollAt);
+    const delta = y - lastScroll;
+    const deltaX = x - lastScrollX;
+    shiftAmbientWorld(deltaX, delta);
+    const velocity = Math.abs(delta / dt * 1000);
+    if (Math.abs(delta) > 1) scrollDirection = Math.sign(delta);
+    scrollVelocity = Math.max(scrollVelocity, Math.min(3200, velocity));
+    lastScroll = y;
+    lastScrollX = x;
+    lastScrollAt = t;
+    const discoveryBand = Math.floor(y / Math.max(900, vh * .85));
+    if (discoveryBand !== lastDiscoveryBand) {
+      lastDiscoveryBand = discoveryBand;
+      if (!discoveredBands.has(discoveryBand)) {
+        discoveredBands.add(discoveryBand);
+        scheduleRefresh(true);
+      }
+    }
+    queueDirty = true;
+    startFrontier();
+    releaseDistantAssignments();
+    // Update sticky/fixed targets but leave normal document geometry untouched.
+    for (const task of tasks) if (task.sticky) setDocRect(task);
+    refreshVisiblePaintTasks(true);
+    hideUnfinishedTaskLayers(true);
+    requestRender();
+  }
+
+  function onNestedScroll(event) {
+    const scroller = event.target;
+    if (!scroller || scroller === document || scroller === document.documentElement || scroller === document.body) return;
+    let touched = false;
+    for (const task of tasks) {
+      if (task.scrollAncestors?.includes(scroller)) {
+        setDocRect(task);
+        touched = true;
+      }
+    }
+    if (!touched) return;
+    nestedScrollCount++;
+    queueDirty = true;
+    refreshVisiblePaintTasks(true);
+    hideUnfinishedTaskLayers(true);
+    requestRender();
+  }
+
+  function onVisibilityChange() {
+    if (document.visibilityState === 'hidden') {
+      // Do not keep simulating workers in a background tab. Reset the frame
+      // clock so returning to the tab cannot produce a large integration step.
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+      lastFrame = now();
+      lastIdlePaintAt = 0;
+      return;
+    }
+    lastFrame = now();
+    lastIdlePaintAt = 0;
+    requestRender();
+  }
+
+
+  function onResize() {
+    if (finishing) cancelFinish();
+    // Text wrap corrections are viewport-specific. Release them before the
+    // responsive layout settles, then recapture the original-font line map.
+    for (const task of tasks) {
+      if (task.kind !== 'text') continue;
+      if (task.fontWrapFit) restoreFontWrapRule(task.el);
+      task.fontWrapFit = null;
+      task.fontWrapEvaluated = false;
+      task.fallbackWrapMetrics = null;
+    }
+    // resizeCanvas() remeasures every layer and resets completed layers whose
+    // geometry actually changed. Keep the ambient signature attached to the
+    // new viewport corner when the page is resized after construction.
+    resizeCanvas();
+    if (ambientMode) {
+      const anchor = ambientAnchor();
+      shiftAmbientWorld(anchor.x - ambientCenter.x, anchor.y - ambientCenter.y);
+    }
+    refreshVisiblePaintTasks(true);
+    hideUnfinishedTaskLayers(true);
+    queueDirty = true;
+    startFrontier();
+    requestRender();
+  }
+
+  function reactivate() {
+    if (finishing) cancelFinish();
+    if (!finished && !ambientMode) return;
+    finished = false;
+    ambientMode = false;
+    ambientMotes = [];
+    incrementalBuildMode = livePageExposed;
+    finishSnapshotValid = false;
+    setBuildingState(true);
+    ensureCanvas();
+    canvas.style.transition = 'none';
+    canvas.style.opacity = '1';
+    frontier = scrollY + vh * VIEWPORT_TRIGGER;
+    lastFrame = now();
+    syncPhase('new-content-discovered');
+    emitEvent('buildreactivated', { pendingCount: tasks.filter((task) => task.state === 'pending').length });
+    requestRender();
+  }
+
+  function observeOpenRoots() {
+    if (!mutationObserver) return;
+    const filter = ['class','style','src','srcset','href','alt','title','poster','srcdoc','width','height',
+      'hidden','open','role','dir','lang','name','type','checked','selected','disabled','loading',
+      'aria-label','aria-hidden','placeholder','value','colspan','rowspan','data-swarm','data-cs',
+      'data-cs-dir','data-cs-label','data-cs-copy','data-cs-relocate','data-swarm-text','data-swarm-ignore',
+      'data-layer','data-font-edit','data-no-swarm-duplicate','data-swarm-priority','data-cs-priority'];
+    for (const scope of openQueryRoots()) {
+      if (observedRoots.has(scope)) continue;
+      try {
+        mutationObserver.observe(scope, { subtree: true, childList: true, characterData: true, attributes: true, attributeOldValue: true, attributeFilter: filter });
+        observedRoots.add(scope);
+      } catch (_) {}
+    }
+  }
+
+  function textTaskOwner(el) {
+    let node = el;
+    while (node && node !== root.parentElement) {
+      if (taskIndex.get(node)?.has('text')) return node;
+      node = node.parentElement;
+    }
+    return null;
+  }
+
+  function mutationTouchesBlueprint(record) {
+    const target = record.target;
+    if (!target) return false;
+    const element = target.nodeType === Node.ELEMENT_NODE ? target : target.parentElement;
+    if (!element || element.closest?.('.noir-swarm-overlay-host,[data-noir-font-probe]')) return false;
+    const insideRoot = root.contains(element) || element === root;
+    const ancestorOfRoot = !!element.contains?.(root);
+    if (!insideRoot && !ancestorOfRoot) {
+      const rootNode = element.getRootNode?.();
+      if (!rootNode || !openQueryRoots().includes(rootNode)) return false;
+    }
+    if (record.type === 'characterData') {
+      if (!target.nodeValue?.trim()) return false;
+      const owner = textTaskOwner(element);
+      return !!owner || !!element.closest?.('[data-swarm-text],[data-cs="type"],[data-cs="words"]');
+    }
+    if (record.type === 'childList') {
+      const changed = [...record.addedNodes, ...record.removedNodes];
+      return changed.some((node) => {
+        if (node.nodeType === Node.TEXT_NODE) return !!node.nodeValue?.trim();
+        if (node.nodeType !== Node.ELEMENT_NODE) return false;
+        return !node.matches?.('script,style,noscript,template,.noir-swarm-overlay-host,[data-noir-font-probe]');
+      });
+    }
+    if (record.type === 'attributes') {
+      const name = record.attributeName;
+      // The engine toggles only this marker on <html> to coordinate optional
+      // host-page hiding. That marker is not a content mutation and must not
+      // trigger a full blueprint rebuild when the page is revealed.
+      if (element === html && name === 'class') {
+        const withoutBuildMarker = (value) => String(value || '').split(/\s+/).filter(Boolean)
+          .filter((token) => token !== 'swarm-building').sort().join(' ');
+        if (withoutBuildMarker(record.oldValue) === withoutBuildMarker(html.getAttribute('class'))) return false;
+      }
+      const candidate = taskIndex.has(element) || !!textTaskOwner(element) || !!element.matches?.(`${TEXT_SELECTOR},${IGNORE_SELECTOR},[data-swarm],[data-cs],[data-swarm-priority],[data-cs-priority]`);
+      const containsTask = taskAncestors.has(element);
+      if (name === 'class' || name === 'style' || name === 'dir' || name === 'lang') return candidate || containsTask || element === root || ancestorOfRoot;
+      return candidate || (containsTask && ['hidden','open','role','aria-hidden','data-swarm','data-cs','data-swarm-priority','data-cs-priority'].includes(name));
+    }
+    return false;
+  }
+
+  function scheduleRefresh(preserveExisting = true) {
+    if (mutationTimer) { clearTimeout(mutationTimer); coalescedMutationCount++; }
+    const run = () => {
+      mutationTimer = 0;
+      if (destroyed) return;
+      // Do not drop a DOM update that lands during a refresh. Coalesce it and
+      // retry once the current blueprint transaction has finished.
+      if (isRefreshing) { mutationTimer = setTimeout(run, 48); return; }
+      isRefreshing = true;
+      const refreshStartedAt = now();
+      const previousCount = tasks.length;
+      try {
+        rebuildTaskGraph(preserveExisting);
+        refreshCount++;
+        lastRefreshMs = now() - refreshStartedAt;
+        observeOpenRoots();
+        observeLazyAssets();
+        warmCustomFonts();
+        emitEvent('taskgraphchange', { previousCount, nextCount: tasks.length, delta: tasks.length - previousCount });
+      } catch (error) {
+        console.error('[everisteNoir] blueprint refresh failed:', error);
+        emitEvent('error', { stage: 'blueprint-refresh', message: String(error?.message || error) });
+      } finally { isRefreshing = false; }
+      if (tasks.some((task) => task.state === 'pending') && finishing) cancelFinish();
+      if (tasks.some((task) => task.state === 'pending') && finished) reactivate();
+      startFrontier();
+      refreshVisiblePaintTasks(true);
+      hideUnfinishedTaskLayers(false);
+      requestRender();
+    };
+    mutationTimer = setTimeout(run, 110);
+  }
+
+  function observeLazyAssets() {
+    if (!('IntersectionObserver' in window)) return;
+    if (!assetObserver) {
+      assetObserver = new IntersectionObserver((entries) => {
+        let touched = false;
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const el = entry.target;
+          const byKind = taskIndex.get(el);
+          const task = byKind?.get('media');
+          if (task) {
+            const nextSource = mediaSource(el);
+            if (nextSource && nextSource !== task.mediaSource) {
+              task.mediaSource = nextSource;
+              task.image = createMediaObject(el);
+              task.signature = taskSignature(el, 'media');
+              if (task.state === 'done') task.progress = 1;
+              touched = true;
+            }
+          }
+          assetObserver.unobserve(el);
+        }
+        if (touched) requestRender();
+      }, { rootMargin: '180px 0px' });
+    }
+    for (const el of root.querySelectorAll('img[loading="lazy"],video[preload="none"]')) {
+      if (observedLazyAssets.has(el)) continue;
+      observedLazyAssets.add(el);
+      try { assetObserver.observe(el); } catch (_) {}
+    }
+  }
+
+  function onResourceLoad(event) {
+    const el = event.target;
+    if (!(el instanceof Element)) return;
+    const byKind = taskIndex.get(el);
+    const task = byKind?.get('media');
+    if (task) {
+      const nextSource = mediaSource(el);
+      if (nextSource) {
+        task.mediaSource = nextSource;
+        task.image = createMediaObject(el);
+        task.mediaFailed = false;
+        task.signature = taskSignature(el, 'media');
+        requestRender();
+        emitEvent('assetload', { taskId: task.id, source: nextSource.slice(0, 160) });
+      }
+    }
+  }
+
+  function onResourceError(event) {
+    const el = event.target;
+    if (!(el instanceof Element)) return;
+    const task = taskIndex.get(el)?.get('media');
+    if (!task) return;
+    task.mediaFailed = true;
+    task.image = null;
+    requestRender();
+    emitEvent('asseterror', { taskId: task.id, tag: el.tagName, source: mediaSource(el).slice(0, 160) });
+  }
+
+  async function initialise() {
+    try {
+      if (window.__EveristeNoirBootWatchdog) {
+        clearTimeout(window.__EveristeNoirBootWatchdog);
+        window.__EveristeNoirBootWatchdog = 0;
+      }
+      // Snapshot the live layout without moving the visitor's viewport. Lazy
+      // media is refreshed when the browser actually loads it or it approaches
+      // the viewport; initialization never scrolls the page programmatically.
+      ensureCanvas();
+      watchFontStylesheets();
+      setBuildingState(true);
+      rebuildTaskGraph();
+      if (!tasks.length) {
+        setBuildingState(false);
+        removeOverlay();
+        return;
+      }
+      workers = Array.from({ length: BASE_WORKERS }, (_, i) => makeWorker(i));
+      warmCustomFonts();
+      // Read the final restored scroll position immediately before the first
+      // discovery pass. Browsers may restore history/fragment scroll after a
+      // deferred script has been evaluated; sampling too early would make the
+      // engine reconstruct the top before the visitor's requested bottom.
+      lastScroll = scrollY;
+      lastScrollX = scrollX;
+      lastScrollAt = now();
+      lastDiscoveryBand = Math.floor(scrollY / Math.max(900, vh * .85));
+      discoveredBands.clear();
+      discoveredBands.add(lastDiscoveryBand);
+      frontier = scrollY + vh * VIEWPORT_TRIGGER;
+      completed = tasks.filter((task) => task.state === 'done').length;
+      lastFrame = now();
+      window.addEventListener('scroll', onScroll, { passive: true });
+      document.addEventListener('scroll', onNestedScroll, { passive: true, capture: true });
+      window.addEventListener('resize', onResize, { passive: true });
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      document.addEventListener('load', onResourceLoad, true);
+      document.addEventListener('error', onResourceError, true);
+      observeLazyAssets();
+      document.fonts?.addEventListener?.('loadingdone', onFontsLoaded);
+      if ('ResizeObserver' in window) {
+        resizeObserver = new ResizeObserver(() => {
+          // ResizeObserver reports geometry changes, not new content. Rebuilds
+          // belong to MutationObserver; doing a full discovery pass here caused
+          // a second reconstruction when the page settled or its fonts loaded.
+          captureFallbackTextRects(true);
+          measureTasks(!finished);
+          const fittedFonts = fitLoadedTextWraps(false);
+          if (fittedFonts) {
+            measureTasks(false);
+            captureFallbackTextRects(true);
+            measureTasks(false);
+          }
+          rebuildPaintBands();
+          refreshVisiblePaintTasks(true);
+          queueDirty = true;
+          requestRender();
+        });
+        resizeObserver.observe(root);
+        tasks.forEach((task) => { try { resizeObserver.observe(task.el); } catch (_) {} });
+      }
+      mutationObserver = new MutationObserver((records) => {
+        const relevantRecords = [];
+        for (const record of records) {
+          if (mutationTouchesBlueprint(record)) relevantRecords.push(record);
+          else ignoredMutationCount++;
+        }
+        if (relevantRecords.length) {
+          updateDiscoveryIndex(relevantRecords);
+          scheduleRefresh();
+        }
+      });
+      observeOpenRoots();
+      // Observe global theme classes too, but never re-observe a target that is
+      // already watched with subtree/childList options: MutationObserver.observe()
+      // replaces that target's options rather than merging them.
+      for (const globalTarget of [document.documentElement, document.body]) {
+        if (!globalTarget || observedRoots.has(globalTarget)) continue;
+        try {
+          mutationObserver.observe(globalTarget, { attributes: true, attributeOldValue: true, attributeFilter: ['class','style'] });
+          observedRoots.add(globalTarget);
+        } catch (_) {}
+      }
+      engineApi = {
+        get version() { return '5.8.2'; },
+        get state() { return phaseName(); },
+        get progress() { return tasks.length ? completed / tasks.length : 1; },
+        get taskCount() { return tasks.length; },
+        get completedCount() { return completed; },
+        get workerCount() { return workers.length; },
+        get activeCount() { return activeCount; },
+        get pendingCount() { return tasks.filter((task) => task.state === 'pending').length; },
+        get frontier() { return frontier; },
+        get finished() { return finished; },
+        get finishing() { return finishing; },
+        get revealing() { return revealing; },
+        get revealProgress() { return revealing ? clamp((now() - revealStartedAt) / revealDuration) : (finished ? 1 : 0); },
+        get ambientMode() { return ambientMode; },
+        get ambientMoteCount() { return ambientMotes.length; },
+        get ambientCenter() { return { x: Math.round(ambientCenter.x - scrollX), y: Math.round(ambientCenter.y - scrollY) }; },
+        get rulerGuideCount() { return tasks.filter((task) => task.guide && (task.state === 'active' || task.state === 'done' && task.guide.snappedAt)).length; },
+        get ambientBounds() { if (!ambientMotes.length) return null; const xs = ambientMotes.map((m) => m.x - scrollX), ys = ambientMotes.map((m) => m.y - scrollY); return { width: Math.round(Math.max(...xs) - Math.min(...xs)), height: Math.round(Math.max(...ys) - Math.min(...ys)) }; },
+        get overlayConnected() { return !!overlayHost?.isConnected; },
+        get layerKinds() { return tasks.reduce((out, task) => (out[task.kind] = (out[task.kind] || 0) + 1, out), {}); },
+        get buildModes() { return tasks.reduce((out, task) => (out[task.buildMode] = (out[task.buildMode] || 0) + 1, out), {}); },
+        get taskStates() { return tasks.map((task) => ({ id: task.id, kind: task.kind, mode: task.buildMode, y: Math.round(task.docRect.y), state: task.state, hiddenByEngine: !!task.layerHiddenByEngine, progress: Number(task.progress.toFixed(2)), duration: task.duration, typingFraction: task.typingFraction || null, typingPhase: task.typingPhase || null, typingModel: task.typingUsedInlineDOM ? 'inline-dom-character-mirror' : 'canvas-fallback', typingCaretInline: !!task.typingMirror?.caret?.isConnected, typingCaretBlinking: !!task.typingMirror?.caret?.classList?.contains('is-blinking'), typingCaretState: task.typingMirror?.caretState || null, typingCaretIdleMs: task.typingMirror ? Math.max(0, Math.round(now() - task.typingMirror.lastInputAt)) : 0, typingProfile: task.charTimeline?.profile ? { paceProfile: task.charTimeline.profile.paceProfile, scriptMs: task.charTimeline.total, typoCount: task.charTimeline.profile.mistakeCount, schedule: task.textPhaseSchedule ? { ...task.textPhaseSchedule } : null, audit: { ...(task.charTimeline.profile.audit || {}) } } : null, typingAction: task.typingAction ? { ...task.typingAction } : null, typingFrontier: task.typingFrontier ? { index: task.typingFrontier.index, fraction: Number(task.typingFrontier.fraction.toFixed(3)), complete: task.typingFrontier.complete } : null, caretFrontier: task.caretFrontier ? { index: task.caretFrontier.index, fraction: Number(task.caretFrontier.fraction.toFixed(3)) } : null, typoCount: task.typoCount || 0, formatRuns: (task.formatRuns || []).map((run) => ({ startIndex: run.startIndex, endIndex: run.endIndex, flags: [...run.flags], stage: run.stage, active: !!run.active, applied: !!run.applied })), formatAppliedCount: task.formatAppliedCount || 0, deps: task.dependencies?.length || 0, priority: task.priority, visual: task.visual ? { ...task.visual } : null, regionId: task.regionId, supervisorId: task.supervisorId, pageBand: task.pageBand, longPage: task.longPage, clipRect: task.clipRect ? { ...task.clipRect } : null, layout: task.layout ? { ...task.layout } : null, fontReady: !!task.fontReady, fontSettled: !!task.fontSettled, fontApplied: !!task.fontApplied, fontAppliedAt: task.fontAppliedAt || 0, fontWrapFit: task.fontWrapFit ? { ...task.fontWrapFit } : null, fontWrapMotion: task.fontWrapMotion ? { mode: task.fontWrapMotion.mode, played: !!task.fontWrapMotion.played, progress: task.fontWrapMotion.played ? Number(clamp((now() - task.fontWrapMotion.startedAt) / task.fontWrapMotion.duration).toFixed(3)) : 0 } : null, colorReview: task.colorReview ? { targetText: task.colorReview.targetText, startIndex: task.colorReview.startIndex, endIndex: task.colorReview.endIndex, stage: task.colorReview.stage, active: !!task.colorReview.active, selected: !!task.colorReview.selected, progress: Number((task.colorReview.progress || 0).toFixed(3)), previewColor: task.colorReview.previewColor, chosenColor: task.colorReview.bestColor, applied: !!task.colorReview.applied, preserved: !!task.colorReview.preserved, contrastBefore: task.colorReview.contrastBefore, contrastAfter: task.colorReview.contrastAfter, options: task.colorReview.options.map((entry) => ({ color: entry.color, label: entry.label, contrast: Number(entry.contrast.toFixed(2)) })) } : null, colorReviews: (task.colorReviews || []).map((review) => ({ targetText: review.targetText, startIndex: review.startIndex, endIndex: review.endIndex, explicit: !!review.explicit, forceAccent: !!review.forceAccent, baseColor: review.baseColor, stage: review.stage, active: !!review.active, selected: !!review.selected, applied: !!review.applied, bestColor: review.bestColor, preserved: !!review.preserved, contrastBefore: review.contrastBefore, contrastAfter: review.contrastAfter })) })); },
+        get agents() { return workers.map((worker) => ({ id: worker.id, role: worker.role, activeRole: worker.activeRole || worker.role, personality: worker.personality, state: worker.state, editStage: worker.editStage || null, supervisorId: worker.supervisorId, x: Number(worker.x.toFixed(2)), y: Number(worker.y.toFixed(2)), task: worker.task?.id || null, speed: Number(Math.hypot(worker.vx, worker.vy).toFixed(2)) })); },
+        get motes() { const source = handoffMotes.length ? handoffMotes : ambientMotes; return source.map((mote, id) => ({ id, x: Number(mote.x.toFixed(2)), y: Number(mote.y.toFixed(2)), color: mote.color })); },
+        get supervisors() { return supervisors.map((sup) => ({ id: sup.id, parentId: sup.parentId, childIds: [...sup.childIds], depth: sup.depth, label: sup.label, status: sup.status, taskCount: sup.taskCount, directTaskCount: sup.directTaskCount, pendingCount: sup.pendingCount, activeCount: sup.activeCount, doneCount: sup.doneCount, workerIds: [...sup.workerIds], priority: sup.priority, maxSalience: Number((sup.maxSalience || 0).toFixed(2)), visualRoles: { ...(sup.visualRoles || {}) }, layout: { ...sup.layout }, bounds: sup.bounds ? { ...sup.bounds } : null })); },
+        get scrollVelocity() { return Math.round(scrollVelocity); },
+        get tempo() { return Number(tempo.toFixed(2)); },
+        get fontReadyCount() { return tasks.filter((task) => task.kind === 'text' && task.fontReady).length; },
+        get fontPendingCount() { return tasks.filter((task) => task.kind === 'text' && !task.fontSettled).length; },
+        get fontAppliedCount() { return tasks.filter((task) => task.kind === 'text' && task.fontApplied).length; },
+        get fontWrapFitCount() { return fontWrapFitCount; },
+        get textColorReviewCount() { return textColorReviewCount; },
+        get textColorPolicy() { return 'white-base-semantic-phrases-only'; },
+        get emphasizedPhraseCount() { return tasks.reduce((sum, task) => sum + (task.colorReviews?.length || 0), 0); },
+        get textColorAppliedCount() { return textColorAppliedCount; },
+        get textColorPreservedCount() { return textColorPreservedCount; },
+        get failedAssetCount() { return tasks.filter((task) => task.kind === 'media' && task.mediaFailed).length; },
+        get finishDuration() { return finishDuration; },
+        get metrics() { return Object.freeze({ frames: frameSamples, revealDuration, revealing, revealProgress: revealing ? clamp((now() - revealStartedAt) / revealDuration) : (finished ? 1 : 0), averageFrameMs: frameSamples ? Number((frameTimeTotal / frameSamples).toFixed(2)) : 0, lastFrameCostMs: Number(lastFrameCost.toFixed(2)), taskStarts, taskCompletions, taskCount: tasks.length, completed, activeCount, pendingCount: tasks.filter((task) => task.state === 'pending').length, refreshCount, discoveredBands: discoveredBands.size, lastRefreshMs: Number(lastRefreshMs.toFixed(2)), ignoredMutationCount, coalescedMutationCount, nestedScrollCount, geometryMeasureCount, textColorReviewCount, textColorAppliedCount, textColorPreservedCount, typoTaskCount: tasks.filter((task) => (task.typoCount || 0) > 0).length, typingMirrorCount: tasks.filter((task) => !!task.typingMirror).length, hyperlinkTaskCount: tasks.filter((task) => task.hyperlinkTargets?.length).length, hyperlinkCount: tasks.reduce((sum, task) => sum + (task.hyperlinkTargets?.length || 0), 0), pageTypoAssigned, formatRunCount: tasks.reduce((sum, task) => sum + (task.formatRuns?.length || 0), 0), formatAppliedCount: tasks.reduce((sum, task) => sum + (task.formatAppliedCount || 0), 0), initialViewportExposedAt, initialViewportTaskCount, handoffWorkerDeltaPx: Number(handoffWorkerDeltaPx.toFixed(4)), handoffMoteDeltaPx: Number(handoffMoteDeltaPx.toFixed(4)), activeWorkerBudget: desiredWorkerCount(), pageHeight: document.documentElement.scrollHeight, pageBands: tasks.reduce((bands, task) => (bands.add(task.pageBand), bands), new Set()).size, renderMode: incrementalBuildMode ? 'live-overlay' : (revealing ? 'snapshot-crossfade' : (finishing ? 'snapshot-settle' : 'blueprint')), finishSnapshotValid, livePageExposed, indexedElements: taskIndex.size, indexedDiscoveryNodes, visibleCandidateCount, paintBandCount: paintBands.size, supervisorCount: supervisors.length, activeSupervisorCount: supervisors.filter((sup) => sup.activeCount > 0).length, supervisorDepth: supervisors.reduce((depth, sup) => Math.max(depth, sup.depth), 0), maxTasks: MAX_TASKS }); },
+        get config() { return Object.freeze({ ...config, maxTasks: MAX_TASKS, maxDiscoveryNodes: MAX_DISCOVERY_NODES, speed: speedMultiplier, agentSpeed: AGENT_SPEED_MULTIPLIER, glowIntensity: GLOW_INTENSITY, buildTextColor: BUILD_TEXT_COLOR, textColorPolicy: 'white-base-semantic-phrases-only', agentCount: workers.length, buildPolicy: 'visible-viewport-only', initialViewportExposedAt, initialViewportTaskCount }); },
+        on(name, listener) { if (typeof listener !== 'function') return engineApi; const set = eventHandlers.get(name) || new Set(); set.add(listener); eventHandlers.set(name, set); return engineApi; },
+        off(name, listener) { const set = eventHandlers.get(name); if (set) { set.delete(listener); if (!set.size) eventHandlers.delete(name); } return engineApi; },
+        pause() { if (destroyed || paused) return engineApi; paused = true; if (raf) cancelAnimationFrame(raf); raf = 0; syncPhase('api-pause'); return engineApi; },
+        resume() { if (!destroyed && paused) { paused = false; lastFrame = now(); syncPhase('api-resume'); requestRender(); } return engineApi; },
+        refresh() { scheduleRefresh(); return engineApi; },
+        add(element, mode) {
+          const nodes = typeof element === 'string' ? document.querySelectorAll(element) : [element];
+          for (const node of nodes) if (node instanceof Element && mode) node.setAttribute('data-cs', mode);
+          scheduleRefresh(); return engineApi;
+        },
+        setSpeed(value) { speedMultiplier = clamp(Number(value) || 1, .5, 4); requestRender(); return engineApi; },
+        destroy() {
+          if (destroyed) return;
+          destroyed = true;
+          if (raf) cancelAnimationFrame(raf);
+          if (mutationTimer) clearTimeout(mutationTimer);
+          if (finishRevealTimer) clearTimeout(finishRevealTimer);
+          mutationObserver?.disconnect(); resizeObserver?.disconnect(); assetObserver?.disconnect();
+          window.removeEventListener('scroll', onScroll);
+          document.removeEventListener('scroll', onNestedScroll, true);
+          window.removeEventListener('resize', onResize);
+          document.removeEventListener('visibilitychange', onVisibilityChange);
+          document.removeEventListener('load', onResourceLoad, true);
+          document.removeEventListener('error', onResourceError, true);
+          document.fonts?.removeEventListener?.('loadingdone', onFontsLoaded);
+          setBuildingState(false);
+          for (const task of tasks) clearTaskLayerHidden(task);
+          document.querySelectorAll('[data-everiste-swarm-layer-hidden],[data-everiste-swarm-frame-hidden]').forEach((el) => { el.removeAttribute('data-everiste-swarm-layer-hidden'); el.removeAttribute('data-everiste-swarm-frame-hidden'); });
+          layerVisibilityStyle?.remove(); layerVisibilityStyle = null;
+          rootVisibilityRule?.remove(); rootVisibilityRule = null;
+          clearFontWrapAdjustments();
+          clearTextColorAdjustments();
+          emitEvent('destroy');
+          eventHandlers.clear();
+          removeOverlay();
+        }
+      };
+      window.EveristeNoirSwarm = engineApi;
+      window.__everisteNoirSwarm = engineApi;
+      syncPhase('initialised');
+      emitEvent('ready', { taskCount: tasks.length, workerCount: workers.length });
+      requestRender();
+    } catch (error) {
+      console.error('[everisteNoir] swarm initialisation failed:', error);
+      setBuildingState(false);
+      emitEvent('error', { stage: 'initialisation', message: String(error?.message || error) });
+      removeOverlay();
+    }
+  }
+
+  // Wait until the browser has completed history/fragment scroll restoration.
+  // Two paint turns also let responsive layout settle before document-space
+  // geometry is captured, without moving the user's viewport ourselves.
+  function bootAfterScrollRestore() {
+    const boot = () => {
+      requestAnimationFrame(() => requestAnimationFrame(() => initialise()));
+    };
+    if (document.readyState === 'complete') boot();
+    else window.addEventListener('pageshow', boot, { once: true });
+  }
+  bootAfterScrollRestore();
+})();

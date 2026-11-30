@@ -1,0 +1,93 @@
+{
+  "engineVersion": "5.9.0",
+  "browser": "Chromium",
+  "cases": [
+    {
+      "case": "word-like-typing",
+      "activeCaret": {
+        "inline": true,
+        "opacity": "1",
+        "width": "2px",
+        "height": "40.7969px",
+        "fontSize": "34px",
+        "blinking": false
+      },
+      "before500ms": {
+        "idleMs": 459,
+        "opacity": "1",
+        "blinking": false
+      },
+      "blinkOn": {
+        "opacity": "1",
+        "timing": "steps(1)"
+      },
+      "blinkOffAfter530ms": "0",
+      "blinkOnAfterNext530ms": "1",
+      "typingProfile": {
+        "paceProfile": "normal",
+        "leadMs": 398,
+        "scriptMs": 8582,
+        "typoCount": 1,
+        "errorIndex": 49,
+        "schedule": {
+          "typingMs": 8980,
+          "postTypingIdleMs": 1560,
+          "formatMs": 1440,
+          "colorMs": 720,
+          "totalMs": 12790,
+          "caretIdleWaitMs": 500,
+          "caretBlinkCycleMs": 1060
+        },
+        "audit": {
+          "keyDelayMin": 44,
+          "keyDelayMax": 88,
+          "leadTarget": 21,
+          "spacePauseMin": 83,
+          "spacePauseMax": 138,
+          "punctuationPauseMin": 357,
+          "punctuationPauseMax": 437,
+          "postTypingIdleMs": 1560,
+          "caretIdleWaitMs": 500,
+          "caretBlinkCycleMs": 1060,
+          "caretBlinkOnMs": 530,
+          "caretBlinkOffMs": 530,
+          "typoHoldMs": 180,
+          "explicitMistake": true,
+          "pageHasExplicitMistake": true,
+          "eligibleMistakeCount": 54,
+          "typoSequence": [
+            {
+              "kind": "mistake",
+              "charIndex": 49,
+              "value": "y",
+              "weight": 69,
+              "reason": ""
+            },
+            {
+              "kind": "pause",
+              "charIndex": 49,
+              "value": "",
+              "weight": 180,
+              "reason": "mistake-hold"
+            },
+            {
+              "kind": "backspace",
+              "charIndex": 49,
+              "value": "y",
+              "weight": 53,
+              "reason": ""
+            }
+          ]
+        }
+      },
+      "formatting": {
+        "formatRuns": 3,
+        "formatAppliedCount": 3,
+        "refreshCount": 0
+      },
+      "errors": []
+    }
+  ],
+  "passed": 1,
+  "errors": []
+}

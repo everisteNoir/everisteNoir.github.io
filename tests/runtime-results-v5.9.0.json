@@ -1,0 +1,82 @@
+{
+  "engineVersion": "5.9.0",
+  "browser": "Chromium 144",
+  "releasePackageRunner": "PASS",
+  "viewportCases": [
+    {
+      "case": "desktop-top",
+      "viewport": "1280x800",
+      "initialViewportTasks": 17,
+      "initialCompleted": 17,
+      "offscreenMasked": 39,
+      "afterScrollCompleted": 21,
+      "refreshCountAfterScroll": 0,
+      "retainedDone": "17/17",
+      "errors": []
+    },
+    {
+      "case": "desktop-bottom",
+      "viewport": "1280x800",
+      "initialViewportTasks": 21,
+      "initialCompleted": 22,
+      "offscreenMasked": 34,
+      "afterScrollCompleted": 26,
+      "refreshCountAfterScroll": 0,
+      "retainedDone": "22/22",
+      "errors": []
+    },
+    {
+      "case": "mobile-top",
+      "viewport": "390x844",
+      "initialViewportTasks": 19,
+      "initialCompleted": 19,
+      "offscreenMasked": 36,
+      "afterScrollCompleted": 25,
+      "refreshCountAfterScroll": 0,
+      "retainedDone": "19/19",
+      "errors": []
+    },
+    {
+      "case": "mobile-bottom",
+      "viewport": "390x844",
+      "initialViewportTasks": 26,
+      "initialCompleted": 27,
+      "offscreenMasked": 28,
+      "afterScrollCompleted": 33,
+      "refreshCountAfterScroll": 0,
+      "retainedDone": "27/27",
+      "errors": []
+    }
+  ],
+  "typing": {
+    "caret": "inline; 2px; 1.2em; opacity 1 during active input",
+    "idleGateMs": 500,
+    "blinkCycleMs": 1060,
+    "blinkOnMs": 530,
+    "blinkOffMs": 530,
+    "timing": "steps(1,end)",
+    "characterDelayMs": [
+      35,
+      95
+    ],
+    "spacePauseMs": [
+      80,
+      140
+    ],
+    "punctuationPauseMs": [
+      250,
+      450
+    ],
+    "typoHoldMs": 180,
+    "typoSequence": [
+      "mistake",
+      "pause",
+      "backspace",
+      "correct"
+    ],
+    "formattingAfterTyping": true,
+    "errors": []
+  },
+  "refreshOnScroll": 0,
+  "overall": "PASS"
+}

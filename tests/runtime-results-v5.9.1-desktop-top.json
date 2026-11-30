@@ -1,0 +1,20 @@
+{
+  "engineVersion": "5.9.1",
+  "browser": "Chromium",
+  "cases": [
+    {
+      "case": "1280x800-top",
+      "initialScrollY": 0,
+      "initialViewportTasks": 17,
+      "initialDone": 17,
+      "offscreenMasked": 39,
+      "afterScrollCompleted": 21,
+      "refreshCountAfterScroll": 0,
+      "retainedDone": 17,
+      "rootIdentityStable": true,
+      "errors": []
+    }
+  ],
+  "passed": 1,
+  "errors": []
+}

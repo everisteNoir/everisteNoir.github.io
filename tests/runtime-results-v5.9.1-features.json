@@ -1,0 +1,19 @@
+{
+  "engineVersion": "5.9.1",
+  "browser": "Chromium",
+  "cases": [
+    {
+      "case": "hyperlink-and-repeat-copy-paste",
+      "linksDetected": 2,
+      "duplicateFrames": 2,
+      "linkToolStage": {
+        "stage": "select-link-text",
+        "display": "example.com/theorem",
+        "progress": 0.006574074074015979
+      },
+      "errors": []
+    }
+  ],
+  "passed": 1,
+  "errors": []
+}

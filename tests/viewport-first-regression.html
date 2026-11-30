@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>EveristeNoir v5.8.2 — viewport-first regression</title>
+  <style>
+    :root { color-scheme: dark; background:#11110f; color:#fff; font:16px/1.6 Manrope,Arial,sans-serif; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:#11110f; }
+    .site-shell { min-height:100vh; }
+    .test-bar { position:fixed; z-index:9999; top:12px; right:12px; max-width:min(340px,calc(100vw - 24px)); padding:10px 12px; border:1px solid #5c5a54; background:rgba(17,17,15,.88); color:#fff; font:11px/1.5 ui-monospace,monospace; pointer-events:none; }
+    section { min-height:94vh; padding:clamp(32px,7vw,100px); border-bottom:1px solid #4a4841; display:grid; align-content:center; gap:18px; }
+    .index { font:12px ui-monospace,monospace; color:#b7a789; letter-spacing:.16em; }
+    h1,h2 { max-width:900px; margin:0; font:500 clamp(40px,8vw,96px)/.98 Georgia,serif; letter-spacing:-.045em; }
+    p { max-width:660px; margin:0; color:#e7e3da; }
+    .card-row { display:flex; flex-wrap:wrap; gap:12px; }
+    .card { width:min(220px,100%); min-height:110px; border:1px solid #67645b; padding:16px; display:grid; align-content:space-between; }
+    .card strong { color:#b8a98e; font:12px ui-monospace,monospace; }
+    a { color:#fff; text-decoration-thickness:1px; text-underline-offset:4px; }
+    html.swarm-building { background:#11110f; }
+    html.swarm-building .site-shell { visibility:hidden !important; opacity:1 !important; pointer-events:none !important; }
+  </style>
+  <script>
+    window.EveristeNoirSwarmConfig = {
+      root: '[data-site-shell], main, body',
+      buildTextColor: '#FFFFFF',
+      speed: 1.45,
+      agentSpeed: 1.58,
+      typingSpeed: 2.35,
+      workers: 5,
+      maxWorkers: 8,
+      maxTasks: 2000,
+      showHud: true,
+      showGuides: true,
+      continuousIdle: true,
+      glowIntensity: 0.18,
+      buildPolicy: 'visible-viewport-only'
+    };
+  </script>
+  <script src="../js/swarm-rebuild.js" defer></script>
+</head>
+<body>
+  <div class="test-bar" id="status">v5.8.2 · loading engine…</div>
+  <main class="site-shell" data-site-shell>
+    <section id="top">
+      <span class="index">00 / INTRODUCTION</span>
+      <h1>A page already designed.</h1>
+      <p>The engine reconstructs the existing composition. It does not invent a replacement design. Start at the top or bottom and watch only the visible region being built.</p>
+      <div class="card-row"><div class="card"><strong>01</strong><span>Existing layout</span></div><div class="card"><strong>02</strong><span>Visible viewport</span></div><div class="card"><strong>03</strong><span>DOM handoff</span></div></div>
+    </section>
+    <section id="middle-a">
+      <span class="index">01 / TYPOGRAPHY</span>
+      <h2>Plain first. Formatted later.</h2>
+      <p>Text begins upright and white. The caret glides ahead, the letters follow, and the original emphasis is selected and applied afterward.</p>
+      <p><strong>Bold without accent.</strong> <em style="color:#b6a58a">An authored accent phrase.</em> Both should be reconstructed in separate editing passes.</p>
+    </section>
+    <section id="middle-b">
+      <span class="index">02 / COMPOSITION</span>
+      <h2>Measure. Align. Refine.</h2>
+      <p>Guides, selection bounds, resize handles and agent cursors describe operations on this original layout.</p>
+      <div class="card-row"><div class="card"><strong>ALIGN</strong><span>Baseline / edge</span></div><div class="card"><strong>RESIZE</strong><span>Preserve line wraps</span></div></div>
+    </section>
+    <section id="bottom">
+      <span class="index">03 / FINAL SECTION</span>
+      <h2>The end can build first.</h2>
+      <p>Open this fixture with <code>?start=bottom</code>. The bottom viewport should receive workers first while the unseen sections remain masked and pending.</p>
+      <p><a href="#top">Return to the beginning ↑</a></p>
+    </section>
+  </main>
+  <script>
+    const params = new URLSearchParams(location.search);
+    if (params.get('start') === 'bottom') {
+      // The engine's deferred script runs after parsing; this synchronous
+      // scroll establishes the initial position before its two-RAF boot gate.
+      window.scrollTo(0, document.documentElement.scrollHeight);
+    }
+    const status = document.getElementById('status');
+    const report = () => {
+      const e = window.EveristeNoirSwarm;
+      if (!e) { status.textContent = 'v5.8.2 · waiting for engine'; return; }
+      const m = e.metrics;
+      status.textContent = `v${e.version} · ${e.state} · y=${Math.round(scrollY)} · done=${m.completed}/${m.taskCount} · active=${m.activeCount} · pending=${m.pendingCount} · refresh=${m.refreshCount}`;
+    };
+    window.addEventListener('everiste:swarm:ready', report);
+    window.addEventListener('everiste:swarm:viewportreveal', report);
+    window.addEventListener('everiste:swarm:phasechange', report);
+    setInterval(report, 500);
+  </script>
+</body>
+</html>

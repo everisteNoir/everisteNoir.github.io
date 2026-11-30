@@ -1,4 +1,4 @@
-"""Portable Chromium regression runner for EveristeNoir Swarm Engine v5.8.2.
+"""Portable Chromium regression runner for EveristeNoir Swarm Engine v5.8.3.
 
 Requirements:
   pip install playwright
@@ -67,6 +67,9 @@ def viewport_test(playwright, width: int, height: int, start: str) -> dict:
     page.add_script_tag(content=ENGINE)
     page.wait_for_function('!!window.EveristeNoirSwarm', timeout=10000)
     page.wait_for_function('window.EveristeNoirSwarm.metrics.livePageExposed === true', timeout=28000)
+    # Exercise the pointer-avoidance field while workers are active.
+    page.mouse.move(width * 0.52, height * 0.48)
+    page.wait_for_timeout(120)
     initial = page.evaluate('''() => ({
       version: EveristeNoirSwarm.version,
       y: scrollY,
@@ -74,7 +77,7 @@ def viewport_test(playwright, width: int, height: int, start: str) -> dict:
       metrics: EveristeNoirSwarm.metrics,
       tasks: EveristeNoirSwarm.taskStates.map(t => ({id:t.id,y:t.y,state:t.state,hidden:t.hiddenByEngine}))
     })''')
-    assert initial['version'] == '5.8.2'
+    assert initial['version'] == '5.8.3'
     assert initial['metrics']['initialViewportTaskCount'] > 0
     assert initial['metrics']['refreshCount'] == 0
     assert any(t['hidden'] and t['state'] == 'pending' for t in initial['tasks']), 'offscreen tasks should remain masked'
@@ -149,6 +152,7 @@ def typing_test(playwright) -> dict:
         hyperlinkTasks: EveristeNoirSwarm.metrics.hyperlinkTaskCount,
         inlineCaretDomNodes: caretNodes.length,
         typingSpeedProfiles: profiles.map(p => p.audit?.typingSpeed || null),
+        headingFontFit: active.filter(t => t.typingFontFit).map(t => t.typingFontFit),
         configuredAgentSpeed: EveristeNoirSwarm.config.agentSpeed,
         configuredBuildSpeed: EveristeNoirSwarm.config.speed
       };
@@ -157,9 +161,11 @@ def typing_test(playwright) -> dict:
     assert result['inlineCaretTasks'] > 0, result
     assert result['detachedCaretTasks'] == 0, result
     assert result['inlineCaretDomNodes'] > 0, result
+    assert result['headingFontFit'], result
+    assert all(fit['initialFontPx'] <= 18.1 and fit['fitScale'] <= 1 for fit in result['headingFontFit']), result
     assert all(speed and speed >= 2.3 for speed in result['typingSpeedProfiles']), result
-    assert result['configuredAgentSpeed'] >= 1.55, result
-    assert result['configuredBuildSpeed'] >= 1.4, result
+    assert result['configuredAgentSpeed'] >= 1.7, result
+    assert result['configuredBuildSpeed'] >= 1.55, result
     assert result['typoTasks'] > 0, result
     assert result['hyperlinkCount'] > 0 and result['hyperlinkTasks'] > 0, result
     # Wait for the complete text-task schedule (including typing, idle/blink,
@@ -191,7 +197,7 @@ def typing_test(playwright) -> dict:
     return {**result, **formatted, 'errors': errors}
 
 
-parser = argparse.ArgumentParser(description='Run one or all v5.8.2 Chromium regressions.')
+parser = argparse.ArgumentParser(description='Run one or all v5.8.3 Chromium regressions.')
 parser.add_argument('--only', choices=['desktop-top', 'desktop-bottom', 'mobile-top', 'mobile-bottom', 'typing', 'all'], default='desktop-bottom')
 args = parser.parse_args()
 
@@ -211,7 +217,7 @@ with sync_playwright() as playwright:
       'typing': ['wordLikeTyping'],
       'all': list(cases)
     }[args.only]
-    report = {'engine': '5.8.2'}
+    report = {'engine': '5.8.3'}
     for name in selected:
       print(f'Running {name}…', flush=True)
       report[name] = cases[name]()

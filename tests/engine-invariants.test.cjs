@@ -7,7 +7,7 @@ const index = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const viewport = fs.readFileSync(path.join(__dirname, 'viewport-first-regression.html'), 'utf8');
 const typing = fs.readFileSync(path.join(__dirname, 'typing-regression.html'), 'utf8');
 
-assert.match(source, /version: '5\.8\.2'/);
+assert.match(source, /version: '5\.8\.3'/);
 assert.match(source, /buildPolicy: 'visible-viewport-only'/);
 assert.match(source, /function isTaskAvailable\(/);
 assert.match(source, /function taskInBuildViewport\(/);
@@ -17,6 +17,9 @@ assert.match(source, /requestAnimationFrame\(\(\) => requestAnimationFrame\(\(\)
 assert.match(source, /TYPE_CARET_IDLE_WAIT_MS/);
 assert.match(source, /TYPE_CARET_BLINK_CYCLE_MS/);
 assert.match(source, /function createTypingMirror\(/);
+assert.match(source, /function fitTypingMirrorToBox\(/);
+assert.match(source, /typingInitialFontSize/);
+assert.match(source, /fontGrowProgress/);
 assert.match(source, /function updateTypingMirror\(/);
 assert.match(source, /inline-dom-character-mirror/);
 assert.match(source, /function configureTextTaskSchedule\(/);
@@ -26,6 +29,9 @@ assert.match(source, /function collectHyperlinkTargets\(/);
 assert.match(source, /typingSpeed: 2\.35/);
 assert.match(source, /function makeTypingScript\(/);
 assert.match(source, /AGENT_SPEED_MULTIPLIER/);
+assert.match(source, /drawAgentCursor/);
+assert.match(source, /OPTION-DRAG COPY/);
+assert.match(source, /collectTypingFontScaleEntries/);
 assert.match(source, /typingUsedInlineDOM && !task\.typingMirror/);
 assert.match(source, /constructionGuideAlpha/);
 assert.match(source, /function hasClosedBorderFrame\(/);
@@ -46,7 +52,7 @@ assert.match(viewport, /visible region/);
 assert.match(typing, /caret/);
 assert.match(typing, /Bold formatting/);
 
-console.log('PASS v5.8.2 hybrid version and v5.8 visible-viewport-only policy');
+console.log('PASS v5.8.3 hybrid version and v5.8 visible-viewport-only policy');
 console.log('PASS duplicate canvas/worker caret suppressed for inline DOM typing');
 console.log('PASS text phrase selection no longer draws a square bounding frame');
 console.log('PASS borderless frame construction guides fade before handoff');
@@ -61,17 +67,37 @@ console.log('PASS no prefers-reduced-motion integration');
 
 assert(source.includes('if (hasClosedBorderFrame(cs.borders))'), 'borderless duplicate target outline should be suppressed');
 console.log('PASS borderless duplicate target outline suppressed');
-assert(source.includes("else if (kind === 'text')"), 'text agents should use the non-I-beam marker');
-console.log('PASS text agents do not draw a second canvas I-beam');
+assert(!source.includes("} else if (kind === 'text') {\n      // The text's insertion caret"), 'text agents should not draw a second insertion bar');
+console.log('PASS text agents keep the inline DOM caret as the only insertion bar');
 
 
-assert.match(source, /speed: 1\.45/);
+assert.match(source, /speed: 1\.58/);
 assert.match(source, /typingSpeed: 2\.35/);
-assert.match(source, /agentSpeed: 1\.58/);
+assert.match(source, /agentSpeed: 1\.72/);
 assert.match(source, /const authoredBox = hasClosedBorderFrame\(cs\.borders\)/);
 assert.doesNotMatch(source, /rgba\(218,213,202,\$\{\.035 \+ \.055 \* grow\}\)/);
 assert.match(source, /height: \.82em !important/);
 console.log('PASS transparent sections do not create synthetic square fills');
 console.log('PASS frame anchors and dimension rails are limited to authored boxes');
 console.log('PASS inline caret height is tied to glyph em height');
-console.log('PASS v5.8.2 faster typing, agent and build profiles');
+console.log('PASS v5.8.3 faster typing, agent and build profiles');
+
+assert.match(source, /typingInitialFontSize/);
+assert.match(source, /measureTypingMirrorTextBounds/);
+assert.match(source, /targetFontScale/);
+console.log('PASS large text begins at 18px and steps up within measured text bounds');
+assert.match(source, /neighbourRadius \?\? 94/);
+assert.match(source, /agentCursors\) \|\| 8/);
+console.log('PASS more visible cursor agents, visible pointer glyphs and stronger flocking');
+
+assert.match(source, /pointermove/);
+assert.match(source, /pointerClientX/);
+assert.match(source, /const radius = worker\.task \? 76 : 138/);
+assert.match(source, /function onPointerMove\(/);
+assert.match(source, /const scrollBoost = Math\.floor\(scrollVelocity \/ 280\)/);
+assert.match(source, /ALT \+ DRAG/);
+assert.match(source, /kind === 'line'/);
+assert.match(source, /\['frame','media','control'\]\.includes\(kind\)/);
+assert.match(source, /ctx\.arc\(start\.x, start\.y, 2\.5/);
+console.log('PASS pointer-avoiding flock behaviour and faster scroll-driven worker fan-out');
+console.log('PASS distinct box crosshair, line pen nib, anchor points and duplicate modifier badge');

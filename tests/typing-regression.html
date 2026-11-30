@@ -2,13 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>EveristeNoir v5.8.4 — inline typing regression</title>
+<title>EveristeNoir v5.8.6 — inline typing regression</title>
 <style>
   :root{color-scheme:dark;background:#11110f;color:#fff;font:16px/1.5 Arial,sans-serif}
   body{margin:0;padding:40px 5vw;background:#11110f}
   main{max-width:900px;margin:auto}
   section{border:1px solid #55534d;padding:24px;margin:22px 0}
   h1{font:400 clamp(58px,9.5vw,132px)/.94 Georgia,serif;letter-spacing:-.065em;margin:0 0 20px;max-width:100%}
+  .structure-title{font:700 clamp(42px,6vw,72px)/.98 Georgia,serif;letter-spacing:-.045em;margin:12px 0 20px}
   p{font:400 18px/1.6 Arial,sans-serif;max-width:700px;margin:12px 0}
   strong{font-weight:700} em{font-style:italic;color:#b6a58a}
   .small{max-width:300px;font-size:14px}
@@ -17,13 +18,14 @@
 <script>
 window.EveristeNoirSwarmConfig={root:'main',buildTextColor:'#FFFFFF',workers:4,maxWorkers:8,speed:1.58,agentSpeed:1.72,typingSpeed:2.35,agentCursors:8,typingInitialFontSize:18,typingFontGrowMs:520,typingFitPadding:6,showHud:true,showGuides:true,glowIntensity:.18};
 </script>
-<script src="../js/swarm-rebuild.js" defer></script>
+<script src="../js/everisteNoir-engine.js" defer></script>
 </head>
 <body>
 <main data-site-shell>
 <section>
 <h1>A quiet pursuit<br>of <em>structure.</em></h1>
-<p>This long paragraph is intentionally verbose enough to show the Word-like typing cadence. The text should be drawn character by character from left to right, with the caret attached to the live insertion boundary.</p>
+<div class="structure-title" data-layer="structure-test-heading">Structure</div>
+<p data-layer="normal-prose">This long paragraph is intentionally verbose enough to show the Word-like typing cadence. The text should be drawn character by character from left to right, with the caret attached to the live insertion boundary.</p>
 <p class="small" data-swarm-typo="true">Short label. A tiny text box can hesitate, mistype a letter, delete it, and correct itself.</p>
 <p><strong>Bold formatting</strong> and <em>italic formatting</em> should be typed first as upright white text, selected afterward, and formatted in a separate pass. Read the <a href="https://example.com/number-theory">number theory notes</a> for a link-conversion action.</p>
 </section>

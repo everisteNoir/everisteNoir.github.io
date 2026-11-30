@@ -2,12 +2,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.join(__dirname, '..');
-const source = fs.readFileSync(path.join(root, 'js', 'swarm-rebuild.js'), 'utf8');
+const source = fs.readFileSync(path.join(root, 'js', 'everisteNoir-engine.js'), 'utf8');
 const index = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const viewport = fs.readFileSync(path.join(__dirname, 'viewport-first-regression.html'), 'utf8');
 const typing = fs.readFileSync(path.join(__dirname, 'typing-regression.html'), 'utf8');
 
-assert.match(source, /version: '5\.8\.4'/);
+assert.match(source, /version: '5\.8\.6'/);
 assert.match(source, /buildPolicy: 'visible-viewport-only'/);
 assert.match(source, /function isTaskAvailable\(/);
 assert.match(source, /function taskInBuildViewport\(/);
@@ -56,7 +56,7 @@ assert.match(viewport, /visible region/);
 assert.match(typing, /caret/);
 assert.match(typing, /Bold formatting/);
 
-console.log('PASS v5.8.4 hybrid version and v5.8 visible-viewport-only policy');
+console.log('PASS v5.8.6 hybrid version and v5.8 visible-viewport-only policy');
 console.log('PASS duplicate canvas/worker caret suppressed for inline DOM typing');
 console.log('PASS text phrase selection no longer draws a square bounding frame');
 console.log('PASS borderless frame construction guides fade before handoff');
@@ -84,14 +84,14 @@ assert.match(source, /height: \.82em;/);
 console.log('PASS transparent sections do not create synthetic square fills');
 console.log('PASS frame anchors and dimension rails are limited to authored boxes');
 console.log('PASS absolute caret height follows the source line box');
-console.log('PASS v5.8.4 faster typing, agent and build profiles');
+console.log('PASS v5.8.6 faster typing, agent and build profiles');
 
 assert.match(source, /typingInitialFontSize/);
 assert.match(source, /sourceLayoutBounds/);
 assert.match(source, /targetFontScale/);
 console.log('PASS large text begins at 18px and grows on immutable source Range coordinates');
 assert.match(source, /neighbourRadius \?\? 94/);
-assert.match(source, /agentCursors\) \|\| 8/);
+assert.match(source, /agentDots \?\? config.agentCursors/);
 console.log('PASS more visible cursor agents, visible pointer glyphs and stronger flocking');
 
 assert.match(source, /pointermove/);
@@ -101,7 +101,46 @@ assert.match(source, /function onPointerMove\(/);
 assert.match(source, /const scrollBoost = Math\.floor\(scrollVelocity \/ 280\)/);
 assert.match(source, /ALT \+ DRAG/);
 assert.match(source, /kind === 'line'/);
-assert.match(source, /\['frame','media','control'\]\.includes\(kind\)/);
+assert.match(source, /\['frame','media','control'\]\.includes\(task\.kind\)/);
 assert.match(source, /ctx\.arc\(start\.x, start\.y, 2\.5/);
 console.log('PASS pointer-avoiding flock behaviour and faster scroll-driven worker fan-out');
 console.log('PASS distinct box crosshair, line pen nib, anchor points and duplicate modifier badge');
+
+
+// v5.8.6: source-of-truth, robust heading detection, light-dot agents and curved spring routes.
+assert.match(source, /CORE DESIGN INVARIANT/);
+assert.match(source, /Original DOM scan -> immutable source blueprint/);
+assert.match(source, /function textHierarchyProfile\(/);
+assert.match(source, /headingConfidence/);
+assert.match(source, /headingSignals/);
+assert.match(source, /sourceLineCount/);
+assert.match(source, /baseline-locked-step-up/);
+assert.match(source, /function sourceBaselineY\(/);
+assert.match(source, /function inputBaselineOffset\(/);
+assert.match(source, /function positionTypingGlyph\(/);
+assert.match(source, /baselinePinned: true/);
+assert.match(source, /agentVisual: 'glowing-dots'/);
+assert.match(source, /agentDots/);
+assert.match(source, /function cubicFromVelocity\(/);
+assert.match(source, /approachCurve/);
+assert.match(source, /criticalDamping/);
+assert.match(source, /const springK = limits\?\.springK \?\? 6\.4/);
+assert.doesNotMatch(source, /ctx\.moveTo\(0, 17\)/);
+assert.doesNotMatch(source, /ctx\.moveTo\(0, 18\)/);
+assert.match(source, /ctx\.arc\(sx, sy, worker\.task \? 2\.05 : 1\.55/);
+assert.match(source, /ctx\.arc\(x, y, busy \? 2\.25 : 1\.75/);
+assert.match(index, /js\/everisteNoir-engine\.js/);
+assert.match(index, /agentDots: 8/);
+console.log('PASS v5.8.6 source-of-truth invariant and immutable scan blueprint');
+console.log('PASS semantic + visual heading recognition and heading diagnostics');
+console.log('PASS baseline-pinned step-up typing with original source line geometry');
+console.log('PASS all agent identities are luminous dots; no pointer silhouettes');
+console.log('PASS Bezier approach routes with critically damped spring/boid steering');
+console.log('PASS renamed engine asset and backward-compatible agentDots config');
+
+
+assert.match(source, /website gốc là bản thiết kế chuẩn; swarm chỉ tái hiện/);
+assert.match(source, /signals: task\.visual\.headingSignals \|\| \[\]/);
+assert.match(index, /js\/everisteNoir-engine\.js/);
+console.log('PASS Vietnamese source-of-truth principle is embedded in the engine');
+console.log('PASS Structure heading evidence survives from blueprint scan into typing diagnostics');

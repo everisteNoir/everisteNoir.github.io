@@ -1,4 +1,4 @@
-"""Portable Chromium regression runner for EveristeNoir Swarm Engine v5.8.4.
+"""Portable Chromium regression runner for EveristeNoir Swarm Engine v5.8.6.
 
 Requirements:
   pip install playwright
@@ -10,6 +10,7 @@ Run from the package root:
   python tests/run-playwright-regressions.py --only mobile-top
   python tests/run-playwright-regressions.py --only mobile-bottom
   python tests/run-playwright-regressions.py --only typing
+  python tests/run-playwright-regressions.py --only structure
 
 Each scenario gets a fresh Chromium process to isolate canvas/compositor state.
 """
@@ -22,10 +23,11 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
-ENGINE = (ROOT / 'js' / 'swarm-rebuild.js').read_text(encoding='utf-8')
+ENGINE = (ROOT / 'js' / 'everisteNoir-engine.js').read_text(encoding='utf-8')
 INDEX = (ROOT / 'index.html').read_text(encoding='utf-8')
 CSS = (ROOT / 'css' / 'style.css').read_text(encoding='utf-8')
 TYPING_FIXTURE = (ROOT / 'tests' / 'typing-regression.html').read_text(encoding='utf-8')
+STRUCTURE_FIXTURE = (ROOT / 'tests' / 'structure-recognition-regression.html').read_text(encoding='utf-8')
 
 
 def launch_options() -> dict:
@@ -41,13 +43,13 @@ def sample_html() -> str:
     html = re.sub(r'<link[^>]+fonts\.googleapis\.com[^>]*>', '', INDEX)
     html = re.sub(r'<link[^>]+fonts\.gstatic\.com[^>]*>', '', html)
     html = html.replace('<link rel="stylesheet" href="css/style.css">', '<style>' + CSS + '</style>')
-    html = re.sub(r'<script src="js/swarm-rebuild\.js" defer></script>', '', html)
+    html = re.sub(r'<script src="js/everisteNoir-engine\.js" defer></script>', '', html)
     html = re.sub(r'<script src="js/main\.js" defer></script>', '', html)
     return html
 
 
 def strip_engine_script(html: str) -> str:
-    return re.sub(r'<script src="\.\./js/swarm-rebuild\.js" defer></script>', '', html)
+    return re.sub(r'<script src="\.\./js/everisteNoir-engine\.js" defer></script>', '', html)
 
 
 def viewport_test(playwright, width: int, height: int, start: str) -> dict:
@@ -77,7 +79,7 @@ def viewport_test(playwright, width: int, height: int, start: str) -> dict:
       metrics: EveristeNoirSwarm.metrics,
       tasks: EveristeNoirSwarm.taskStates.map(t => ({id:t.id,y:t.y,state:t.state,hidden:t.hiddenByEngine}))
     })''')
-    assert initial['version'] == '5.8.4'
+    assert initial['version'] == '5.8.6'
     assert initial['metrics']['initialViewportTaskCount'] > 0
     assert initial['metrics']['refreshCount'] == 0
     assert any(t['hidden'] and t['state'] == 'pending' for t in initial['tasks']), 'offscreen tasks should remain masked'
@@ -155,6 +157,9 @@ def typing_test(playwright) -> dict:
         inlineCaretDomNodes: caretNodes.length,
         typingSpeedProfiles: profiles.map(p => p.audit?.typingSpeed || null),
         headingFontFit: active.filter(t => t.typingFontFit).map(t => t.typingFontFit),
+        headingConfidenceSignals: active.filter(t => t.typingFontFit?.headingDetected).flatMap(t => t.typingFontFit.headingSignals || []),
+        structureHeadingDetected: EveristeNoirSwarm.taskStates.find(t => t.id === 'structure-test-heading')?.visual?.heading === true,
+        normalProseDetectedAsHeading: EveristeNoirSwarm.taskStates.find(t => t.id === 'normal-prose')?.visual?.heading === true,
         configuredAgentSpeed: EveristeNoirSwarm.config.agentSpeed,
         configuredBuildSpeed: EveristeNoirSwarm.config.speed
       };
@@ -166,6 +171,9 @@ def typing_test(playwright) -> dict:
     assert result['detachedCaretTasks'] == 0, result
     assert result['inlineCaretDomNodes'] > 0, result
     assert result['headingFontFit'], result
+    assert sum(1 for fit in result['headingFontFit'] if fit['headingDetected']) >= 1, result
+    assert 'semantic-heading' in result['headingConfidenceSignals'], result
+    assert all(fit['headingSignals'] for fit in result['headingFontFit'] if fit['headingDetected']), result
     assert all(fit['initialFontPx'] <= 18.1 and fit['fitScale'] <= 1 for fit in result['headingFontFit']), result
     assert all(speed and speed >= 2.3 for speed in result['typingSpeedProfiles']), result
     assert result['configuredAgentSpeed'] >= 1.7, result
@@ -201,8 +209,44 @@ def typing_test(playwright) -> dict:
     return {**result, **formatted, 'errors': errors}
 
 
-parser = argparse.ArgumentParser(description='Run one or all v5.8.4 Chromium regressions.')
-parser.add_argument('--only', choices=['desktop-top', 'desktop-bottom', 'mobile-top', 'mobile-bottom', 'typing', 'all'], default='desktop-bottom')
+def structure_recognition_test(playwright) -> dict:
+    browser = playwright.chromium.launch(**launch_options())
+    page = browser.new_page(viewport={'width': 1100, 'height': 820})
+    errors: list[str] = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.on('console', lambda message: errors.append(message.text) if message.type == 'error' else None)
+    html = strip_engine_script(STRUCTURE_FIXTURE)
+    page.set_content(html, wait_until='load')
+    page.add_script_tag(content=ENGINE)
+    page.wait_for_function('!!window.EveristeNoirSwarm', timeout=10000)
+    page.wait_for_function('EveristeNoirSwarm.metrics.livePageExposed === true', timeout=20000)
+    result = page.evaluate('''() => {
+      const tasks = EveristeNoirSwarm.taskStates.filter(t => t.kind === 'text');
+      return tasks.map(t => ({
+        mode: t.mode,
+        fontSize: t.visual?.fontSize,
+        heading: !!t.visual?.heading,
+        confidence: t.visual?.headingConfidence || 0,
+        signals: t.visual?.headingSignals || [],
+        state: t.state,
+      }));
+    }''')
+    assert len(result) >= 3, result
+    semantic = [t for t in result if 'semantic-heading' in t['signals']]
+    named = [t for t in result if 'heading-identity' in t['signals']]
+    paragraph = [t for t in result if t['fontSize'] <= 18.1 and not t['heading']]
+    assert semantic, result
+    assert named, result
+    assert paragraph, result
+    assert all(t['confidence'] >= .78 for t in semantic + named), result
+    assert not errors, errors
+    page.close()
+    browser.close()
+    return {'textTaskCount': len(result), 'semanticHeadings': len(semantic), 'namedStructureHeadings': len(named), 'ordinaryParagraphs': len(paragraph), 'tasks': result, 'errors': errors}
+
+
+parser = argparse.ArgumentParser(description='Run one or all v5.8.6 Chromium regressions.')
+parser.add_argument('--only', choices=['desktop-top', 'desktop-bottom', 'mobile-top', 'mobile-bottom', 'typing', 'structure', 'all'], default='desktop-bottom')
 args = parser.parse_args()
 
 with sync_playwright() as playwright:
@@ -211,7 +255,8 @@ with sync_playwright() as playwright:
       'desktopBottomFirst': lambda: viewport_test(playwright, 1280, 800, 'bottom'),
       'mobileTopFirst': lambda: viewport_test(playwright, 390, 844, 'top'),
       'mobileBottomFirst': lambda: viewport_test(playwright, 390, 844, 'bottom'),
-      'wordLikeTyping': lambda: typing_test(playwright)
+      'wordLikeTyping': lambda: typing_test(playwright),
+      'structureRecognition': lambda: structure_recognition_test(playwright)
     }
     selected = {
       'desktop-top': ['desktopTopFirst'],
@@ -219,9 +264,10 @@ with sync_playwright() as playwright:
       'mobile-top': ['mobileTopFirst'],
       'mobile-bottom': ['mobileBottomFirst'],
       'typing': ['wordLikeTyping'],
+      'structure': ['structureRecognition'],
       'all': list(cases)
     }[args.only]
-    report = {'engine': '5.8.4'}
+    report = {'engine': '5.8.6'}
     for name in selected:
       print(f'Running {name}…', flush=True)
       report[name] = cases[name]()

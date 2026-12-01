@@ -686,3 +686,81 @@ The combined `--only all` runner can time out while repeatedly starting Chromium
 - Safari-UA path is executed in Chromium, not a native WebKit runtime. Actual Safari/macOS/iOS confirmation remains required.
 
 No new Markdown file was created; this entry was appended to the existing changelog.
+
+
+---
+
+## v6.0.12 — Exact offscreen resume, stable WebKit glyph anchors and dustless agents
+
+### Fixed
+- Replaced discard/recreate behavior for an active task leaving the visible viewport with an explicit suspend/resume lifecycle. The engine snapshots the exact normalized task progress, source-visible text count, typing frontier and caret frontier; progress is frozen while offscreen and resumes from the saved state when the task re-enters the viewport.
+- Preserve the existing WebKit glyph mirror, glyph DOM node identities and immutable source Range anchors across suspension. A hidden task keeps its glyph layer mounted but invisible; returning to the viewport reuses it instead of remeasuring/rebuilding glyph spans at a scrolled viewport position.
+- Apply the same exact-progress preservation to non-text frame/media tasks.
+- Normalize task signatures against immutable authored typography snapshots when the engine itself temporarily changes text family/weight/style/color or when those edits naturally reflow ancestor Grid tracks. Real text, child, media and author-attribute mutations remain observable.
+- Stop treating the document body as a nested scroll ancestor merely because it declares `overflow-x: hidden`; only actual overflowing element scrollers are tracked as nested scrollers. Document scroll reprojects cached document-space anchors by scroll offset.
+- Removed secondary dust/satellite particles, detached motes, trails, inter-particle links, ambient orbit particles and finish sparks. Primary agent dots, restrained local glow and compact active-tool reticles remain.
+
+### Added diagnostics
+- Events: `everiste:swarm:tasksuspend` and `everiste:swarm:taskresume`.
+- Metrics: `suspendedTaskCount`, `taskSuspendCount`, `taskResumeCount`, `dustParticleCount` (always zero).
+- Per task: `suspendedProgress`, `suspendedSourceVisibleCount`, `suspendedTypingFrontier`, `resumeFromProgress`, `resumeFromVisibleCount`, `suspendCount`, `resumeCount`, `wasSuspended` and `typingMirrorRetained`.
+
+### Preserved
+- The original website remains the source of truth. No page clone, text tree clone, canvas page-text paint, page snapshot, root morph or reload handoff.
+- Site-default white/400/normal typing, measured caret, visible authored-run selection, font/bold/italic/color commit and hyperlink stages.
+- WebKit DOM-glyph fallback and selection rectangles; Blink/Chromium CSS Custom Highlight path; desktop Gecko path.
+- Visible-viewport-only scheduling, long-page discovery, ruler, copy tool, source clip/mask composition and dynamic DOM lifecycle.
+
+### Validation
+- `node --check js/everisteNoir-engine.js` — PASS.
+- `node tests/engine-invariants.test.cjs` — PASS (16 invariant groups).
+- `python -m py_compile tests/run-playwright-regressions.py` — PASS.
+- 18 isolated Chromium regression scenarios — PASS: source DOM, source element/media, typing, typography, copy/paste, desktop top/bottom, mobile top/bottom, Structure, ruler, dynamic lifecycle, Safari-UA typing, Safari-UA production shell, Blink suspend/resume, Gecko-UA suspend/resume, WebKit-UA suspend/resume and frame suspend/resume.
+- Two repeated offscreen cycles preserve text progress/frontier; WebKit uses the same glyph node after return with measured position drift 0 px. Frame task suspension preserves progress 0.209 and resumes from 0.209. Dynamic lifecycle confirms 8 primary agents still move (max sampled displacement 6.44 px over 700 ms) with `ambientMoteCount=0` and `motes=[]`.
+- Desktop/mobile initial completed-task retention: 17/17, 23/23, 19/19 and 29/29. Fixture average frame samples were 0.97–1.20 ms across these four viewport runs; these are local measurements, not performance guarantees.
+- Safari and Gecko paths are user-agent routing simulations inside Chromium, not native Safari or Firefox engine tests. Actual Safari/macOS/iOS validation remains necessary; the package is not committed/deployed to GitHub.
+
+No new Markdown documentation file was created. The existing project documents were updated in place.
+
+
+### Midpoint task continuation and crisp agent cores
+
+- Raised text and frame suspend/resume regression checkpoints to at least 47% normalized task progress, matching the real-world case where an agent has already completed about half its work before the visitor scrolls away.
+- Verify exact frozen `progress`, `sourceVisibleCount`, typing/caret frontier and saved resume values; repeat the offscreen cycle twice. WebKit must preserve the same glyph node and return it at the original source anchor with no measurable drift; Blink/Gecko retain the source Range/caret frontier and continue without replaying earlier text.
+- Removed diffuse radial glow sprites and their per-color canvas cache. Agents now render as crisp point cores; compact tool reticles remain only during actual selection/measurement/alignment/copy work.
+- Preserved the v6 source-DOM invariant: no page snapshot, clone tree, canvas page-content paint, root fade/morph, source text replacement or offscreen pre-build. Site-default typing and later selection/font/bold/italic/hyperlink edits remain intact.
+- Updated the existing test report and existing project/engine/readme documents in place; no new Markdown document is introduced.
+
+
+---
+
+## v6.0.13 — Compositor-based WebKit scroll projection
+
+### Fixed
+- Removed per-glyph viewport-coordinate rewrites during ordinary document scrolling. The WebKit glyph mirror now keeps immutable document-space positions and projects the complete wrapper with one `translate3d()` update.
+- Keep new glyphs and the caret in the same base-scroll coordinate system as already-rendered glyphs. This prevents a glyph created mid-scroll from receiving the scroll offset twice.
+- Retain per-Range geometry updates only for genuinely dynamic anchors such as sticky elements or nested scrolling containers; normal window scrolling no longer forces hundreds of individual `left`/`top` writes.
+- Preserve the exact suspended progress, visible grapheme count, glyph node identity and caret frontier across repeated scroll-away/return cycles.
+
+### Performance and diagnostics
+- Each typing mirror records `scrollProjectionMode`: `document-wrapper-transform` or `dynamic-range`.
+- The document-scroll path updates one wrapper transform instead of repositioning every glyph. The original source Range coordinates remain the single geometry authority.
+- No extra dust, particles, glow sprites or page-content canvas rendering were introduced. The crisp-dot agent policy remains unchanged.
+
+### Preserved
+- All v6 source-DOM, typography, editor, copy-tool, ruler, viewport-first, dynamic-content and exact suspend/resume invariants.
+- The five existing Markdown documents are updated in place; no new documentation files are added.
+
+### Validation
+- `node --check js/everisteNoir-engine.js` — PASS.
+- `node tests/engine-invariants.test.cjs` — PASS (18 invariant checks).
+- `python -m py_compile tests/run-playwright-regressions.py` — PASS.
+- 18 isolated Chromium scenarios — PASS: source DOM, source elements/media, typing, typography, copy/paste, desktop top/bottom, mobile top/bottom, Structure, ruler, dynamic lifecycle, Safari-UA typing, Safari-UA production shell, Blink suspend/resume, Gecko-UA suspend/resume, WebKit-UA suspend/resume and frame suspend/resume.
+- The WebKit-UA fixture performs a 48 px in-view document scroll using a single `translate3d()` wrapper projection. It then suspends twice near the midpoint; the same glyph node is retained and measured drift is 0 px after both returns.
+- Text tasks suspend around 47–49% with exact `progress` and `sourceVisibleCount` frozen offscreen, then resume from the saved values. The frame fixture suspends at 0.473 and resumes from 0.473 before advancing.
+- Desktop/mobile completed-task retention: 17/17, 23/23, 19/19 and 29/29. Average local frame samples were 1.03/1.31 ms desktop and 1.21/1.01 ms mobile; these are fixture measurements, not cross-device guarantees.
+- Agent diagnostics report `dustParticleCount=0`, `ambientMoteCount=0`, `motes=[]` and `diffuseGlowCount=0`; the 8 primary dots still move in ambient mode.
+- Blink, Gecko and WebKit route tests use user-agent branches inside Chromium. Native Safari/WebKit and Firefox binaries were not available for this run; actual Safari acceptance remains a user-side check.
+- The batch runner can produce environment-level EPIPE/timeouts when compositor-heavy cases share a process. All 18 scenarios passed in independent processes.
+
+No new Markdown file was created; only the five existing project documents were updated. The package has not been committed or deployed to GitHub.

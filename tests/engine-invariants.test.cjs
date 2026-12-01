@@ -6,8 +6,8 @@ const source = fs.readFileSync(path.join(root, 'js', 'everisteNoir-engine.js'), 
 const index = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const runner = fs.readFileSync(path.join(__dirname, 'run-playwright-regressions.py'), 'utf8');
 
-assert.match(source, /version: '6\.0\.10'/);
-assert.match(source, /get version\(\) \{ return '6\.0\.10'; \}/);
+assert.match(source, /version: '6\.0\.13'/);
+assert.match(source, /get version\(\) \{ return '6\.0\.13'; \}/);
 assert.match(source, /const SOURCE_DOM_MODE = true/);
 assert.match(source, /buildPolicy: 'visible-viewport-only'/);
 assert.match(source, /function ensureSourceTaskRule\(task, mode = 'clip-path'\)/);
@@ -103,7 +103,7 @@ const hyperlinkStart = source.indexOf('function drawHyperlinkAction(');
 const hyperlinkEnd = source.indexOf('function collectHyperlinkTargets(', hyperlinkStart);
 assert.doesNotMatch(source.slice(hyperlinkStart, hyperlinkEnd), /getBoundingClientRect/);
 
-assert.match(index, /version: '6\.0\.10'/);
+assert.match(index, /version: '6\.0\.13'/);
 assert.match(index, /classList\.add\('swarm-dom-boot'\)/);
 assert.match(index, /swarm-dom-boot \.site-shell > \*/);
 assert.doesNotMatch(index, /classList\.add\('swarm-building'\)/);
@@ -120,7 +120,7 @@ assert.match(runner, /metricsRulerMode/);
 assert.match(runner, /clippedTask/);
 assert.match(runner, /sourceMaskMode.*mask-image/);
 
-console.log('PASS v6.0.10 is a source-DOM-native renderer, not a canvas page replica');
+console.log('PASS v6.0.13 is a source-DOM-native renderer, not a canvas page replica');
 console.log('PASS repeated sibling frames use a measured, canvas-only copy-tool gesture and reveal the original target in place');
 console.log('PASS authored clip-path is composed with a separate mask-image reveal without replacing the source clip');
 console.log('PASS viewport-edge ruler anchors are cached outside the frame loop');
@@ -132,6 +132,10 @@ console.log('PASS viewport-first dependency scheduling and restored-scroll handl
 console.log('PASS on-demand edge ruler and batched stylesheet compaction');
 console.log('PASS source layout is never font-fit reflowed');
 console.log('PASS no reduced-motion preference handling');
+assert.doesNotMatch(source, /function getGlowSprite\(|function drawGlow\(|glowSpriteCache|GLOW_INTENSITY/);
+assert.match(source, /agentVisual: 'crisp-dots'/);
+assert.match(source, /diffuseGlowCount: 0/);
+console.log('PASS agents use crisp point cores with no diffuse glow sprites, dust, satellites or trails');
 
 assert.match(source, /typingFontFamily: 'site-default'/);
 assert.match(source, /function resolveTypingFontFamily\(/);
@@ -160,10 +164,61 @@ assert.match(source, /position: 'absolute', display: 'inline-block'/);
 assert.match(runner, /safari-typing/);
 console.log('PASS WebKit uses source-anchored DOM glyph fallback when Custom Highlight may fail to paint');
 console.log('PASS UA routing includes iOS WebKit browsers and leaves Blink/desktop Gecko on their existing path');
-console.log('PASS v6.0.10 types in the site default font, then selects and applies authored font/bold/italic styles on the original DOM');
+console.log('PASS v6.0.13 types in the site default font, then selects and applies authored font/bold/italic styles on the original DOM');
 
 assert.match(source, /if \(d > 2\.5 && !SOURCE_DOM_MODE/);
 assert.match(source, /SOURCE_DOM_MODE \? '' : cs\.gridTemplateRows/);
 assert.match(source, /SOURCE_DOM_MODE \? '' : r\.width\.toFixed\(1\)/);
 assert.match(source, /task\.sourceTypographyCommitted = true/);
-console.log('PASS v6.0.10 measures DOM reflow without restarting completed layers after authored typography commits');
+
+
+// Offscreen task suspension is a pause, not a reset. The normalized task
+// progress and the exact text frontier are retained across scroll-band changes.
+const suspendStart = source.indexOf('function releaseDistantAssignments()');
+const suspendEnd = source.indexOf('function steering(', suspendStart);
+const suspendBlock = source.slice(suspendStart, suspendEnd);
+assert.match(suspendBlock, /task\.suspendedProgress = clamp\(task\.progress \|\| 0\)/);
+assert.match(suspendBlock, /task\.suspendedSourceVisibleCount = task\.sourceVisibleCount \|\| 0/);
+assert.match(suspendBlock, /task\.suspendedTypingFrontier = task\.typingFrontier/);
+assert.doesNotMatch(suspendBlock, /destroyTypingMirror\(task\)/);
+assert.match(suspendBlock, /task\.typingMirror\.wrapper\.style\.visibility = 'hidden'/);
+assert.match(suspendBlock, /emitEvent\('tasksuspend'/);
+assert.match(source, /task\.resumeFromProgress = task\.suspendedProgress/);
+assert.match(source, /task\.resumeFromVisibleCount = task\.suspendedSourceVisibleCount/);
+assert.match(source, /emitEvent\('taskresume'/);
+assert.match(source, /resumeFromProgress: task\.resumeFromProgress/);
+assert.match(source, /resumeFromVisibleCount: task\.resumeFromVisibleCount/);
+assert.match(source, /suspendedSourceVisibleCount: task\.suspendedSourceVisibleCount/);
+assert.match(runner, /suspend-resume-webkit/);
+assert.match(runner, /suspend-resume-gecko/);
+assert.match(runner, /glyphDriftPx/);
+
+// Engine-authored typography is neutralized in signatures for text, frame and
+// control tasks; it must never masquerade as author content and reset progress.
+assert.match(source, /const authoredTextStyle = sourceTextOwnerRecords\.get\(el\)\?\.originalStyle/);
+assert.match(source, /const authoredFontFamily = authoredTextStyle\?\.family \|\| cs\.fontFamily/);
+assert.match(source, /const authoredFontSize = authoredTextStyle\?\.fontSize \|\| cs\.fontSize/);
+assert.match(source, /authoredColor, authoredFontFamily, authoredFontSize/);
+assert.match(source, /const authored = sourceTextOwnerRecords\.get\(parent\)\?\.originalStyle/);
+
+// Remove orbiting dust/satellite/trail fields; preserve the main agent point
+// and the small tool reticle used only while working.
+assert.match(source, /satellites: \[\]/);
+assert.match(source, /dustParticleCount: 0/);
+assert.match(source, /ambientMotes = \[\]/);
+assert.match(source, /function drawFinishSparks\(\) \{\s*\/\/ v6\.0\.13 intentionally has no secondary dust\/spark field\./);
+const ambientStart = source.indexOf('function drawAmbientField(');
+const ambientEnd = source.indexOf('function cancelFinish(', ambientStart);
+assert.doesNotMatch(source.slice(ambientStart, ambientEnd), /ambientMotes|handoffMotes|drawGlow|drawMote|drawTrail|drawOrbit/);
+assert.equal((source.slice(ambientStart, ambientEnd).match(/ctx\.arc\(/g) || []).length, 2);
+const workerDrawStart = source.indexOf('function drawWorker(');
+const workerDrawEnd = source.indexOf('function drawGuides(', workerDrawStart);
+assert.doesNotMatch(source.slice(workerDrawStart, workerDrawEnd), /satellite|trail|orbitPhase.*for|history/);
+assert.match(source, /No satellites, dust, inter-particle/);
+
+console.log('PASS v6.0.13 measures DOM reflow without restarting completed layers after authored typography commits');
+
+assert.match(source, /scrollProjectionMode: \(task\.sticky \|\| task\.scrollAncestors\?\.length\)/);
+assert.match(source, /const dx = mirror\.baseScrollX - scrollX/);
+assert.match(source, /document-wrapper-transform/);
+console.log('PASS WebKit document scrolling uses one compositor transform over immutable glyph coordinates');

@@ -1,8 +1,8 @@
 # EveristeNoir Swarm Engine — ENGINE NOTES
 
-**Selected runtime:** `v6.0.10` · **Architecture:** source-DOM-native in-place reveal · **Implementation:** standalone browser JavaScript
+**Selected runtime:** `v6.0.13` · **Architecture:** source-DOM-native in-place reveal · **Implementation:** standalone browser JavaScript
 
-The v6.0.10 release adds visible source-Range selection chrome to the v6.0.9 WebKit-specific, source-Range-anchored DOM-glyph fallback for browsers where CSS Custom Highlight exposes ranges but fails to paint some text structures. Chromium/Blink and desktop Firefox/Gecko retain the existing CSS Highlight path. Both paths preserve the site-default font typing → visible selection → authored font/bold/italic sequence, original text nodes and hyperlink stages. It preserves v6.0.8 root-default typography/hyperlink diagnostics, v6.0.7 geometry retention, v6.0.5 repeated-frame copy gestures and v6.0.4 ruler/clip/mask behavior. The historical v3–v5 subsystem notes are retained after this current architecture section. They are not instructions to re-enable the previous clone/canvas renderer.
+The v6.0.13 release removes secondary dust/satellite/trail particles and adds exact offscreen suspend/resume while retaining WebKit source-anchored glyph nodes. It builds on the v6.0.10 visible source-Range selection chrome and the v6.0.9 WebKit-specific, source-Range-anchored DOM-glyph fallback for browsers where CSS Custom Highlight exposes ranges but fails to paint some text structures. Chromium/Blink and desktop Firefox/Gecko retain the existing CSS Highlight path. Both paths preserve the site-default font typing → visible selection → authored font/bold/italic sequence, original text nodes and hyperlink stages. It preserves v6.0.8 root-default typography/hyperlink diagnostics, v6.0.7 geometry retention, v6.0.5 repeated-frame copy gestures and v6.0.4 ruler/clip/mask behavior. The historical v3–v5 subsystem notes are retained after this current architecture section. They are not instructions to re-enable the previous clone/canvas renderer.
 
 ## 1. The original website is the renderer
 
@@ -32,17 +32,17 @@ The caret uses cached grapheme rectangles. It does not call `Range.getBoundingCl
 
 ## 4. Canvas boundary
 
-In `SOURCE_DOM_MODE`, the canvas is an effects/tool surface only. It may paint luminous agent dots, restrained glow, trails, ambient particles, temporary tool/selection rings, edge rulers and compact source-task marks. It must never paint the page's background, cards, borders, controls, images or text. The native `renderBlueprint()` branch updates source masks and text Ranges and returns before the legacy canvas content painters.
+In `SOURCE_DOM_MODE`, the canvas is an effects/tool surface only. It may paint crisp primary agent dots with compact color/white cores, temporary tool/selection rings, edge rulers and compact source-task marks. It does not paint diffuse halos or generate secondary dust, satellites, ambient motes, trails, inter-particle links or orbit particles. It must never paint the page's background, cards, borders, controls, images or text. The native `renderBlueprint()` branch updates source masks and text Ranges and returns before the legacy canvas content painters.
 
 Required diagnostics remain: `renderMode: 'source-dom-in-place'`, `sourceDomMode: true`, `copyRenderCount: 0`, `sourceCanvasContentPaintCount: 0`, `finishSnapshotValid: false` and `morphTransitionCount: 0`. Object identity checks (root, heading, text node, media node) are stronger evidence than counters.
 
 ## 5. Viewport-first task frontier
 
-The blueprint may index the page, but task work is released only when it is in the restored visible viewport or its small configured margin and its dependencies are ready. Priority is current visible work, then nearby work in the scroll direction, then other eligible near-frontier work by worker distance. Offscreen unfinished layers remain masked/pending until they enter view; completed IDs persist on scroll away/back. The engine never jumps the visitor to the top.
+The blueprint may index the page, but task work is released only when it is in the restored visible viewport or its small configured margin and its dependencies are ready. Priority is current visible work, then nearby work in the scroll direction, then other eligible near-frontier work by worker distance. Offscreen unfinished tasks are suspended at an exact normalized progress/frontier, remain masked and freeze until visible again. The same task then resumes from that saved progress without resetting. Completed IDs remain complete on scroll away/back. The engine never jumps the visitor to the top.
 
 ## 6. Agents, orchestration and swarm movement
 
-Agents are luminous particles with a colored core, white center, restrained halo and short trail. They are not arrow cursors. Task choreography is a state sequence (travel, click/select, wait, type, path/edge reveal, measure, align, link apply and duplicate/paste). Travel uses eased curved approach; flock separation, velocity alignment, cohesion and pointer avoidance remain active without preventing the target agent from arriving.
+Agents are compact crisp point dots with a small colored core and white center. No diffuse glow/halo, secondary dust, satellite, trail or orbit particles are created. They are not arrow cursors. Task choreography is a state sequence (travel, click/select, wait, type, path/edge reveal, measure, align, link apply and duplicate/paste). Travel uses eased curved approach; flock separation, velocity alignment, cohesion and pointer avoidance remain active without preventing the target agent from arriving.
 
 The supplied `swarm-site` archive was inspected as a compiled production bundle. Useful ideas were viewport-frontier scheduling, dependency-gated availability, task-level action generators, queue/scroll-aware worker growth, spawn/retire cooldown, flock steering and guide lifecycle. The implementation borrows those architectural patterns without copying its compiled source or artwork.
 
@@ -77,7 +77,7 @@ The ruler is a temporary measuring instrument, not a permanent grid and not a se
 
 Do not force synchronous layout from render code. Source element boxes, grapheme rectangles, caret position, text-selection boxes, hyperlink hit areas and ruler anchors are captured during scan/geometry invalidation. Scrolling only translates cached document-space points into viewport coordinates.
 
-Reuse worker/editor/team-coordination scratch collections. Iterate bounded trail/guide registries directly. Avoid per-frame `filter().sort().slice()` chains and new arrays/maps. Do not improve frame cost by dropping geometry, omitting dependencies, reducing source typography or revealing unseen content early.
+Reuse worker/editor/team-coordination scratch collections. Iterate bounded guide registries directly. Avoid per-frame `filter().sort().slice()` chains and new arrays/maps. Do not improve frame cost by dropping geometry, omitting dependencies, reducing source typography or revealing unseen content early.
 
 
 ## 10. Native typography editor pass (v6.0.6)
@@ -131,20 +131,20 @@ New diagnostics: `metrics.copyToolPaintCount`, `metrics.duplicateFrameCount`, an
 - Render/handoff: `metrics.renderMode`, `sourceDomMode`, `copyRenderCount`, `sourceCanvasContentPaintCount`, `finishSnapshotValid`, `morphTransitionCount`, `handoffMode`.
 - Performance: `averageFrameMs`, `lastFrameCostMs`, `geometryMeasureCount`, `initialViewportBuildDurationMs`, `refreshCount`.
 - Ruler: `rulerMode`, `rulerVisible`, `rulerProgress`, `rulerGeometry`, `rulerShellMeasureCount` (always zero in v6.0.7 and later).
-- Tasks: `taskStates[].elementId`, `sourceMaskMode`, `duplicateMasterElementId`, `duplicateIndex`, `copyToolStage`, `copyToolProgress`, `linkReview.stage`, `linkReview.progress`, `linkReview.committed`, `sourceLayoutCaptured`, `sourceAnchorCount`, `typingAnchorErrorPx`, `typingFontSizeLocked`, `typingFrontier`, `caretFrontier`, `hyperlinkCount`, `formatRuns` and `deps`.
+- Tasks: `taskStates[].elementId`, `sourceMaskMode`, `suspendedProgress`, `suspendedSourceVisibleCount`, `resumeFromProgress`, `resumeFromVisibleCount`, `suspendCount`, `resumeCount`, `wasSuspended`, `typingMirrorRetained`, `duplicateMasterElementId`, `duplicateIndex`, `copyToolStage`, `copyToolProgress`, `linkReview.stage`, `linkReview.progress`, `linkReview.committed`, `sourceLayoutCaptured`, `sourceAnchorCount`, `typingAnchorErrorPx`, `typingFontSizeLocked`, `typingFrontier`, `caretFrontier`, `hyperlinkCount`, `formatRuns` and `deps`.
 
 ## 19. Dynamic DOM and API lifecycle (v6.0.8)
 
 The dynamic-lifecycle fixture covers the complete post-build runtime, not only the initial reveal:
 
-- Build all content in the initial viewport and enter `ambient` with the overlay still connected. Ambient agents/motes continue moving when the visitor is not scrolling.
+- Build all content in the initial viewport and enter `ambient` with the overlay still connected. Ambient primary agents continue moving when the visitor is not scrolling; no dust/motes are emitted.
 - Insert a new semantic section into the original content root. MutationObserver/index discovery increments `refreshCount` once, adds the new frame/text tasks, and reactivates the renderer without reloading the page.
 - Reveal the original inserted section and text nodes, then settle back to `ambient`. Existing root/header/text node identities and original link destinations remain unchanged.
 - `pause()` changes state to `paused` and cancels the animation frame; the frame counter remains stable while paused.
 - `resume()` restarts the frame loop and returns the completed page to ambient motion.
 - `destroy()` disconnects observers, removes the overlay and engine-owned style/visibility state, and restores visible source DOM without replacing original nodes or rewriting links.
 
-The regression asserts `copyRenderCount === 0`, `sourceCanvasContentPaintCount === 0`, and `morphTransitionCount === 0` through dynamic discovery and the second ambient handoff. The fixture keeps its initial tasks in view because the scheduler intentionally does not complete offscreen pending work until the visitor reaches that viewport band; four separate viewport-first scenarios cover top/bottom entry on desktop/mobile.
+The regression asserts `ambientMoteCount === 0`, `motes.length === 0`, and moving primary agent dots, as well as `copyRenderCount === 0`, `sourceCanvasContentPaintCount === 0`, and `morphTransitionCount === 0` through dynamic discovery and the second ambient handoff. The fixture keeps its initial tasks in view because the scheduler intentionally does not complete offscreen pending work until the visitor reaches that viewport band; four separate viewport-first scenarios cover top/bottom entry on desktop/mobile.
 
 ## 15. Compatibility boundaries
 
@@ -171,13 +171,36 @@ python tests/run-playwright-regressions.py --only structure
 python tests/run-playwright-regressions.py --only ruler
 python tests/run-playwright-regressions.py --only dynamic-lifecycle
 python tests/run-playwright-regressions.py --only safari-typing
+python tests/run-playwright-regressions.py --only safari-site
+python tests/run-playwright-regressions.py --only suspend-resume
+python tests/run-playwright-regressions.py --only suspend-resume-gecko
+python tests/run-playwright-regressions.py --only suspend-resume-webkit
+python tests/run-playwright-regressions.py --only suspend-resume-frame
 ```
 
 Each Chromium scenario should run in its own process. Fixture passes are not a substitute for testing on the live target branch.
 
 ## 17. Repository and deployment status
 
-This v6.0.10 package was built locally from the source available in this session and the supplied `swarm-site` reference archive. The user's GitHub `draft` branch could not be fetched or modified here. The package has not been committed or deployed to GitHub Pages.
+This v6.0.13 package was built locally from the source available in this session and the supplied `swarm-site` reference archive. The user's GitHub `draft` branch could not be fetched or modified here. The package has not been committed or deployed to GitHub Pages.
+
+## 21. Exact offscreen suspend/resume and source-anchor retention (v6.0.13)
+
+The viewport scheduler is a suspend/resume scheduler, not a discard/recreate queue. When an active task leaves the build viewport, `releaseDistantAssignments()` records the task's exact normalized `progress`, `sourceVisibleCount`, `typingFrontier`, `caretFrontier`, suspension timestamp and suspend count. It masks the unfinished source, releases the worker, freezes the task in `pending`, and emits `everiste:swarm:tasksuspend`. The task does not advance while outside the active viewport.
+
+The task's typing mirror is not destroyed. In the WebKit glyph path, its existing DOM glyph spans, caret state and source-Range anchors remain allocated in the overlay but hidden. When the page returns to the task, `assignTasks()` restores the saved progress before the next render tick, records `resumeFromProgress`/`resumeFromVisibleCount`, increments `resumeCount` and emits `everiste:swarm:taskresume`. The same existing glyph objects are made visible again. The text frontier then advances from the saved boundary. No source text is deleted/retyped, no Range is remeasured from the scrolled viewport, and no page layout is cloned. This same state-preservation mechanism applies to frames/media/other assigned tasks.
+
+Engine-authored typography may legitimately change computed font weight, family, color, style and upstream Grid tracks during the editor sequence. `taskSignature()` therefore uses immutable source-style snapshots from `sourceTextOwnerRecords`/`textColorOriginals` for the affected text owner and frame/control signatures. It still tracks real source text, child, media, relevant attributes and author style changes. `measureTasks()` may refresh geometry without treating a typography-only layout delta as a new task identity.
+
+The document body is not treated as a nested scroll container merely because `overflow-x: hidden` is set. `scrollAncestorsOf()` records only actual element scrollers whose scroll dimensions exceed their client dimensions. Document scroll therefore reprojects immutable document-space Range rectangles by the scroll offset; actual nested element scrollers continue to receive their own offsets. This avoids WebKit glyphs being remeasured against a moving viewport during ordinary page scroll.
+
+Diagnostics: `metrics.suspendedTaskCount`, `taskSuspendCount`, `taskResumeCount`, `dustParticleCount`; `taskStates[].suspendedProgress`, `suspendedSourceVisibleCount`, `suspendedTypingFrontier`, `resumeFromProgress`, `resumeFromVisibleCount`, `suspendCount`, `resumeCount`, `wasSuspended` and `typingMirrorRetained`. Events: `everiste:swarm:tasksuspend` and `everiste:swarm:taskresume`.
+
+## 22. Dustless agent rendering (v6.0.13)
+
+`worker.satellites`, `ambientMotes`, `handoffMotes`, detached sparks, particle history trails and ambient mote links are no longer generated or drawn. `drawAmbientField()` paints only the primary clustered agent cores. Active agents retain a very restrained local core glow and a compact role-specific reticle while working (for example, selection/measurement around a text task); this is tool feedback, not an ambient dust cloud. `metrics.dustParticleCount === 0`, `ambientMoteCount === 0`, and `motes` is an empty array.
+
+The current regression suite exercises exact text and frame suspension/resumption, two repeated offscreen cycles, frozen progress while hidden, WebKit glyph object identity/0 px position drift, and ambient motion with zero motes. The Safari/WebKit UA fixtures still execute in Chromium; a native Safari run on the user's actual WebKit version remains required for final platform acceptance.
 
 # Historical Architecture Appendix
 
@@ -677,3 +700,19 @@ The marker attribute is intentionally excluded from content-significant mutation
 - `sourceFormatSelectionPaintCount` records the per-frame total; each task exposes its own count in `taskStates[]`. Counts reset before painting and for tasks without an active selection, preventing stale diagnostic or visual state after commit.
 - The dedicated Safari-UA fixture waits for a selected format run and requires a positive paint count before capturing `previews/safari-glyph-format-selection.png`. The current isolated Chromium simulation records 9 painted rectangles for the visible selected run.
 - A Safari user-agent only chooses the WebKit path; the environment does not have a native WebKit runtime. Actual Safari/iOS verification remains a release acceptance step.
+
+
+## 23. Midpoint resume and crisp-dot agent field (v6.0.12)
+
+The suspend/resume fixture now waits for a measured text task to cross 47% normalized progress before scrolling it out of view; the frame fixture uses the same midpoint threshold. The assertion captures exact `progress`, `sourceVisibleCount`, `typingFrontier`, and `caretFrontier`, then checks they remain unchanged while suspended. On return, `resumeFromProgress` and `resumeFromVisibleCount` must match the captured values before the task advances. WebKit additionally retains the identical glyph node and its exact source-anchored rectangle across two repeated offscreen visits; Blink/Gecko retain their CSS Highlight ranges and source caret frontier.
+
+Diffuse glow sprite generation and compositing have been removed from the agent render path. The canvas no longer allocates per-color radial glow sprites or draws blurred halos around each point. Only small crisp primary dots and a tiny white core are painted. Temporary compact reticles remain around an active agent only while a concrete edit/tool gesture is underway. Secondary dust/satellites/motes/trails/links remain absent.
+
+
+## 24. Document-scroll compositor projection (v6.0.13)
+
+For ordinary window scrolling, WebKit source-anchored glyphs are stored in the coordinate system captured when the typing mirror is created. The wrapper is a viewport overlay and receives one `translate3d(baseScroll - currentScroll)` projection. Individual glyphs and the caret remain at their original local coordinates. This makes document scrolling independent of animation-frame timing and avoids per-glyph layout writes that can produce visible jitter on WebKit.
+
+Sticky elements and elements inside actual nested scroll containers keep the `dynamic-range` path: their live Range rectangles genuinely change with the nested scroll/positioning context, so the engine updates only those task anchors from measured source geometry. The `scrollProjectionMode` diagnostic makes the selected strategy visible in `taskStates`.
+
+When new graphemes appear after a scroll, `sourceAnchorRect()` subtracts the mirror's captured base scroll rather than the current scroll. The new glyph is therefore positioned in the same immutable local coordinate system as all prior glyphs and receives the wrapper transform exactly once. The inline task caret uses that same anchor helper.

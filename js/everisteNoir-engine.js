@@ -1,5 +1,5 @@
 /*
- * EVERISTENOIR — DOM-native in-place swarm builder (v6.0.10)
+ * EVERISTENOIR — DOM-native in-place swarm builder (v6.0.13)
  *
  * Original implementation based on public descriptions and observed behavior
  * of self-building-page projects. No source code, cursor artwork, or assets are
@@ -43,7 +43,7 @@
     showAgentLabels: false,
     showTaskLabels: false,
     continuousIdle: true,
-    version: '6.0.10',
+    version: '6.0.13',
     // Follow the configured website content root's computed face unless explicitly overridden.
     typingFontFamily: 'site-default',
     typingSpeed: 2.5,
@@ -56,7 +56,7 @@
     buildViewportMargin: 0.035
   }, window.EveristeNoirSwarmConfig || {});
 
-  // v6.0.10 is intentionally DOM-native: never paint a second copy of page content.
+  // v6.0.13 is intentionally DOM-native: never paint a second copy of page content.
   const SOURCE_DOM_MODE = true;
   const SOURCE_TEXT_HIGHLIGHT_SUPPORTED = typeof window.Highlight === 'function'
     && !!window.CSS?.highlights && typeof window.CSS.highlights.set === 'function';
@@ -254,11 +254,12 @@
       sourceTextStyleSheet = sourceTextStyleElement.sheet;
     }
     if (!sourceTextStyleSheet) return null;
-    const computed = sourceStyle || getComputedStyle(owner);
-    const color = computed.color || 'currentColor';
-    const fill = computed.textFillColor || computed.webkitTextFillColor || color;
-    const decoration = computed.textDecorationColor || color;
-    const shadow = computed.textShadow || 'none';
+    const liveComputed = getComputedStyle(owner);
+    const computed = sourceStyle || liveComputed;
+    const color = computed.color || liveComputed.color || 'currentColor';
+    const fill = computed.textFillColor || computed.webkitTextFillColor || liveComputed.webkitTextFillColor || color;
+    const decoration = computed.textDecorationColor || liveComputed.textDecorationColor || color;
+    const shadow = computed.textShadow || liveComputed.textShadow || 'none';
     const id = String(++sourceTextOwnerRuleId);
     const ownerSelector = `[data-everiste-source-text-owner-id="${id}"]`;
     const highlightSelector = `${ownerSelector}::highlight(everisteNoirSourceTyping)`;
@@ -274,17 +275,36 @@
       } catch (_) { highlightRule = null; }
     }
     const originalStyle = {
-      family: computed.family || computed.fontFamily || getComputedStyle(owner).fontFamily,
-      weight: computed.weight || computed.fontWeight || getComputedStyle(owner).fontWeight,
-      fontStyle: computed.fontStyle || getComputedStyle(owner).fontStyle,
-      fontVariant: computed.fontVariant || 'normal',
-      fontVariantCaps: computed.fontVariantCaps || 'normal',
-      fontStretch: computed.fontStretch || 'normal',
-      fontKerning: computed.fontKerning || 'auto',
-      fontOpticalSizing: computed.fontOpticalSizing || 'auto',
-      fontVariationSettings: computed.fontVariationSettings || 'normal',
-      fontFeatureSettings: computed.fontFeatureSettings || 'normal',
-      fontSynthesis: computed.fontSynthesis || 'weight style small-caps'
+      family: computed.family || computed.fontFamily || liveComputed.fontFamily,
+      fontSize: computed.fontSize || liveComputed.fontSize,
+      weight: computed.weight || computed.fontWeight || liveComputed.fontWeight,
+      fontStyle: computed.fontStyle || liveComputed.fontStyle,
+      color,
+      textFillColor: fill,
+      textDecoration: computed.textDecoration || computed.textDecorationLine || liveComputed.textDecorationLine,
+      textDecorationColor: decoration,
+      textShadow: shadow,
+      lineHeight: computed.lineHeight || liveComputed.lineHeight,
+      letterSpacing: computed.letterSpacing ?? liveComputed.letterSpacing,
+      wordSpacing: computed.wordSpacing ?? liveComputed.wordSpacing,
+      textTransform: computed.textTransform || liveComputed.textTransform,
+      fontVariant: computed.fontVariant || liveComputed.fontVariant || 'normal',
+      fontVariantCaps: computed.fontVariantCaps || liveComputed.fontVariantCaps || 'normal',
+      fontVariantLigatures: computed.fontVariantLigatures || liveComputed.fontVariantLigatures || 'normal',
+      fontVariantNumeric: computed.fontVariantNumeric || liveComputed.fontVariantNumeric || 'normal',
+      fontStretch: computed.fontStretch || liveComputed.fontStretch || 'normal',
+      fontKerning: computed.fontKerning || liveComputed.fontKerning || 'auto',
+      fontOpticalSizing: computed.fontOpticalSizing || liveComputed.fontOpticalSizing || 'auto',
+      fontVariationSettings: computed.fontVariationSettings || liveComputed.fontVariationSettings || 'normal',
+      fontFeatureSettings: computed.fontFeatureSettings || liveComputed.fontFeatureSettings || 'normal',
+      fontSynthesis: computed.fontSynthesis || liveComputed.fontSynthesis || 'weight style small-caps',
+      textRendering: computed.textRendering || liveComputed.textRendering || 'auto',
+      direction: computed.direction || liveComputed.direction || 'ltr',
+      writingMode: computed.writingMode || liveComputed.writingMode || 'horizontal-tb',
+      textOrientation: computed.textOrientation || liveComputed.textOrientation || 'mixed',
+      textAlign: computed.textAlign || liveComputed.textAlign || 'start',
+      textIndent: computed.textIndent ?? liveComputed.textIndent,
+      unicodeBidi: computed.unicodeBidi || liveComputed.unicodeBidi || 'normal'
     };
     const record = { id, ownerRule, rule: highlightRule, color, fill, decoration, shadow,
       originalStyle, typographyMode: 'typing' };
@@ -898,7 +918,6 @@
   let finishSnapshotValid = false;
   let finishSnapshotCanvas = null;
   let finishSnapshotCtx = null;
-  let glowSpriteCache = new Map();
   let rootVisibilityRule = null;
   let layerVisibilityStyle = null;
   let sourceDomStyleElement = null;
@@ -945,7 +964,6 @@
   let textColorPreservedCount = 0;
   let textColorReviewCount = 0;
   let sharedTextPalette = null;
-  const GLOW_INTENSITY = clamp(config.glowIntensity == null ? .18 : Number(config.glowIntensity), .04, .45);
   const revealDuration = 0; // v6 renders the original DOM in place; no clone handoff exists.
   let ambientMode = false;
   let ambientStartedAt = 0;
@@ -1088,7 +1106,6 @@
     finishSnapshotCanvas = null;
     finishSnapshotCtx = null;
     finishSnapshotValid = false;
-    glowSpriteCache.clear();
   }
 
   function canvasFontMetrics(text, fontPx, style = {}, familyOverride = '') {
@@ -1166,14 +1183,18 @@
   function sourceAnchorRect(task, mirror, index) {
     const part = task.parts?.[index];
     if (!part) return null;
+    const dynamic = !!(task.sticky || task.scrollAncestors?.length);
     const captured = mirror?.anchorRects?.[index];
-    const live = (task.sticky || task.scrollAncestors?.length)
-      ? (part.rect || part.fallbackRect || captured)
-      : captured;
+    const live = dynamic ? (part.rect || part.fallbackRect || captured) : captured;
     if (!live) return null;
+    // Ordinary document scrolling is projected once by the wrapper transform.
+    // Keep every glyph/caret in the same immutable document-space coordinate
+    // system so WebKit never repositions hundreds of individual spans on scroll.
+    const offsetX = dynamic ? scrollX : (mirror?.baseScrollX ?? scrollX);
+    const offsetY = dynamic ? scrollY : (mirror?.baseScrollY ?? scrollY);
     return {
-      x: live.x - scrollX,
-      y: live.y - scrollY,
+      x: live.x - offsetX,
+      y: live.y - offsetY,
       w: Math.max(0, live.w || 0),
       h: Math.max(1, live.h || 1)
     };
@@ -1346,6 +1367,10 @@
     const wrapper = document.createElement('div');
     wrapper.className = 'noir-typing-wrap';
     wrapper.setAttribute('aria-hidden', 'true');
+    Object.assign(wrapper.style, {
+      position: 'absolute', left: '0', top: '0', width: '100%', height: '100%',
+      transform: 'translate3d(0px, 0px, 0px)', transformOrigin: '0 0'
+    });
     wrapper.style.setProperty('--noir-typing-font', SITE_DEFAULT_FONT_FAMILY);
     const maxFont = Math.max(8, ...task.parts.map((part) => Number(part.style?.fontSize) || 16));
     const hierarchy = task.visual?.headingConfidence != null
@@ -1364,6 +1389,9 @@
       wrapper, clone: null, map: new Map(), cloneNodes: [], partsByNode: new Map(), linkPairs: [],
       caret: null, glyphNodes: new Array(task.parts.length).fill(null), glyphEntries: [], glyphEntryByIndex: new Map(),
       anchorRects, sourceAnchored: true, sourceLayoutCapturedAt: now(),
+      baseScrollX: scrollX, baseScrollY: scrollY,
+      scrollProjectionMode: (task.sticky || task.scrollAncestors?.length)
+        ? 'dynamic-range' : 'document-wrapper-transform',
       sourceLayoutBounds: { x: left, y: top, width: right - left, height: bottom - top },
       fontFit: {
         boxWidth: Number((task.docRect?.w || rect.width).toFixed(2)),
@@ -1483,19 +1511,35 @@
 
     // Keep all already-created glyphs pinned to the source scan coordinates.
     // Window and nested-scroll changes only alter their viewport projection.
-    const dynamicAnchors = task.sticky || task.scrollAncestors?.length;
+    const dynamicAnchors = !!(task.sticky || task.scrollAncestors?.length);
     const scrollChanged = mirror.lastScrollX !== scrollX || mirror.lastScrollY !== scrollY;
-    if (dynamicAnchors || scrollChanged || mirror.lastPositionAt === 0 || renderTime - mirror.lastPositionAt > 100) {
-      for (let index = 0; index < mirror.glyphNodes.length; index++) {
-        const node = mirror.glyphNodes[index];
-        if (!node) continue;
-        const entry = mirror.glyphEntryByIndex.get(index);
-        if (entry) positionTypingGlyph(task, mirror, entry);
+    if (dynamicAnchors) {
+      // Sticky/nested-scroll content genuinely changes source geometry in the
+      // viewport, so refresh only those anchors from their measured Range rects.
+      mirror.wrapper.style.transform = 'translate3d(0px, 0px, 0px)';
+      if (scrollChanged || mirror.lastPositionAt === 0 || renderTime - mirror.lastPositionAt > 100) {
+        for (let index = 0; index < mirror.glyphNodes.length; index++) {
+          const node = mirror.glyphNodes[index];
+          if (!node) continue;
+          const entry = mirror.glyphEntryByIndex.get(index);
+          if (entry) positionTypingGlyph(task, mirror, entry);
+        }
+        mirror.lastPositionAt = renderTime;
       }
-      mirror.lastPositionAt = renderTime;
-      mirror.lastScrollX = scrollX;
-      mirror.lastScrollY = scrollY;
+    } else {
+      // A normal window scroll must be a single compositor transform, not N
+      // per-glyph left/top writes. This avoids Safari's one-frame text jitter
+      // when a user scrolls a partially typed paragraph out of view.
+      const dx = mirror.baseScrollX - scrollX;
+      const dy = mirror.baseScrollY - scrollY;
+      const transform = `translate3d(${dx}px, ${dy}px, 0px)`;
+      if (mirror.lastWrapperTransform !== transform) {
+        mirror.wrapper.style.transform = transform;
+        mirror.lastWrapperTransform = transform;
+      }
     }
+    mirror.lastScrollX = scrollX;
+    mirror.lastScrollY = scrollY;
 
     mirror.lastStepIndex = nextStep;
     if (mirror.caret) {
@@ -1767,41 +1811,42 @@
 
   function textStyle(parent) {
     const cs = getComputedStyle(parent);
+    const authored = sourceTextOwnerRecords.get(parent)?.originalStyle || null;
+    const read = (key, cssKey, fallback = '') => authored?.[key] ?? cs[cssKey] ?? fallback;
     const hinted = parent.closest('[data-font-edit]')?.dataset.fontEdit || '';
-    let family = cs.fontFamily || 'Arial, sans-serif';
+    let family = read('family', 'fontFamily', 'Arial, sans-serif');
     if (hinted && FONT_HINTS[hinted]) family = FONT_HINTS[hinted];
+    const fontSize = parseFloat(read('fontSize', 'fontSize', '16px')) || 16;
     return {
-      family,
-      fallback: 'Arial, sans-serif',
-      fontSize: parseFloat(cs.fontSize) || 16,
-      weight: cs.fontWeight || '400',
-      fontStyle: cs.fontStyle || 'normal',
-      color: textColorOriginals.get(parent) || cs.color || palette.ink,
-      textFillColor: cs.webkitTextFillColor || cs.color || palette.ink,
-      textDecorationColor: cs.textDecorationColor || cs.color || palette.ink,
-      lineHeight: parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 16) * 1.2,
-      letterSpacing: parseFloat(cs.letterSpacing) || 0,
-      textTransform: cs.textTransform || 'none',
-      textDecoration: cs.textDecorationLine || 'none',
-      fontVariant: cs.fontVariant || 'normal',
-      fontVariantCaps: cs.fontVariantCaps || 'normal',
-      fontStretch: cs.fontStretch || 'normal',
-      fontKerning: cs.fontKerning || 'auto',
-      fontOpticalSizing: cs.fontOpticalSizing || 'auto',
-      fontVariationSettings: cs.fontVariationSettings || 'normal',
-      fontFeatureSettings: cs.fontFeatureSettings || 'normal',
-      fontVariantLigatures: cs.fontVariantLigatures || 'normal',
-      fontVariantNumeric: cs.fontVariantNumeric || 'normal',
-      fontSynthesis: cs.fontSynthesis || 'weight style small-caps',
-      textRendering: cs.textRendering || 'auto',
-      textShadow: cs.textShadow || 'none',
-      wordSpacing: parseFloat(cs.wordSpacing) || 0,
-      direction: cs.direction || 'ltr',
-      writingMode: cs.writingMode || 'horizontal-tb',
-      textOrientation: cs.textOrientation || 'mixed',
-      textAlign: cs.textAlign || 'start',
-      textIndent: parseFloat(cs.textIndent) || 0,
-      unicodeBidi: cs.unicodeBidi || 'normal'
+      family, fallback: 'Arial, sans-serif', fontSize,
+      weight: read('weight', 'fontWeight', '400'),
+      fontStyle: read('fontStyle', 'fontStyle', 'normal'),
+      color: textColorOriginals.get(parent) || read('color', 'color', palette.ink),
+      textFillColor: read('textFillColor', 'webkitTextFillColor', read('color', 'color', palette.ink)),
+      textDecorationColor: read('textDecorationColor', 'textDecorationColor', read('color', 'color', palette.ink)),
+      lineHeight: parseFloat(read('lineHeight', 'lineHeight', '')) || fontSize * 1.2,
+      letterSpacing: parseFloat(read('letterSpacing', 'letterSpacing', '0px')) || 0,
+      textTransform: read('textTransform', 'textTransform', 'none'),
+      textDecoration: read('textDecoration', 'textDecorationLine', 'none'),
+      fontVariant: read('fontVariant', 'fontVariant', 'normal'),
+      fontVariantCaps: read('fontVariantCaps', 'fontVariantCaps', 'normal'),
+      fontStretch: read('fontStretch', 'fontStretch', 'normal'),
+      fontKerning: read('fontKerning', 'fontKerning', 'auto'),
+      fontOpticalSizing: read('fontOpticalSizing', 'fontOpticalSizing', 'auto'),
+      fontVariationSettings: read('fontVariationSettings', 'fontVariationSettings', 'normal'),
+      fontFeatureSettings: read('fontFeatureSettings', 'fontFeatureSettings', 'normal'),
+      fontVariantLigatures: read('fontVariantLigatures', 'fontVariantLigatures', 'normal'),
+      fontVariantNumeric: read('fontVariantNumeric', 'fontVariantNumeric', 'normal'),
+      fontSynthesis: read('fontSynthesis', 'fontSynthesis', 'weight style small-caps'),
+      textRendering: read('textRendering', 'textRendering', 'auto'),
+      textShadow: read('textShadow', 'textShadow', 'none'),
+      wordSpacing: parseFloat(read('wordSpacing', 'wordSpacing', '0px')) || 0,
+      direction: read('direction', 'direction', 'ltr'),
+      writingMode: read('writingMode', 'writingMode', 'horizontal-tb'),
+      textOrientation: read('textOrientation', 'textOrientation', 'mixed'),
+      textAlign: read('textAlign', 'textAlign', 'start'),
+      textIndent: parseFloat(read('textIndent', 'textIndent', '0px')) || 0,
+      unicodeBidi: read('unicodeBidi', 'unicodeBidi', 'normal')
     };
   }
 
@@ -2134,15 +2179,21 @@
         if (!parent || parent === el || seenParents.has(parent)) continue;
         seenParents.add(parent);
         const c = getComputedStyle(parent);
-        inlineStyles.push(`${c.fontFamily}/${c.fontSize}/${c.fontWeight}/${textColorOriginals.get(parent) || c.color}/${c.fontStyle}/${c.fontStretch}/${c.fontKerning}/${c.letterSpacing}/${c.wordSpacing}/${c.fontVariant}/${c.fontVariantCaps}/${c.fontVariantLigatures}/${c.fontVariantNumeric}/${c.direction}/${c.writingMode}/${c.textOrientation}/${c.textDecorationLine}/${c.textTransform}`);
+        const authored = sourceTextOwnerRecords.get(parent)?.originalStyle || null;
+        const value = (key, cssKey) => authored?.[key] ?? c[cssKey];
+        inlineStyles.push(`${value('family','fontFamily')}/${value('fontSize','fontSize')}/${value('weight','fontWeight')}/${textColorOriginals.get(parent) || authored?.color || c.color}/${value('fontStyle','fontStyle')}/${value('fontStretch','fontStretch')}/${value('fontKerning','fontKerning')}/${value('letterSpacing','letterSpacing')}/${value('wordSpacing','wordSpacing')}/${value('fontVariant','fontVariant')}/${value('fontVariantCaps','fontVariantCaps')}/${value('fontVariantLigatures','fontVariantLigatures')}/${value('fontVariantNumeric','fontVariantNumeric')}/${value('direction','direction')}/${value('writingMode','writingMode')}/${value('textOrientation','textOrientation')}/${value('textDecoration','textDecorationLine')}/${value('textTransform','textTransform')}`);
       }
       return `${s}|${st.family}|${st.fontSize}|${st.weight}|${textColorOriginals.get(el) || st.color}|${st.lineHeight}|${st.letterSpacing}|${st.wordSpacing}|${st.textTransform}|${st.fontStyle}|${st.textDecoration}|${st.fontVariant}|${st.fontVariantCaps}|${st.fontVariantLigatures}|${st.fontVariantNumeric}|${st.fontSynthesis}|${st.fontStretch}|${st.fontKerning}|${st.fontOpticalSizing}|${st.fontVariationSettings}|${st.fontFeatureSettings}|${st.direction}|${st.writingMode}|${st.textOrientation}|${st.textAlign}|${st.textIndent}|${st.unicodeBidi}|${inlineStyles.join(';')}|${buildHint(el)}|${el.getAttribute('data-swarm-text') || ''}`;
     }
     const cs = getComputedStyle(el);
     const r = el.getBoundingClientRect();
+    const authoredTextStyle = sourceTextOwnerRecords.get(el)?.originalStyle || null;
+    const authoredColor = textColorOriginals.get(el) || authoredTextStyle?.color || cs.color;
+    const authoredFontFamily = authoredTextStyle?.family || cs.fontFamily;
+    const authoredFontSize = authoredTextStyle?.fontSize || cs.fontSize;
     if (kind === 'media') return `${mediaSource(el)}|${cs.objectFit}|${cs.objectPosition}|${cs.opacity}|${SOURCE_DOM_MODE ? '' : `${r.width.toFixed(1)}|${r.height.toFixed(1)}`}|${el.getAttribute('data-cs-dir') || ''}`;
     if (kind === 'control') return [el.tagName, el.getAttribute('type') || '', controlLabel(el),
-      el.getAttribute('aria-label') || '', cs.backgroundColor, cs.color, cs.fontFamily, cs.fontSize,
+      el.getAttribute('aria-label') || '', cs.backgroundColor, authoredColor, authoredFontFamily, authoredFontSize,
       cs.border, cs.borderRadius, SOURCE_DOM_MODE ? '' : r.width.toFixed(1), SOURCE_DOM_MODE ? '' : r.height.toFixed(1), buildHint(el),
       el.getAttribute('data-cs-label') || '', el.getAttribute('data-cs-relocate') || '',
       el.getAttribute('data-swarm-priority') || el.getAttribute('data-cs-priority') || ''].join('|');
@@ -2151,7 +2202,7 @@
     ).join(';');
     return [cs.backgroundColor, cs.backgroundImage, cs.backgroundSize, cs.backgroundPosition,
       cs.border, borderSides, cs.borderRadius, cs.boxShadow, cs.display, cs.padding, cs.opacity,
-      cs.color, cs.fontFamily, cs.fontSize, cs.position, cs.transform, cs.zIndex, cs.direction, cs.writingMode,
+      authoredColor, authoredFontFamily, authoredFontSize, cs.position, cs.transform, cs.zIndex, cs.direction, cs.writingMode,
       SOURCE_DOM_MODE ? '' : cs.gridTemplateColumns, SOURCE_DOM_MODE ? '' : cs.gridTemplateRows,
       cs.gridAutoFlow, cs.flexDirection, cs.flexWrap, cs.gap,
       cs.alignItems, cs.justifyContent, cs.overflowX, cs.overflowY,
@@ -2870,9 +2921,22 @@
   function scrollAncestorsOf(el) {
     const found = [];
     let ancestor = el.parentElement;
+    const documentScroller = document.scrollingElement || document.documentElement;
     while (ancestor && ancestor !== document.documentElement) {
-      const cs = getComputedStyle(ancestor);
-      if (/(auto|scroll|overlay|hidden)/.test(`${cs.overflowX} ${cs.overflowY}`)) found.push(ancestor);
+      // Body-level overflow clipping is not a nested scroller. Treating Safari's
+      // body (often overflow-x:hidden) as one made glyph anchors re-read live
+      // Range boxes after each document scroll, which can jump when the masked
+      // owner temporarily uses the neutral typing font. Only true, independently
+      // scrollable containers use live Range projection; document scroll always
+      // uses the immutable scan anchors plus the page scroll offset.
+      if (ancestor !== document.body && ancestor !== documentScroller) {
+        const cs = getComputedStyle(ancestor);
+        const overflowX = /^(auto|scroll|overlay|hidden)$/.test(cs.overflowX);
+        const overflowY = /^(auto|scroll|overlay|hidden)$/.test(cs.overflowY);
+        const scrollsX = overflowX && ancestor.scrollWidth > ancestor.clientWidth + 1;
+        const scrollsY = overflowY && ancestor.scrollHeight > ancestor.clientHeight + 1;
+        if (scrollsX || scrollsY) found.push(ancestor);
+      }
       ancestor = ancestor.parentElement;
     }
     return found;
@@ -2980,6 +3044,9 @@
       signature,
       duration: estimate,
       state: 'pending', progress: 0, worker: null,
+      suspendedProgress: null, suspendedSourceVisibleCount: 0, suspendedTypingFrontier: null,
+      resumeFromProgress: null, resumeFromVisibleCount: 0, suspendedAt: 0,
+      suspendCount: 0, resumeCount: 0, lastResumeAt: 0, wasSuspended: false,
       parent: null, groupMaster: null, duplicateIndex: 0,
       sticky: cs.position === 'fixed' || cs.position === 'sticky',
       mediaDirection: el.getAttribute('data-cs-dir') || 't',
@@ -3774,7 +3841,9 @@
       let byKind = taskIndex.get(d.el);
       if (!byKind) { byKind = new Map(); taskIndex.set(d.el, byKind); }
       let task = byKind.get(d.kind);
-      const signature = taskSignature(d.el, d.kind);
+      let signature = taskSignature(d.el, d.kind);
+      if (task?.sourceTypographyCommitted && d.kind === 'text'
+        && task.signature.startsWith(`${d.el.textContent || ''}|`)) signature = task.signature;
       if (!task) {
         task = makeTask(d.el, d.kind, i, signature);
         byKind.set(d.kind, task);
@@ -4133,7 +4202,7 @@
       history: [], task: null, idle: rand(0,1), supervisorId: null,
       approachCurve: null, approachStartedAt: 0, approachDuration: 0, approachProgress: 0,
       lastClickAt: 0, commitMark: null, editStage: 'idle', editStageAt: 0,
-      satellites: Array.from({ length: 4 }, (_, j) => ({ x, y, phase: j * 1.05 + angle, size: j === 0 ? 2.0 : j === 1 ? 1.35 : j === 2 ? 1.0 : .75 }))
+      satellites: []
     };
   }
 
@@ -4215,7 +4284,22 @@
       attachWorkerToSupervisors(worker, task.supervisorId);
       if (supervisor) supervisor.lastAssignedAt = tNow;
       task.worker = worker;
-      task.progress = clamp(task.progress || 0);
+      task.progress = clamp(task.suspendedProgress != null ? task.suspendedProgress : (task.progress || 0));
+      if (task.wasSuspended) {
+        // Resume from the exact normalized task frontier captured when the
+        // visitor left the viewport. Text reveal, caret, formatting and media
+        // masks are all deterministic projections of this same progress.
+        task.resumeFromProgress = task.suspendedProgress;
+        task.resumeFromVisibleCount = task.suspendedSourceVisibleCount || 0;
+        task.resumeCount = (task.resumeCount || 0) + 1;
+        task.lastResumeAt = t;
+        task.suspendedProgress = null;
+        task.suspendedAt = 0;
+        task.wasSuspended = false;
+        emitEvent('taskresume', { taskId: task.id, progress: task.progress,
+          sourceVisibleCount: task.resumeFromVisibleCount, typingMirrorRetained: !!task.typingMirror,
+          resumeCount: task.resumeCount });
+      }
       task.startedAt = task.startedAt || t;
       worker.task = task;
       worker.activeRole = taskRole(task);
@@ -4265,8 +4349,19 @@
       if (!task || taskInBuildViewport(task, .025)) continue;
       // A task that leaves the viewport remains masked in its unfinished
       // state; it resumes from saved progress when the visitor returns.
+      task.suspendedProgress = clamp(task.progress || 0);
+      task.suspendedSourceVisibleCount = task.sourceVisibleCount || 0;
+      task.suspendedTypingFrontier = task.typingFrontier ? { ...task.typingFrontier } : null;
+      task.suspendedCaretFrontier = task.caretFrontier ? { ...task.caretFrontier } : null;
+      task.suspendedAt = now();
+      task.suspendCount = (task.suspendCount || 0) + 1;
+      task.wasSuspended = true;
       setTaskLayerHidden(task, true);
-      destroyTypingMirror(task);
+      if (task.typingMirror?.wrapper) task.typingMirror.wrapper.style.visibility = 'hidden';
+      if (task.sourceCaret) task.sourceCaret.style.visibility = 'hidden';
+      // Keep the existing DOM glyph layer and its immutable Range anchors.
+      // Recreating it on return makes WebKit remeasure against a scrolled page
+      // and can visibly jump text away from its original baseline.
       recentGuideTasks.delete(task);
       adjustSupervisorTask(task, 'active', 'pending');
       task.state = 'pending';
@@ -4278,6 +4373,9 @@
       worker.approachCurve = null; worker.approachProgress = 0;
       activeCount = Math.max(0, activeCount - 1);
       released = true;
+      emitEvent('tasksuspend', { taskId: task.id, progress: task.suspendedProgress,
+        sourceVisibleCount: task.suspendedSourceVisibleCount, suspendCount: task.suspendCount,
+        typingMirrorRetained: !!task.typingMirror });
     }
     if (released) queueDirty = true;
   }
@@ -4424,17 +4522,6 @@
           speed: worker.idleSpeed * .34, force: worker.idleForce * .42,
           neighbourRadius: 28, separation: 20, alignment: .30, cohesion: .22
         } : null);
-        worker.history.push({ x: worker.x, y: worker.y });
-        if (worker.history.length > 18) worker.history.shift();
-        for (let i = 0; i < worker.satellites.length; i++) {
-          const sat = worker.satellites[i];
-          sat.phase += dtSec * (1.15 + i * .21);
-          const radius = ambientMode ? 2.5 + i * 1.25 : 4 + i * 3.1;
-          const targetX = worker.x + Math.cos(sat.phase + worker.orbitPhase) * radius;
-          const targetY = worker.y + Math.sin(sat.phase + worker.orbitPhase) * radius;
-          sat.x += (targetX - sat.x) * Math.min(1, dtSec * 13);
-          sat.y += (targetY - sat.y) * Math.min(1, dtSec * 13);
-        }
         continue;
       }
       const task = worker.task;
@@ -4495,17 +4582,6 @@
         steering(worker, target, dtSec);
         if (task.progress >= 1) completeTask(task, worker, t);
       }
-      worker.history.push({ x: worker.x, y: worker.y });
-      if (worker.history.length > 18) worker.history.shift();
-      for (let i = 0; i < worker.satellites.length; i++) {
-        const sat = worker.satellites[i];
-        sat.phase += dtSec * (1.4 + i * .18);
-        const radius = 4 + i * 3.2;
-        const targetX = worker.x + Math.cos(sat.phase + worker.orbitPhase) * radius;
-        const targetY = worker.y + Math.sin(sat.phase + worker.orbitPhase) * radius;
-        sat.x += (targetX - sat.x) * Math.min(1, dtSec * 14);
-        sat.y += (targetY - sat.y) * Math.min(1, dtSec * 14);
-      }
     }
   }
 
@@ -4556,254 +4632,57 @@
     finishStartedAt = t;
     finishSparks = [];
     handoffMotes = [];
-    handoffWorkerDeltaPx = 0; handoffMoteDeltaPx = 0;
+    handoffWorkerDeltaPx = 0;
+    handoffMoteDeltaPx = 0;
 
     const center = ambientAnchor();
-    const rx = clamp(vw * .012, 6, 16);
-    const ry = clamp(vh * .010, 6, 11);
+    finishDuration = 1320;
     for (const worker of workers) {
-      const angle = (worker.id / Math.max(1, workers.length)) * Math.PI * 2 - Math.PI / 2;
-      const exitTarget = { x: center.x + Math.cos(angle) * rx, y: center.y + Math.sin(angle) * ry };
       const start = { x: worker.x, y: worker.y };
       const velocity = { x: worker.vx, y: worker.vy };
+      const target = ambientWorkerTarget(worker, center, t + finishDuration);
       worker.exitStart = start;
-      worker.exitTarget = exitTarget;
+      worker.exitTarget = target;
       worker.exitDelay = 0;
-      worker.exitDuration = 1640 + rand(0, 180);
-      worker.exitCurve = cubicFromVelocity(start, velocity, exitTarget,
-        worker.exitDuration, (worker.id % 2 ? 1 : -1) * Math.min(34, Math.hypot(exitTarget.x-start.x, exitTarget.y-start.y) * .035));
+      worker.exitDuration = finishDuration;
+      worker.exitCurve = cubicFromVelocity(start, velocity, target, finishDuration, 0);
       worker.state = 'regrouping';
       worker.task = null;
-      worker.history = worker.history.slice(-8);
-
-      for (let j = 0; j < 4; j++) {
-        const sx = worker.x + rand(-5, 5);
-        const sy = worker.y + rand(-5, 5);
-        const dx = center.x - sx;
-        const dy = center.y - sy;
-        const distance = Math.hypot(dx, dy) || 1;
-        const direction = (j % 2 ? 1 : -1) * rand(.10, .34);
-        const speed = rand(52, 96);
-        const tx = dx / distance, ty = dy / distance;
-        const sparkTarget = {
-          x: center.x + Math.cos(angle + j * .5) * rand(3, 9),
-          y: center.y + Math.sin(angle + j * .5) * rand(2, 7)
-        };
-        const sparkVelocity = {
-          x: (tx - ty * direction) * speed + worker.vx * .08,
-          y: (ty + tx * direction) * speed + worker.vy * .08
-        };
-        const isHandoff = (j === 0 || (j === 1 && worker.id < 2)) && handoffMotes.length < 10;
-        const duration = isHandoff ? 1720 + rand(0, 120) : rand(900, 1350);
-        const spark = {
-          x: sx, y: sy, vx: sparkVelocity.x, vy: sparkVelocity.y,
-          targetX: sparkTarget.x, targetY: sparkTarget.y,
-          curve: cubicFromVelocity({ x: sx, y: sy }, sparkVelocity, sparkTarget, duration, direction * Math.min(42, distance * .06)),
-          size: rand(.7, 1.35), color: worker.color,
-          rotation: rand(0, Math.PI), spin: rand(-2.8, 2.8),
-          age: 0, delay: worker.exitDelay + rand(0, 65), life: 0,
-          duration: duration / 1000, isHandoff, phase: angle + j * .5,
-          orbit: rand(.45, .92), pulse: rand(0, Math.PI * 2), history: []
-        };
-        finishSparks.push(spark);
-        if (isHandoff) handoffMotes.push(spark);
-      }
+      worker.history.length = 0;
     }
-    const latestSpark = finishSparks.reduce((latest, spark) =>
-      Math.max(latest, spark.delay + spark.duration * 1000), 0);
-    const latestWorker = workers.reduce((latest, worker) =>
-      Math.max(latest, (worker.exitDelay || 0) + (worker.exitDuration || 1600)), 0);
-    finishDuration = incrementalBuildMode
-      ? Math.max(980, Math.min(1420, latestSpark + 80))
-      : Math.max(2240, latestSpark + 120, latestWorker + 120);
-
-    // Keep agents in motion until the handoff frame. Previously they completed
-    // their shorter individual curves and visibly waited at the corner while
-    // the last motes were still travelling, which caused a second visual beat.
-    for (const worker of workers) worker.exitDuration = finishDuration;
-
-    // End each worker exactly on the orbital phase it will occupy on the first
-    // ambient frame. The worker is not repositioned during the state hand-off.
-    const handoffTime = t + finishDuration;
-    for (const worker of workers) {
-      worker.exitTarget = ambientWorkerTarget(worker, center, handoffTime);
-      worker.exitCurve = cubicFromVelocity(worker.exitStart, { x: worker.vx, y: worker.vy },
-        worker.exitTarget, worker.exitDuration,
-        (worker.id % 2 ? 1 : -1) * Math.min(34, Math.hypot(worker.exitTarget.x-worker.exitStart.x, worker.exitTarget.y-worker.exitStart.y) * .035));
-    }
-
-    // Place the persistent motes on the same orbital loci used after the handoff.
-    const count = handoffMotes.length;
-    const rxMote = clamp(vw * .012, 8, 15);
-    const ryMote = clamp(vh * .010, 6, 10);
-    handoffMotes.forEach((mote, i) => {
-      mote.phase = (i / Math.max(1, count)) * Math.PI * 2 + mote.phase * .08;
-      const radial = .26 + .72 * ((i % 5) + 1) / 5;
-      const angle = mote.phase + handoffTime * .00008 * mote.orbit;
-      mote.targetX = center.x + Math.cos(angle) * rxMote * radial;
-      mote.targetY = center.y + Math.sin(angle * 1.27 + i * .08) * ryMote * radial;
-      const start = { x: mote.x, y: mote.y };
-      const velocity = { x: mote.vx, y: mote.vy };
-      const duration = Math.max(500, finishDuration - mote.delay);
-      mote.duration = duration / 1000;
-      mote.curve = cubicFromVelocity(start, velocity, { x: mote.targetX, y: mote.targetY }, duration, 12 * (i % 2 ? 1 : -1));
-    });
-
     finishSnapshotValid = false;
     if (!SOURCE_DOM_MODE && !incrementalBuildMode) captureFinishSnapshot(t);
     syncPhase('all-layers-complete');
-    emitEvent('settlingstart', { finishDuration, handoffMoteCount: handoffMotes.length, snapshotCaptured: finishSnapshotValid });
+    emitEvent('settlingstart', { finishDuration, handoffMoteCount: 0, snapshotCaptured: finishSnapshotValid });
   }
 
   function updateFinishMotion(dt, t) {
-    const dtSec = dt / 1000;
+    const dtSec = Math.max(.001, dt / 1000);
     for (const worker of workers) {
-      if (worker.exitCurve) {
-        const workerAge = t - finishStartedAt - (worker.exitDelay || 0);
-        const p = clamp(workerAge / (worker.exitDuration || 1600));
-        if (workerAge > 0) {
-          const previousX = worker.x, previousY = worker.y;
-          const point = cubicPoint(worker.exitCurve, p);
-          // A small zero-derivative side arc adds a deliberate orbital sweep
-          // without changing the initial velocity or creating an endpoint snap.
-          const arc = worker.exitCurve.arc;
-          const arcWeight = Math.sin(Math.PI * p) ** 2;
-          worker.x = point.x + arc.x * arcWeight;
-          worker.y = point.y + arc.y * arcWeight;
-          worker.vx = (worker.x - previousX) / Math.max(.001, dtSec);
-          worker.vy = (worker.y - previousY) / Math.max(.001, dtSec);
-        }
-      }
-      worker.history.push({ x: worker.x, y: worker.y });
-      if (worker.history.length > 18) worker.history.shift();
-      const depart = clamp((t - finishStartedAt - (worker.exitDelay || 0)) / (worker.exitDuration || 1600));
-      for (let i = 0; i < worker.satellites.length; i++) {
-        const sat = worker.satellites[i];
-        sat.phase += dtSec * (1.45 + i * .16);
-        const radius = lerp(4 + i * 2.2, 2.5 + i * 1.25, smooth(depart));
-        const targetX = worker.x + Math.cos(sat.phase + worker.orbitPhase) * radius;
-        const targetY = worker.y + Math.sin(sat.phase + worker.orbitPhase) * radius;
-        const follow = 1 - Math.exp(-dtSec * 10.5);
-        sat.x += (targetX - sat.x) * follow;
-        sat.y += (targetY - sat.y) * follow;
-      }
+      if (!worker.exitCurve) continue;
+      const progress = clamp((t - finishStartedAt) / Math.max(1, worker.exitDuration || finishDuration));
+      const previousX = worker.x;
+      const previousY = worker.y;
+      const point = cubicPoint(worker.exitCurve, progress);
+      worker.x = point.x;
+      worker.y = point.y;
+      worker.vx = (worker.x - previousX) / dtSec;
+      worker.vy = (worker.y - previousY) / dtSec;
     }
-    for (const spark of finishSparks) {
-      spark.age += dtSec * 1000;
-      if (spark.age < spark.delay) continue;
-      spark.life = clamp((spark.age - spark.delay) / (spark.duration * 1000));
-      const previousX = spark.x, previousY = spark.y;
-      const point = cubicPoint(spark.curve, spark.life);
-      const arc = spark.curve.arc;
-      const arcWeight = Math.sin(Math.PI * spark.life) ** 2;
-      spark.x = point.x + arc.x * arcWeight;
-      spark.y = point.y + arc.y * arcWeight;
-      spark.vx = (spark.x - previousX) / Math.max(.001, dtSec);
-      spark.vy = (spark.y - previousY) / Math.max(.001, dtSec);
-      spark.rotation += spark.spin * dtSec;
-      if (spark.isHandoff) {
-        spark.history.push({ x: spark.x, y: spark.y });
-        if (spark.history.length > 5) spark.history.shift();
-      }
-    }
-    // Handoff sparks stay alive as the exact same mote objects after settling.
-    finishSparks = finishSparks.filter((spark) => spark.isHandoff || spark.life < 1);
-  }
-
-  function glowRgba(color, alpha) {
-    const value = String(color || '#c6b18c').trim();
-    let match = value.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
-    if (match) {
-      let hex = match[1];
-      if (hex.length === 3) hex = [...hex].map((c) => c + c).join('');
-      const n = parseInt(hex, 16);
-      return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
-    }
-    match = value.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
-    if (match) return `rgba(${match[1]},${match[2]},${match[3]},${alpha})`;
-    return value;
-  }
-
-  function getGlowSprite(color, radius = 5) {
-    const r = clamp(radius, 1.5, 10);
-    const key = `${color}|${r.toFixed(1)}|soft-v3`;
-    if (glowSpriteCache.has(key)) return glowSpriteCache.get(key);
-    const size = Math.ceil(r * 2.35 + 3);
-    const sprite = document.createElement('canvas');
-    sprite.width = size; sprite.height = size;
-    const gctx = sprite.getContext('2d');
-    const center = size / 2;
-    const gradient = gctx.createRadialGradient(center, center, .1, center, center, size / 2);
-    // A small warm halo rather than the broad luminous disc used in v5.4.
-    // The particle itself is painted separately as a crisp geometric core.
-    gradient.addColorStop(0, glowRgba(color, .20));
-    gradient.addColorStop(.10, glowRgba(color, .12));
-    gradient.addColorStop(.26, glowRgba(color, .045));
-    gradient.addColorStop(.55, glowRgba(color, .006));
-    gradient.addColorStop(1, 'rgba(0,0,0,0)');
-    gctx.fillStyle = gradient; gctx.fillRect(0, 0, size, size);
-    if (glowSpriteCache.size > 48) glowSpriteCache.delete(glowSpriteCache.keys().next().value);
-    glowSpriteCache.set(key, sprite);
-    return sprite;
-  }
-
-  function drawGlow(x, y, color, radius = 5, alpha = 1) {
-    const sprite = getGlowSprite(color, radius);
-    const half = sprite.width / 2;
-    ctx.save();
-    ctx.globalAlpha *= clamp(alpha, 0, 1) * GLOW_INTENSITY;
-    ctx.drawImage(sprite, x - half, y - half, sprite.width, sprite.height);
-    ctx.restore();
+    finishSparks = [];
+    handoffMotes = [];
+    ambientMotes = [];
   }
 
   function drawFinishSparks() {
-    if (!finishing || !finishSparks.length) return;
-    for (const spark of finishSparks) {
-      if (spark.age < spark.delay) continue;
-      const life = clamp(spark.life);
-      const alpha = spark.isHandoff ? lerp(.28, .54, smooth(life)) : (1 - smooth(life)) * .62;
-      const scale = spark.isHandoff ? lerp(1.0, .78, smooth(life)) : Math.max(.06, 1 - easeOut(life) * .86);
-      if (scale < .08 || alpha < .01) continue;
-      const x = spark.x - scrollX, y = spark.y - scrollY;
-      if (x < -10 || x > vw + 10 || y < -10 || y > vh + 10) continue;
-      drawGlow(x, y, spark.color, 3.8 * (1 - life) + 1.8, alpha * .30);
-      ctx.save(); ctx.globalAlpha = alpha; ctx.fillStyle = spark.color;
-      ctx.beginPath(); ctx.arc(x, y, Math.max(.35, spark.size * scale), 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
-    }
+    // v6.0.13 intentionally has no secondary dust/spark field.
   }
 
   function seedAmbientField(t = now()) {
     ambientStartedAt = t;
     ambientCenter = ambientAnchor();
-    const count = Math.max(8, handoffMotes.length || Math.round(clamp(vw / 160, 8, 10)));
-    const rx = clamp(vw * .012, 8, 15);
-    const ry = clamp(vh * .010, 6, 10);
-    if (handoffMotes.length) {
-      ambientMotes = handoffMotes.map((mote, i) => {
-        const phase = mote.phase;
-        const radial = .26 + .72 * ((i % 5) + 1) / 5;
-        return {
-          x: mote.x, y: mote.y, vx: mote.vx * .12, vy: mote.vy * .12,
-          phase, orbit: mote.orbit || rand(.45, .92), size: rand(.48, .88), color: mote.color,
-          history: mote.history || [], pulse: mote.pulse || rand(0, Math.PI * 2), radial
-        };
-      });
-    } else {
-      ambientMotes = Array.from({ length: count }, (_, i) => {
-        const phase = (i / count) * Math.PI * 2 + rand(-.18, .18);
-        const radius = .24 + .72 * ((i % 5) + 1) / 5;
-        const angle = phase + t * .00008;
-        return {
-          x: ambientCenter.x + Math.cos(angle) * rx * radius,
-          y: ambientCenter.y + Math.sin(angle * 1.27 + i * .08) * ry * radius,
-          vx: rand(-2, 2), vy: rand(-2, 2), phase,
-          orbit: rand(.45, .92), size: rand(.48, .88),
-          color: ['#c6b18c', '#ece7dc', '#aeb9b5'][i % 3],
-          history: [], pulse: rand(0, Math.PI * 2), radial: radius
-        };
-      });
-    }
+    ambientMotes = [];
+    handoffMotes = [];
     workers.forEach((worker) => {
       worker.task = null;
       worker.exitTarget = null;
@@ -4813,12 +4692,9 @@
       worker.activeRole = worker.role;
       worker.idle = 0;
       worker.history.length = 0;
-      // Preserve the endpoint reached by the settling curve. Only damp residual
-      // velocity; the first ambient orbit continues from this exact coordinate.
       worker.vx *= .12;
       worker.vy *= .12;
     });
-    handoffMotes = [];
   }
 
   function updateAmbientMotes(dt, t) {
@@ -4826,95 +4702,28 @@
     const target = ambientAnchor();
     ambientCenter.x += (target.x - ambientCenter.x) * Math.min(1, dtSec * 3.2);
     ambientCenter.y += (target.y - ambientCenter.y) * Math.min(1, dtSec * 3.2);
-    const rx = clamp(vw * .012, 8, 15);
-    const ry = clamp(vh * .010, 6, 10);
-
-    for (let i = 0; i < ambientMotes.length; i++) {
-      const mote = ambientMotes[i];
-      mote.phase += dtSec * (.16 + mote.orbit * .12);
-      mote.pulse += dtSec * (.8 + mote.orbit * .35);
-      const angle = mote.phase + t * .00008 * mote.orbit;
-      const radial = mote.radial || (.26 + .72 * ((i % 5) + 1) / 5);
-      const tx = ambientCenter.x + Math.cos(angle) * rx * radial;
-      const ty = ambientCenter.y + Math.sin(angle * 1.27 + i * .08) * ry * radial;
-      const dx = tx - mote.x, dy = ty - mote.y;
-      let ax = dx * 1.65 - mote.vx * 1.9 - dy * .16;
-      let ay = dy * 1.65 - mote.vy * 1.9 + dx * .16;
-      for (let j = 0; j < ambientMotes.length; j++) {
-        if (i === j) continue;
-        const other = ambientMotes[j];
-        const sx = mote.x - other.x, sy = mote.y - other.y;
-        const d2 = sx * sx + sy * sy;
-        if (d2 > .01 && d2 < 10 * 10) {
-          const d = Math.sqrt(d2), f = (10 - d) / 10;
-          ax += sx / d * f * 5.5;
-          ay += sy / d * f * 5.5;
-        }
-      }
-      mote.vx += ax * dtSec;
-      mote.vy += ay * dtSec;
-      const speed = Math.hypot(mote.vx, mote.vy);
-      const maxSpeed = 14 + mote.orbit * 8;
-      if (speed > maxSpeed) { mote.vx *= maxSpeed / speed; mote.vy *= maxSpeed / speed; }
-      mote.x += mote.vx * dtSec;
-      mote.y += mote.vy * dtSec;
-      mote.history.push({ x: mote.x, y: mote.y });
-      if (mote.history.length > 5) mote.history.shift();
-    }
+    ambientMotes = [];
+    handoffMotes = [];
   }
 
   function drawAmbientField(t, clear = true) {
     if (!ambientMode) return;
     if (clear) ctx.clearRect(0, 0, vw, vh);
-    const nodes = ambientMotes.map((m) => ({ x: m.x - scrollX, y: m.y - scrollY, color: m.color }));
-    ctx.save();
-    ctx.lineWidth = .45;
-    for (let i = 0; i < nodes.length; i++) {
-      for (let j = i + 1; j < nodes.length; j++) {
-        const a = nodes[i], b = nodes[j];
-        const d = Math.hypot(a.x - b.x, a.y - b.y);
-        if (d > 30) continue;
-        ctx.strokeStyle = a.color;
-        ctx.globalAlpha = (1 - d / 30) * .085;
-        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-      }
-    }
-    ctx.restore();
-
-    // A compact drafting constellation, deliberately anchored to the lower-right edge.
-    for (const mote of ambientMotes) {
-      const x = mote.x - scrollX, y = mote.y - scrollY;
-      if (x < -8 || x > vw + 8 || y < -8 || y > vh + 8) continue;
-      if (mote.history.length > 2) {
-        ctx.save(); ctx.strokeStyle = mote.color; ctx.lineWidth = .5;
-        ctx.globalAlpha = .065 + (Math.sin(mote.pulse) + 1) * .018;
-        ctx.beginPath();
-        mote.history.forEach((p, i) => i ? ctx.lineTo(p.x - scrollX, p.y - scrollY) : ctx.moveTo(p.x - scrollX, p.y - scrollY));
-        ctx.stroke(); ctx.restore();
-      }
-      const pulse = .58 + (Math.sin(mote.pulse) + 1) * .10;
-      drawGlow(x, y, mote.color, 3.8, pulse * .24);
-      ctx.save(); ctx.fillStyle = mote.color; ctx.globalAlpha = pulse * .72;
-      ctx.beginPath(); ctx.arc(x, y, Math.max(.7, mote.size * .92), 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#fff8ea'; ctx.globalAlpha = pulse * .42;
-      ctx.beginPath(); ctx.arc(x, y, Math.max(.35, mote.size * .34), 0, Math.PI * 2); ctx.fill(); ctx.restore();
-    }
+    // Only the primary agent dots remain. No satellites, dust, inter-particle
+    // links, trails, or orbit rings are painted in ambient mode.
     for (const worker of workers) {
-      // Only a few worker glyphs remain visible in ambient mode. The rest keep
-      // participating in the flock simulation, but do not inflate the corner motif.
-      if (worker.id % 3 !== 0) continue;
-      const x = worker.x - scrollX, y = worker.y - scrollY;
-      const moteAlpha = .52 + (Math.sin(t * .0014 + worker.orbitPhase) + 1) * .10;
-      drawGlow(x, y, worker.color, 3.8, moteAlpha * .24);
-      ctx.save(); ctx.fillStyle = worker.color; ctx.globalAlpha = moteAlpha;
-      ctx.beginPath(); ctx.arc(x, y, 1.65, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#fff8ea'; ctx.globalAlpha = moteAlpha * .62;
-      ctx.beginPath(); ctx.arc(x, y, .65, 0, Math.PI * 2); ctx.fill(); ctx.restore();
-      const sat = worker.satellites[0];
-      if (sat) {
-        ctx.save(); ctx.fillStyle = worker.color; ctx.globalAlpha = .38;
-        ctx.beginPath(); ctx.arc(sat.x - scrollX, sat.y - scrollY, .8, 0, Math.PI * 2); ctx.fill(); ctx.restore();
-      }
+      if (worker.id % 2 !== 0) continue;
+      const x = worker.x - scrollX;
+      const y = worker.y - scrollY;
+      if (x < -8 || x > vw + 8 || y < -8 || y > vh + 8) continue;
+      const alpha = .70 + Math.sin(t * .0011 + worker.orbitPhase) * .04;
+      ctx.save();
+      ctx.fillStyle = worker.color;
+      ctx.globalAlpha = alpha;
+      ctx.beginPath(); ctx.arc(x, y, 1.55, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff8ea'; ctx.globalAlpha = alpha * .58;
+      ctx.beginPath(); ctx.arc(x, y, .62, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
     }
   }
 
@@ -4977,15 +4786,7 @@
   function shiftAmbientWorld(dx, dy) {
     if (!ambientMode || (!dx && !dy)) return;
     ambientCenter.x += dx; ambientCenter.y += dy;
-    for (const worker of workers) {
-      worker.x += dx; worker.y += dy;
-      for (const sat of worker.satellites) { sat.x += dx; sat.y += dy; }
-      for (const point of worker.history) { point.x += dx; point.y += dy; }
-    }
-    for (const mote of ambientMotes) {
-      mote.x += dx; mote.y += dy;
-      for (const point of mote.history) { point.x += dx; point.y += dy; }
-    }
+    for (const worker of workers) { worker.x += dx; worker.y += dy; }
   }
 
   function worldToScreen(r) { return { x: r.x - scrollX, y: r.y - scrollY, w: r.w, h: r.h }; }
@@ -6018,51 +5819,12 @@
     const departure = finishing ? clamp((t - finishStartedAt - (worker.exitDelay || 0)) / 1120) : 0;
     const departureEase = easeOut(departure);
     const visibility = finishing ? 1 - departureEase * .16 : 1;
-    const scale = finishing ? 1 - departureEase * .22 : 1;
     if (visibility <= .008) return;
     const sx = worker.x - scrollX;
     const sy = worker.y - scrollY;
     if (sx < -80 || sx > vw + 80 || sy < -80 || sy > vh + 80) return;
-    const hist = worker.history;
-    if (hist.length > 1) {
-      ctx.save();
-      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-      ctx.strokeStyle = worker.color; ctx.globalAlpha = (worker.task ? .23 : .16) * visibility;
-      ctx.lineWidth = worker.task ? 1.05 : .8;
-      ctx.beginPath();
-      hist.forEach((p, i) => {
-        if (!i) ctx.moveTo(p.x - scrollX, p.y - scrollY);
-        else {
-          const prev = hist[i - 1];
-          const mx = (prev.x + p.x) / 2 - scrollX;
-          const my = (prev.y + p.y) / 2 - scrollY;
-          ctx.quadraticCurveTo(prev.x - scrollX, prev.y - scrollY, mx, my);
-          if (i === hist.length - 1) ctx.lineTo(p.x - scrollX, p.y - scrollY);
-        }
-      });
-      ctx.stroke(); ctx.restore();
-    }
-    // A faint orbital field keeps the geometric workers visibly alive even
-    // when the scroll queue is empty. It is intentionally not a pointer icon.
-    if (!worker.task) {
-      ctx.save(); ctx.strokeStyle = worker.color; ctx.globalAlpha = .105 * visibility; ctx.lineWidth = .65;
-      ctx.setLineDash([1.5, 4]); ctx.beginPath();
-      ctx.ellipse(sx, sy, 13 + Math.sin(t * .001 + worker.orbitPhase) * 2.2,
-        8 + Math.cos(t * .0013 + worker.orbitPhase) * 1.6, worker.orbitPhase, 0, Math.PI * 2);
-      ctx.stroke(); ctx.restore();
-    }
-    for (let i = 0; i < worker.satellites.length; i++) {
-      const sat = worker.satellites[i];
-      const ax = sat.x - scrollX, ay = sat.y - scrollY;
-      const particleAlpha = (.20 + (1 - i / worker.satellites.length) * .28) * visibility;
-      if (i === 0) drawGlow(ax, ay, worker.color, 2.8, particleAlpha * .15);
-      ctx.save(); ctx.fillStyle = worker.color; ctx.globalAlpha = particleAlpha;
-      ctx.beginPath(); ctx.arc(ax, ay, Math.max(.55, sat.size * .48), 0, Math.PI * 2); ctx.fill(); ctx.restore();
-    }
-    // Agents are luminous particles, not miniature mouse pointers. The crisp
-    // core remains readable while the cached radial sprite supplies the halo.
+    // Agents are crisp luminous points, not diffuse glow clouds or pointer silhouettes.
     const activePulse = worker.task ? (.78 + Math.sin(t * .012 + worker.orbitPhase) * .10) : (.55 + Math.sin(t * .006 + worker.orbitPhase) * .08);
-    drawGlow(sx, sy, worker.color, worker.task ? 7.4 : 6.0, activePulse * visibility);
     ctx.save();
     ctx.globalAlpha = (.72 + activePulse * .22) * visibility;
     ctx.fillStyle = worker.color;
@@ -6882,22 +6644,8 @@
       ctx.save(); ctx.globalAlpha = (1 - pulse) * .45; ctx.strokeStyle = worker.color; ctx.lineWidth = .85;
       ctx.beginPath(); ctx.arc(x, y, 3 + pulse * 11, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
     }
-    // Short, fading bead trail: the agent itself always remains a luminous dot.
-    if (worker.history.length > 2) {
-      const trailStart = Math.max(0, worker.history.length - 5);
-      const trailLength = worker.history.length - trailStart;
-      for (let i = trailStart; i < worker.history.length - 1; i++) {
-        const point = worker.history[i];
-        const q = (i - trailStart + 1) / trailLength;
-        const px = point.x - scrollX, py = point.y - scrollY;
-        drawGlow(px, py, worker.color, 2.0 + q * 1.3, q * .12);
-        ctx.save(); ctx.globalAlpha = q * .22; ctx.fillStyle = worker.color;
-        ctx.beginPath(); ctx.arc(px, py, .45 + q * .45, 0, Math.PI * 2); ctx.fill(); ctx.restore();
-      }
-    }
     const busy = !!task;
     const pulse = .68 + Math.sin(t * .014 + worker.orbitPhase) * .12;
-    drawGlow(x, y, worker.color, busy ? 8.2 : 6.2, pulse * .52);
     ctx.save(); ctx.fillStyle = worker.color; ctx.globalAlpha = .95;
     ctx.beginPath(); ctx.arc(x, y, busy ? 2.25 : 1.75, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#fffaf0'; ctx.globalAlpha = .86;
@@ -7604,7 +7352,7 @@
         } catch (_) {}
       }
       engineApi = {
-        get version() { return '6.0.10'; },
+        get version() { return '6.0.13'; },
         get state() { return phaseName(); },
         get progress() { return tasks.length ? completed / tasks.length : 1; },
         get taskCount() { return tasks.length; },
@@ -7627,7 +7375,7 @@
         get overlayConnected() { return !!overlayHost?.isConnected; },
         get layerKinds() { return tasks.reduce((out, task) => (out[task.kind] = (out[task.kind] || 0) + 1, out), {}); },
         get buildModes() { return tasks.reduce((out, task) => (out[task.buildMode] = (out[task.buildMode] || 0) + 1, out), {}); },
-        get taskStates() { return tasks.map((task) => ({ id: task.id, elementId: task.el?.id || null, kind: task.kind, mode: task.buildMode, y: Math.round(task.docRect.y), state: task.state, hiddenByEngine: !!task.layerHiddenByEngine, sourceMaskMode: task.sourceMaskMode || (task.sourceTextOwners?.length ? 'source-range' : null), sourceVisibleCount: task.sourceVisibleCount || 0, sourceOwnerTypography: task.sourceTextOwners?.map(owner => sourceTextOwnerRecords.get(owner)?.typographyMode || null) || [], sourceFormattedOwnerCount: task.sourceFormattedOwnerCount || 0, sourceTypographyCommitted: !!task.sourceTypographyCommitted, sourceFormatSelected: USE_WEBKIT_GLYPH_FALLBACK ? !!task.formatRuns?.some(run => run.selected && !run.applied) : !!task.sourceFormatSelectionRange, sourceFormatSelectionPaintCount: task.sourceFormatSelectionPaintCount || 0, progress: Number(task.progress.toFixed(2)), duration: task.duration, typingFraction: task.typingFraction || null, typingPhase: task.typingPhase || null, typingModel: SOURCE_DOM_MODE ? (USE_WEBKIT_GLYPH_FALLBACK ? 'webkit-source-anchored-glyph-fallback' : 'source-dom-range') : (task.typingUsedInlineDOM ? 'source-anchored-dom-glyphs' : 'canvas-fallback'), typingCaretInline: SOURCE_DOM_MODE ? (!USE_WEBKIT_GLYPH_FALLBACK && !!task.sourceCaret?.isConnected) : !!task.typingMirror?.caret?.isConnected, typingCaretAnchored: !!(task.sourceCaret?.isConnected || task.typingMirror?.caret?.isConnected), typingCaretRenderMode: SOURCE_DOM_MODE && USE_WEBKIT_GLYPH_FALLBACK ? 'absolute-source-anchor' : 'inline-range', typingFontFit: task.typingMirror?.fontFit ? { ...task.typingMirror.fontFit, baselineErrorPx: Number((task.typingMirror?.baselineErrorPx || 0).toFixed(3)) } : (task.typingDiagnostics?.fontFit || null), sourceLayoutCaptured: !!(task.typingMirror?.sourceAnchored || task.typingDiagnostics?.sourceLayoutCaptured), sourceAnchorCount: task.typingMirror?.fontFit?.anchoredGlyphCount || task.typingDiagnostics?.sourceAnchorCount || 0, typingAnchorErrorPx: Number((task.typingMirror?.anchorErrorPx ?? task.typingDiagnostics?.anchorErrorPx ?? 0).toFixed(3)), typingFontGrowProgress: 0, typingFontScale: task.typingMirror ? 1 : (task.typingDiagnostics ? 1 : null), typingFontSizeLocked: !!(task.typingMirror?.fontFit?.fontSizeLocked || task.typingDiagnostics?.fontSizeLocked), typingFontSizeMode: task.typingMirror?.fontFit?.fontSizeMode || task.typingDiagnostics?.fontSizeMode || null, typingFirstGlyphFontPx: task.typingMirror?.glyphEntries?.[0]?.currentFontPx || task.typingDiagnostics?.firstGlyphFontPx || null, typingCaretWasInline: !!(task.sourceCaret?.isConnected || task.typingMirror?.caret?.isConnected || task.typingDiagnostics?.caretWasInline), typingFontAudit: task.typingFontAudit ? [...task.typingFontAudit.values()].map((sample) => ({ ...sample })) : [], typingCaretBlinking: !!(task.sourceCaret?.classList?.contains('is-blinking') || task.typingMirror?.caret?.classList?.contains('is-blinking')), typingCaretState: task.sourceCaret ? (task.sourceCaret.classList.contains('is-blinking') ? 'blinking' : 'active') : (task.typingMirror?.caretState || null), typingCaretIdleMs: task.sourceCaret ? Math.max(0, Math.round(now() - (task.sourceCaretLastInputAt || now()))) : (task.typingMirror ? Math.max(0, Math.round(now() - task.typingMirror.lastInputAt)) : 0), typingProfile: task.charTimeline?.profile ? { paceProfile: task.charTimeline.profile.paceProfile, scriptMs: task.charTimeline.total, typoCount: task.charTimeline.profile.mistakeCount, schedule: task.textPhaseSchedule ? { ...task.textPhaseSchedule } : null, audit: { ...(task.charTimeline.profile.audit || {}) } } : null, typingAction: task.typingAction ? { ...task.typingAction } : null, typingFrontier: task.typingFrontier ? { index: task.typingFrontier.index, fraction: Number(task.typingFrontier.fraction.toFixed(3)), complete: task.typingFrontier.complete } : null, caretFrontier: task.caretFrontier ? { index: task.caretFrontier.index, fraction: Number(task.caretFrontier.fraction.toFixed(3)) } : null, typoCount: task.typoCount || 0, formatRuns: (task.formatRuns || []).map((run) => ({ startIndex: run.startIndex, endIndex: run.endIndex, flags: [...run.flags], stage: run.stage, active: !!run.active, selected: !!run.selected, applied: !!run.applied })), linkReview: task.linkReview ? { targetIndex: task.linkReview.targetIndex, stage: task.linkReview.stage, progress: Number((task.linkReview.progress || 0).toFixed(3)), display: task.linkReview.display, committed: !!task.linkReview.committed } : null, formatAppliedCount: task.formatAppliedCount || 0, deps: task.dependencies?.length || 0, duplicateMasterElementId: task.groupMaster?.el?.id || null, duplicateIndex: task.duplicateIndex || 0, copyToolStage: task.copyToolStage || null, copyToolProgress: task.copyToolProgress ?? null, priority: task.priority, visual: task.visual ? { ...task.visual } : null, regionId: task.regionId, supervisorId: task.supervisorId, pageBand: task.pageBand, longPage: task.longPage, clipRect: task.clipRect ? { ...task.clipRect } : null, layout: task.layout ? { ...task.layout } : null, fontReady: !!task.fontReady, fontSettled: !!task.fontSettled, fontApplied: !!task.fontApplied, fontAppliedAt: task.fontAppliedAt || 0, fontWrapFit: task.fontWrapFit ? { ...task.fontWrapFit } : null, fontWrapMotion: task.fontWrapMotion ? { mode: task.fontWrapMotion.mode, played: !!task.fontWrapMotion.played, progress: task.fontWrapMotion.played ? Number(clamp((now() - task.fontWrapMotion.startedAt) / task.fontWrapMotion.duration).toFixed(3)) : 0 } : null, colorReview: task.colorReview ? { targetText: task.colorReview.targetText, startIndex: task.colorReview.startIndex, endIndex: task.colorReview.endIndex, stage: task.colorReview.stage, active: !!task.colorReview.active, selected: !!task.colorReview.selected, progress: Number((task.colorReview.progress || 0).toFixed(3)), previewColor: task.colorReview.previewColor, chosenColor: task.colorReview.bestColor, applied: !!task.colorReview.applied, preserved: !!task.colorReview.preserved, contrastBefore: task.colorReview.contrastBefore, contrastAfter: task.colorReview.contrastAfter, options: task.colorReview.options.map((entry) => ({ color: entry.color, label: entry.label, contrast: Number(entry.contrast.toFixed(2)) })) } : null, colorReviews: (task.colorReviews || []).map((review) => ({ targetText: review.targetText, startIndex: review.startIndex, endIndex: review.endIndex, explicit: !!review.explicit, forceAccent: !!review.forceAccent, baseColor: review.baseColor, stage: review.stage, active: !!review.active, selected: !!review.selected, applied: !!review.applied, bestColor: review.bestColor, preserved: !!review.preserved, contrastBefore: review.contrastBefore, contrastAfter: review.contrastAfter })) })); },
+        get taskStates() { return tasks.map((task) => ({ id: task.id, elementId: task.el?.id || null, kind: task.kind, mode: task.buildMode, y: Math.round(task.docRect.y), state: task.state, progress: Number(task.progress.toFixed(3)), suspendedProgress: task.suspendedProgress == null ? null : Number(task.suspendedProgress.toFixed(3)), suspendedSourceVisibleCount: task.suspendedSourceVisibleCount || 0, suspendedTypingFrontier: task.suspendedTypingFrontier ? { ...task.suspendedTypingFrontier } : null, resumeFromProgress: task.resumeFromProgress == null ? null : Number(task.resumeFromProgress.toFixed(3)), resumeFromVisibleCount: task.resumeFromVisibleCount || 0, wasSuspended: !!task.wasSuspended, suspendCount: task.suspendCount || 0, resumeCount: task.resumeCount || 0, typingMirrorRetained: !!task.typingMirror, typingScrollProjection: task.typingMirror?.scrollProjectionMode || null, hiddenByEngine: !!task.layerHiddenByEngine, sourceMaskMode: task.sourceMaskMode || (task.sourceTextOwners?.length ? 'source-range' : null), sourceVisibleCount: task.sourceVisibleCount || 0, sourceOwnerTypography: task.sourceTextOwners?.map(owner => sourceTextOwnerRecords.get(owner)?.typographyMode || null) || [], sourceFormattedOwnerCount: task.sourceFormattedOwnerCount || 0, sourceTypographyCommitted: !!task.sourceTypographyCommitted, sourceFormatSelected: USE_WEBKIT_GLYPH_FALLBACK ? !!task.formatRuns?.some(run => run.selected && !run.applied) : !!task.sourceFormatSelectionRange, sourceFormatSelectionPaintCount: task.sourceFormatSelectionPaintCount || 0, duration: task.duration, typingFraction: task.typingFraction || null, typingPhase: task.typingPhase || null, typingModel: SOURCE_DOM_MODE ? (USE_WEBKIT_GLYPH_FALLBACK ? 'webkit-source-anchored-glyph-fallback' : 'source-dom-range') : (task.typingUsedInlineDOM ? 'source-anchored-dom-glyphs' : 'canvas-fallback'), typingCaretInline: SOURCE_DOM_MODE ? (!USE_WEBKIT_GLYPH_FALLBACK && !!task.sourceCaret?.isConnected) : !!task.typingMirror?.caret?.isConnected, typingCaretAnchored: !!(task.sourceCaret?.isConnected || task.typingMirror?.caret?.isConnected), typingCaretRenderMode: SOURCE_DOM_MODE && USE_WEBKIT_GLYPH_FALLBACK ? 'absolute-source-anchor' : 'inline-range', typingFontFit: task.typingMirror?.fontFit ? { ...task.typingMirror.fontFit, baselineErrorPx: Number((task.typingMirror?.baselineErrorPx || 0).toFixed(3)) } : (task.typingDiagnostics?.fontFit || null), sourceLayoutCaptured: !!(task.typingMirror?.sourceAnchored || task.typingDiagnostics?.sourceLayoutCaptured), sourceAnchorCount: task.typingMirror?.fontFit?.anchoredGlyphCount || task.typingDiagnostics?.sourceAnchorCount || 0, typingAnchorErrorPx: Number((task.typingMirror?.anchorErrorPx ?? task.typingDiagnostics?.anchorErrorPx ?? 0).toFixed(3)), typingFontGrowProgress: 0, typingFontScale: task.typingMirror ? 1 : (task.typingDiagnostics ? 1 : null), typingFontSizeLocked: !!(task.typingMirror?.fontFit?.fontSizeLocked || task.typingDiagnostics?.fontSizeLocked), typingFontSizeMode: task.typingMirror?.fontFit?.fontSizeMode || task.typingDiagnostics?.fontSizeMode || null, typingFirstGlyphFontPx: task.typingMirror?.glyphEntries?.[0]?.currentFontPx || task.typingDiagnostics?.firstGlyphFontPx || null, typingCaretWasInline: !!(task.sourceCaret?.isConnected || task.typingMirror?.caret?.isConnected || task.typingDiagnostics?.caretWasInline), typingFontAudit: task.typingFontAudit ? [...task.typingFontAudit.values()].map((sample) => ({ ...sample })) : [], typingCaretBlinking: !!(task.sourceCaret?.classList?.contains('is-blinking') || task.typingMirror?.caret?.classList?.contains('is-blinking')), typingCaretState: task.sourceCaret ? (task.sourceCaret.classList.contains('is-blinking') ? 'blinking' : 'active') : (task.typingMirror?.caretState || null), typingCaretIdleMs: task.sourceCaret ? Math.max(0, Math.round(now() - (task.sourceCaretLastInputAt || now()))) : (task.typingMirror ? Math.max(0, Math.round(now() - task.typingMirror.lastInputAt)) : 0), typingProfile: task.charTimeline?.profile ? { paceProfile: task.charTimeline.profile.paceProfile, scriptMs: task.charTimeline.total, typoCount: task.charTimeline.profile.mistakeCount, schedule: task.textPhaseSchedule ? { ...task.textPhaseSchedule } : null, audit: { ...(task.charTimeline.profile.audit || {}) } } : null, typingAction: task.typingAction ? { ...task.typingAction } : null, typingFrontier: task.typingFrontier ? { index: task.typingFrontier.index, fraction: Number(task.typingFrontier.fraction.toFixed(3)), complete: task.typingFrontier.complete } : null, caretFrontier: task.caretFrontier ? { index: task.caretFrontier.index, fraction: Number(task.caretFrontier.fraction.toFixed(3)) } : null, typoCount: task.typoCount || 0, formatRuns: (task.formatRuns || []).map((run) => ({ startIndex: run.startIndex, endIndex: run.endIndex, flags: [...run.flags], stage: run.stage, active: !!run.active, selected: !!run.selected, applied: !!run.applied })), linkReview: task.linkReview ? { targetIndex: task.linkReview.targetIndex, stage: task.linkReview.stage, progress: Number((task.linkReview.progress || 0).toFixed(3)), display: task.linkReview.display, committed: !!task.linkReview.committed } : null, formatAppliedCount: task.formatAppliedCount || 0, deps: task.dependencies?.length || 0, duplicateMasterElementId: task.groupMaster?.el?.id || null, duplicateIndex: task.duplicateIndex || 0, copyToolStage: task.copyToolStage || null, copyToolProgress: task.copyToolProgress ?? null, priority: task.priority, visual: task.visual ? { ...task.visual } : null, regionId: task.regionId, supervisorId: task.supervisorId, pageBand: task.pageBand, longPage: task.longPage, clipRect: task.clipRect ? { ...task.clipRect } : null, layout: task.layout ? { ...task.layout } : null, fontReady: !!task.fontReady, fontSettled: !!task.fontSettled, fontApplied: !!task.fontApplied, fontAppliedAt: task.fontAppliedAt || 0, fontWrapFit: task.fontWrapFit ? { ...task.fontWrapFit } : null, fontWrapMotion: task.fontWrapMotion ? { mode: task.fontWrapMotion.mode, played: !!task.fontWrapMotion.played, progress: task.fontWrapMotion.played ? Number(clamp((now() - task.fontWrapMotion.startedAt) / task.fontWrapMotion.duration).toFixed(3)) : 0 } : null, colorReview: task.colorReview ? { targetText: task.colorReview.targetText, startIndex: task.colorReview.startIndex, endIndex: task.colorReview.endIndex, stage: task.colorReview.stage, active: !!task.colorReview.active, selected: !!task.colorReview.selected, progress: Number((task.colorReview.progress || 0).toFixed(3)), previewColor: task.colorReview.previewColor, chosenColor: task.colorReview.bestColor, applied: !!task.colorReview.applied, preserved: !!task.colorReview.preserved, contrastBefore: task.colorReview.contrastBefore, contrastAfter: task.colorReview.contrastAfter, options: task.colorReview.options.map((entry) => ({ color: entry.color, label: entry.label, contrast: Number(entry.contrast.toFixed(2)) })) } : null, colorReviews: (task.colorReviews || []).map((review) => ({ targetText: review.targetText, startIndex: review.startIndex, endIndex: review.endIndex, explicit: !!review.explicit, forceAccent: !!review.forceAccent, baseColor: review.baseColor, stage: review.stage, active: !!review.active, selected: !!review.selected, applied: !!review.applied, bestColor: review.bestColor, preserved: !!review.preserved, contrastBefore: review.contrastBefore, contrastAfter: review.contrastAfter })) })); },
         get agents() { return workers.map((worker) => ({ id: worker.id, role: worker.role, activeRole: worker.activeRole || worker.role, personality: worker.personality, state: worker.state, editStage: worker.editStage || null, supervisorId: worker.supervisorId, x: Number(worker.x.toFixed(2)), y: Number(worker.y.toFixed(2)), targetX: worker.target ? Number(worker.target.x.toFixed(2)) : null, targetY: worker.target ? Number(worker.target.y.toFixed(2)) : null, approachProgress: Number((worker.approachProgress || 0).toFixed(3)), approachDuration: worker.approachDuration || 0, task: worker.task?.id || null, speed: Number(Math.hypot(worker.vx, worker.vy).toFixed(2)) })); },
         get motes() { const source = handoffMotes.length ? handoffMotes : ambientMotes; return source.map((mote, id) => ({ id, x: Number(mote.x.toFixed(2)), y: Number(mote.y.toFixed(2)), color: mote.color })); },
         get supervisors() { return supervisors.map((sup) => ({ id: sup.id, parentId: sup.parentId, childIds: [...sup.childIds], depth: sup.depth, label: sup.label, status: sup.status, taskCount: sup.taskCount, directTaskCount: sup.directTaskCount, pendingCount: sup.pendingCount, activeCount: sup.activeCount, doneCount: sup.doneCount, workerIds: [...sup.workerIds], priority: sup.priority, maxSalience: Number((sup.maxSalience || 0).toFixed(2)), visualRoles: { ...(sup.visualRoles || {}) }, layout: { ...sup.layout }, bounds: sup.bounds ? { ...sup.bounds } : null })); },
@@ -7644,8 +7392,8 @@
         get textColorPreservedCount() { return textColorPreservedCount; },
         get failedAssetCount() { return tasks.filter((task) => task.kind === 'media' && task.mediaFailed).length; },
         get finishDuration() { return finishDuration; },
-        get metrics() { return Object.freeze({ frames: frameSamples, revealDuration, revealing, revealProgress: revealing ? clamp((now() - revealStartedAt) / revealDuration) : (finished ? 1 : 0), averageFrameMs: frameSamples ? Number((frameTimeTotal / frameSamples).toFixed(2)) : 0, lastFrameCostMs: Number(lastFrameCost.toFixed(2)), taskStarts, taskCompletions, taskCount: tasks.length, completed, activeCount, pendingCount: tasks.filter((task) => task.state === 'pending').length, refreshCount, discoveredBands: discoveredBands.size, lastRefreshMs: Number(lastRefreshMs.toFixed(2)), ignoredMutationCount, coalescedMutationCount, nestedScrollCount, geometryMeasureCount, textColorReviewCount, textColorAppliedCount, textColorPreservedCount, typoTaskCount: tasks.filter((task) => (task.typoCount || 0) > 0).length, typingMirrorCount: tasks.filter((task) => !!task.typingMirror).length, sourceDomTypingCount: tasks.filter((task) => task.kind === 'text' && SOURCE_DOM_MODE && (task.sourceVisibleCount || 0) > 0).length, hyperlinkTaskCount: tasks.filter((task) => task.hyperlinkTargets?.length).length, hyperlinkCount: tasks.reduce((sum, task) => sum + (task.hyperlinkTargets?.length || 0), 0), pageTypoAssigned, formatRunCount: tasks.reduce((sum, task) => sum + (task.formatRuns?.length || 0), 0), formatAppliedCount: tasks.reduce((sum, task) => sum + (task.formatAppliedCount || 0), 0), initialViewportExposedAt, initialViewportTaskCount, initialViewportBuildDurationMs: Number(initialViewportBuildDurationMs.toFixed(1)), handoffWorkerDeltaPx: Number(handoffWorkerDeltaPx.toFixed(4)), handoffMoteDeltaPx: Number(handoffMoteDeltaPx.toFixed(4)), activeWorkerBudget: desiredWorkerCount(), pageHeight: document.documentElement.scrollHeight, pageBands: tasks.reduce((bands, task) => (bands.add(task.pageBand), bands), new Set()).size, sourceCanvasContentPaintCount: legacyCanvasContentPaintCount, renderMode: SOURCE_DOM_MODE ? (ambientMode ? 'ambient-agents-only' : 'source-dom-in-place') : (ambientMode ? 'ambient-source-dom' : (incrementalBuildMode ? 'live-overlay' : (finishing ? 'snapshot-settle' : 'blueprint'))), sourceDomMode: SOURCE_DOM_MODE, typingFontMode: String(config.typingFontFamily || 'site-default'), typingDefaultFontFamily: SITE_DEFAULT_FONT_FAMILY, sourceFormatSelectionCount: sourceFormatHighlight?.size || 0, sourceFormattedOwnerCount: tasks.reduce((sum, task) => sum + (task.sourceFormattedOwnerCount || 0), 0), sourceTypographyCommittedCount: tasks.filter(task => task.sourceTypographyCommitted).length, sourceTextHighlightSupported: SOURCE_TEXT_HIGHLIGHT_SUPPORTED, sourceTextTaskCount: sourceTextTasks.size, sourceTextOwnerStyleCount: sourceTextOwnerRecords.size, sourceElementMaskCount: sourceTaskRules.size, sourceStaleRuleCount: Math.max(0, (sourceDomStyleSheet?.cssRules?.length || 0) - sourceTaskRules.size), sourceCaretCount: sourceTextTasks.size ? [...sourceTextTasks].filter((task) => (USE_WEBKIT_GLYPH_FALLBACK ? task.typingMirror?.caret?.isConnected : task.sourceCaret?.isConnected)).length : 0, typingCompatibilityMode: USE_WEBKIT_GLYPH_FALLBACK ? (IS_WEBKIT_ENGINE ? 'webkit-dom-glyph-fallback' : 'dom-glyph-fallback') : 'css-custom-highlight', sourceRuleCount: sourceDomStyleSheet?.cssRules?.length || 0, finishSnapshotValid: SOURCE_DOM_MODE ? false : finishSnapshotValid, livePageExposed, handoffMode: SOURCE_DOM_MODE ? 'source-dom-in-place' : 'direct-source-dom', morphTransitionCount: 0, copyRenderCount: 0, copyToolPaintCount, sourceFormatSelectionPaintCount, duplicateFrameCount: tasks.filter((task) => !!task.groupMaster && task.kind === 'frame').length, rulerVisible, rulerProgress: Number(rulerProgress.toFixed(3)), rulerGeometry: rulerGeometry ? { horizontal: { ...rulerGeometry.horizontal }, vertical: { ...rulerGeometry.vertical }, target: { ...rulerGeometry.target }, anchor: { ...rulerGeometry.anchor }, projectionSegments: 0, fullViewportEdges: !!rulerGeometry.fullViewportEdges } : null, rulerShellMeasureCount, rulerMode: 'viewport-edge-scales', indexedElements: taskIndex.size, indexedDiscoveryNodes, visibleCandidateCount, paintBandCount: paintBands.size, supervisorCount: supervisors.length, activeSupervisorCount: supervisors.filter((sup) => sup.activeCount > 0).length, supervisorDepth: supervisors.reduce((depth, sup) => Math.max(depth, sup.depth), 0), maxTasks: MAX_TASKS }); },
-        get config() { return Object.freeze({ ...config, maxTasks: MAX_TASKS, maxDiscoveryNodes: MAX_DISCOVERY_NODES, speed: speedMultiplier, agentSpeed: AGENT_SPEED_MULTIPLIER, agentVisual: 'glowing-dots', glowIntensity: GLOW_INTENSITY, buildTextColor: BUILD_TEXT_COLOR, textColorPolicy: 'white-base-semantic-phrases-only', agentCount: workers.length, buildPolicy: 'visible-viewport-only', initialViewportExposedAt, initialViewportTaskCount }); },
+        get metrics() { return Object.freeze({ frames: frameSamples, revealDuration, revealing, revealProgress: revealing ? clamp((now() - revealStartedAt) / revealDuration) : (finished ? 1 : 0), averageFrameMs: frameSamples ? Number((frameTimeTotal / frameSamples).toFixed(2)) : 0, lastFrameCostMs: Number(lastFrameCost.toFixed(2)), taskStarts, taskCompletions, taskCount: tasks.length, completed, activeCount, pendingCount: tasks.filter((task) => task.state === 'pending').length, suspendedTaskCount: tasks.filter((task) => task.suspendedProgress != null).length, taskSuspendCount: tasks.reduce((sum, task) => sum + (task.suspendCount || 0), 0), taskResumeCount: tasks.reduce((sum, task) => sum + (task.resumeCount || 0), 0), dustParticleCount: 0, diffuseGlowCount: 0, refreshCount, discoveredBands: discoveredBands.size, lastRefreshMs: Number(lastRefreshMs.toFixed(2)), ignoredMutationCount, coalescedMutationCount, nestedScrollCount, geometryMeasureCount, textColorReviewCount, textColorAppliedCount, textColorPreservedCount, typoTaskCount: tasks.filter((task) => (task.typoCount || 0) > 0).length, typingMirrorCount: tasks.filter((task) => !!task.typingMirror).length, sourceDomTypingCount: tasks.filter((task) => task.kind === 'text' && SOURCE_DOM_MODE && (task.sourceVisibleCount || 0) > 0).length, hyperlinkTaskCount: tasks.filter((task) => task.hyperlinkTargets?.length).length, hyperlinkCount: tasks.reduce((sum, task) => sum + (task.hyperlinkTargets?.length || 0), 0), pageTypoAssigned, formatRunCount: tasks.reduce((sum, task) => sum + (task.formatRuns?.length || 0), 0), formatAppliedCount: tasks.reduce((sum, task) => sum + (task.formatAppliedCount || 0), 0), initialViewportExposedAt, initialViewportTaskCount, initialViewportBuildDurationMs: Number(initialViewportBuildDurationMs.toFixed(1)), handoffWorkerDeltaPx: Number(handoffWorkerDeltaPx.toFixed(4)), handoffMoteDeltaPx: Number(handoffMoteDeltaPx.toFixed(4)), activeWorkerBudget: desiredWorkerCount(), pageHeight: document.documentElement.scrollHeight, pageBands: tasks.reduce((bands, task) => (bands.add(task.pageBand), bands), new Set()).size, sourceCanvasContentPaintCount: legacyCanvasContentPaintCount, renderMode: SOURCE_DOM_MODE ? (ambientMode ? 'ambient-agents-only' : 'source-dom-in-place') : (ambientMode ? 'ambient-source-dom' : (incrementalBuildMode ? 'live-overlay' : (finishing ? 'snapshot-settle' : 'blueprint'))), sourceDomMode: SOURCE_DOM_MODE, typingFontMode: String(config.typingFontFamily || 'site-default'), typingDefaultFontFamily: SITE_DEFAULT_FONT_FAMILY, sourceFormatSelectionCount: sourceFormatHighlight?.size || 0, sourceFormattedOwnerCount: tasks.reduce((sum, task) => sum + (task.sourceFormattedOwnerCount || 0), 0), sourceTypographyCommittedCount: tasks.filter(task => task.sourceTypographyCommitted).length, sourceTextHighlightSupported: SOURCE_TEXT_HIGHLIGHT_SUPPORTED, sourceTextTaskCount: sourceTextTasks.size, sourceTextOwnerStyleCount: sourceTextOwnerRecords.size, sourceElementMaskCount: sourceTaskRules.size, sourceStaleRuleCount: Math.max(0, (sourceDomStyleSheet?.cssRules?.length || 0) - sourceTaskRules.size), sourceCaretCount: sourceTextTasks.size ? [...sourceTextTasks].filter((task) => (USE_WEBKIT_GLYPH_FALLBACK ? task.typingMirror?.caret?.isConnected : task.sourceCaret?.isConnected)).length : 0, typingCompatibilityMode: USE_WEBKIT_GLYPH_FALLBACK ? (IS_WEBKIT_ENGINE ? 'webkit-dom-glyph-fallback' : 'dom-glyph-fallback') : 'css-custom-highlight', sourceRuleCount: sourceDomStyleSheet?.cssRules?.length || 0, finishSnapshotValid: SOURCE_DOM_MODE ? false : finishSnapshotValid, livePageExposed, handoffMode: SOURCE_DOM_MODE ? 'source-dom-in-place' : 'direct-source-dom', morphTransitionCount: 0, copyRenderCount: 0, copyToolPaintCount, sourceFormatSelectionPaintCount, duplicateFrameCount: tasks.filter((task) => !!task.groupMaster && task.kind === 'frame').length, rulerVisible, rulerProgress: Number(rulerProgress.toFixed(3)), rulerGeometry: rulerGeometry ? { horizontal: { ...rulerGeometry.horizontal }, vertical: { ...rulerGeometry.vertical }, target: { ...rulerGeometry.target }, anchor: { ...rulerGeometry.anchor }, projectionSegments: 0, fullViewportEdges: !!rulerGeometry.fullViewportEdges } : null, rulerShellMeasureCount, rulerMode: 'viewport-edge-scales', indexedElements: taskIndex.size, indexedDiscoveryNodes, visibleCandidateCount, paintBandCount: paintBands.size, supervisorCount: supervisors.length, activeSupervisorCount: supervisors.filter((sup) => sup.activeCount > 0).length, supervisorDepth: supervisors.reduce((depth, sup) => Math.max(depth, sup.depth), 0), maxTasks: MAX_TASKS }); },
+        get config() { return Object.freeze({ ...config, maxTasks: MAX_TASKS, maxDiscoveryNodes: MAX_DISCOVERY_NODES, speed: speedMultiplier, agentSpeed: AGENT_SPEED_MULTIPLIER, agentVisual: 'crisp-dots', buildTextColor: BUILD_TEXT_COLOR, textColorPolicy: 'white-base-semantic-phrases-only', agentCount: workers.length, buildPolicy: 'visible-viewport-only', initialViewportExposedAt, initialViewportTaskCount }); },
         on(name, listener) { if (typeof listener !== 'function') return engineApi; const set = eventHandlers.get(name) || new Set(); set.add(listener); eventHandlers.set(name, set); return engineApi; },
         off(name, listener) { const set = eventHandlers.get(name); if (set) { set.delete(listener); if (!set.size) eventHandlers.delete(name); } return engineApi; },
         pause() { if (destroyed || paused) return engineApi; paused = true; if (raf) cancelAnimationFrame(raf); raf = 0; syncPhase('api-pause'); return engineApi; },

@@ -1,4 +1,4 @@
-"""Chromium regression runner for the DOM-native EveristeNoir Swarm Engine v6.0.10, including the Safari-UA fallback path.
+"""Chromium regression runner for the DOM-native EveristeNoir Swarm Engine v6.0.13, including the Safari-UA fallback path.
 
 Requirements:
   pip install playwright
@@ -36,6 +36,7 @@ STRUCTURE_FIXTURE = (ROOT / 'tests' / 'structure-recognition-regression.html').r
 SOURCE_FIXTURE = (ROOT / 'tests' / 'source-dom-regression.html').read_text(encoding='utf-8')
 COPY_FIXTURE = (ROOT / 'tests' / 'copy-paste-regression.html').read_text(encoding='utf-8')
 DYNAMIC_FIXTURE = (ROOT / 'tests' / 'dynamic-lifecycle-regression.html').read_text(encoding='utf-8')
+SUSPEND_RESUME_FIXTURE = (ROOT / 'tests' / 'suspend-resume-regression.html').read_text(encoding='utf-8')
 
 
 def launch_options() -> dict:
@@ -95,7 +96,7 @@ def viewport_test(playwright, width: int, height: int, start: str) -> dict:
       workerCount: EveristeNoirSwarm.workerCount,
       tasks: EveristeNoirSwarm.taskStates.map(t => ({id:t.id,y:t.y,state:t.state,hidden:t.hiddenByEngine,mask:t.sourceMaskMode}))
     })''')
-    assert initial['version'] == '6.0.10', initial
+    assert initial['version'] == '6.0.13', initial
     assert initial['metrics']['sourceDomMode'] is True, initial
     assert initial['metrics']['handoffMode'] == 'source-dom-in-place', initial
     assert initial['metrics']['copyRenderCount'] == 0 and initial['metrics']['morphTransitionCount'] == 0, initial
@@ -285,7 +286,7 @@ def source_dom_test(playwright) -> dict:
         tasks: EveristeNoirSwarm.taskStates.filter(t => t.state === 'active').map(t => ({kind:t.kind, id:t.id, mask:t.sourceMaskMode, textVisible:t.sourceVisibleCount}))
       };
     }''')
-    assert first['version'] == '6.0.10' and first['sourceDomMode'], first
+    assert first['version'] == '6.0.13' and first['sourceDomMode'], first
     assert first['highlightSupported'] and first['highlightCount'] > 0 and first['highlightedText'], first
     assert first['sourceOwnerStyleCount'] > 0, first
     # Typing is intentionally neutral: white, regular, upright, and set in
@@ -518,7 +519,7 @@ def native_typography_test(playwright) -> dict:
     errors = attach_errors(page)
     page.set_content(NATIVE_TYPOGRAPHY_FIXTURE, wait_until='load')
     page.add_script_tag(content=ENGINE)
-    page.wait_for_function("window.EveristeNoirSwarm?.version === '6.0.10'", timeout=10000)
+    page.wait_for_function("window.EveristeNoirSwarm?.version === '6.0.13'", timeout=10000)
     page.wait_for_function('''() => {
       const highlight = CSS.highlights?.get('everisteNoirSourceTyping');
       return !!highlight && highlight.size > 0
@@ -636,7 +637,7 @@ def copy_paste_tool_test(playwright) -> dict:
       };
     }""")
     page.add_script_tag(content=ENGINE)
-    page.wait_for_function("!!window.EveristeNoirSwarm && EveristeNoirSwarm.version === '6.0.10'", timeout=10000)
+    page.wait_for_function("!!window.EveristeNoirSwarm && EveristeNoirSwarm.version === '6.0.13'", timeout=10000)
     page.wait_for_function("""() => {
       const task = EveristeNoirSwarm.taskStates.find(t => t.elementId === 'copy-target' && t.kind === 'frame');
       return task && task.duplicateMasterElementId === 'copy-master' && task.duplicateIndex === 1
@@ -731,7 +732,7 @@ def dynamic_lifecycle_test(playwright) -> dict:
     page.evaluate("window.__rootRef = document.querySelector('#site'); window.__headerRef = document.querySelector('#original-header'); window.__headingTextRef = document.querySelector('#original-heading').firstChild;")
     page.add_script_tag(content=ENGINE)
     page.wait_for_function('!!window.EveristeNoirSwarm', timeout=10000)
-    page.wait_for_function("EveristeNoirSwarm.state === 'ambient' && EveristeNoirSwarm.completedCount === EveristeNoirSwarm.taskCount && EveristeNoirSwarm.ambientMoteCount > 0", timeout=60000)
+    page.wait_for_function("EveristeNoirSwarm.state === 'ambient' && EveristeNoirSwarm.completedCount === EveristeNoirSwarm.taskCount && EveristeNoirSwarm.agents.length > 0 && EveristeNoirSwarm.ambientMoteCount === 0", timeout=60000)
     initial = page.evaluate('''() => ({
       version: EveristeNoirSwarm.version,
       state: EveristeNoirSwarm.state,
@@ -748,9 +749,9 @@ def dynamic_lifecycle_test(playwright) -> dict:
       agents: EveristeNoirSwarm.agents.map(a => ({x:a.x,y:a.y})),
       motes: EveristeNoirSwarm.motes.map(m => ({x:m.x,y:m.y}))
     })''')
-    assert initial['version'] == '6.0.10' and initial['state'] == 'ambient', initial
+    assert initial['version'] == '6.0.13' and initial['state'] == 'ambient', initial
     assert initial['taskCount'] > 0 and initial['completedCount'] == initial['taskCount'], initial
-    assert initial['ambientMoteCount'] > 0 and initial['overlayConnected'], initial
+    assert initial['ambientMoteCount'] == 0 and initial['motes'] == [] and initial['agents'] and initial['overlayConnected'], initial
     assert initial['renderMode'] == 'ambient-agents-only', initial
     assert initial['rootSame'] and initial['headerSame'] and initial['textNodeSame'], initial
     assert initial['originalHref'] == 'https://example.com/reference', initial
@@ -822,7 +823,7 @@ def dynamic_lifecycle_test(playwright) -> dict:
     assert final['taskCount'] > initial['taskCount'] and final['completedCount'] == final['taskCount'], final
     assert final['dynamicVisible'] and 'without a reload' in final['dynamicText'], final
     assert final['dynamicHref'] == 'https://example.com/dynamic', final
-    assert final['rootSame'] and final['sectionSame'] and final['overlayConnected'] and final['ambientMoteCount'] > 0, final
+    assert final['rootSame'] and final['sectionSame'] and final['overlayConnected'] and final['ambientMoteCount'] == 0, final
     assert final['renderMode'] in ('source-dom-in-place', 'ambient-agents-only'), final
     assert final['copyRenderCount'] == 0 and final['canvasContentPaints'] == 0 and final['morphTransitionCount'] == 0, final
 
@@ -1009,7 +1010,7 @@ def safari_glyph_fallback_test(playwright) -> dict:
         sourceText: document.querySelector('h1').textContent
       };
     }''')
-    assert during['version'] == '6.0.10', during
+    assert during['version'] == '6.0.13', during
     assert during['mode'] == 'webkit-dom-glyph-fallback', during
     assert during['taskModel'] == 'webkit-source-anchored-glyph-fallback', during
     assert during['glyphCount'] > 0 and during['visibleGlyphCount'] > 0, during
@@ -1144,7 +1145,7 @@ def safari_production_shell_test(playwright) -> dict:
         averageFrameMs: EveristeNoirSwarm.metrics.averageFrameMs
       };
     }''')
-    assert during['version'] == '6.0.10', during
+    assert during['version'] == '6.0.13', during
     assert during['mode'] == 'webkit-dom-glyph-fallback', during
     assert during['glyphCount'] > 0 and during['visibleGlyphCount'] > 0, during
     assert during['caretCount'] > 0, during
@@ -1162,9 +1163,260 @@ def safari_production_shell_test(playwright) -> dict:
     return {'productionSiteWebKitPath': during, 'errors': errors,
             'note': 'Production CSS and site shell tested under Safari UA in Chromium; native Safari still required.'}
 
+def suspend_resume_test(playwright, engine_path: str = 'blink') -> dict:
+    """Scroll a partially typed task away and back; assert its exact frontier resumes."""
+    browser = playwright.chromium.launch(**launch_options())
+    user_agent = None
+    if engine_path == 'webkit':
+        user_agent = ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
+                      'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15')
+    elif engine_path == 'gecko':
+        user_agent = ('Mozilla/5.0 (X11; Linux x86_64; rv:135.0) '
+                      'Gecko/20100101 Firefox/135.0')
+    context = browser.new_context(viewport={'width': 1280, 'height': 600}, user_agent=user_agent)
+    page = context.new_page()
+    errors = attach_errors(page)
+    page.set_content(SUSPEND_RESUME_FIXTURE, wait_until='load')
+    page.evaluate("window.__resumeSourceNode = document.querySelector('#resume-long-text').firstChild")
+    page.add_script_tag(content=ENGINE)
+    page.wait_for_function("!!window.EveristeNoirSwarm && EveristeNoirSwarm.version === '6.0.13'", timeout=10000)
 
-parser = argparse.ArgumentParser(description='Run DOM-native v6.0.10 Chromium regressions and Safari-UA fallback checks.')
-parser.add_argument('--only', choices=['source-dom','source-elements','typing','typography','copy-paste','desktop-top','desktop-bottom','mobile-top','mobile-bottom','structure','ruler','dynamic-lifecycle','safari-typing','safari-site','all'], default='source-dom')
+    page.wait_for_function('''() => {
+      const task = EveristeNoirSwarm.taskStates.find(t => t.elementId === 'resume-long-text' && t.kind === 'text');
+      return !!task && task.state === 'active' && task.progress > .47 && task.progress < .95
+        && task.sourceVisibleCount > 12;
+    }''', timeout=90000)
+    before = page.evaluate('''() => {
+      const task = EveristeNoirSwarm.taskStates.find(t => t.elementId === 'resume-long-text' && t.kind === 'text');
+      const host = document.querySelector('.noir-swarm-overlay-host');
+      const glyph = host?.shadowRoot?.querySelector('.noir-typing-glyph[style*="visibility: visible"]')
+        || host?.shadowRoot?.querySelector('.noir-typing-glyph');
+      const rect = glyph?.getBoundingClientRect();
+      const wrapper = host?.shadowRoot?.querySelector('.noir-typing-wrap');
+      window.__resumeGlyphNode = glyph || null;
+      return {
+        id: task.id, progress: task.progress, sourceVisibleCount: task.sourceVisibleCount,
+        typingMirrorRetained: task.typingMirrorRetained, typingScrollProjection: task.typingScrollProjection, caretAnchored: task.typingCaretAnchored,
+        glyphConnected: !!glyph?.isConnected,
+        glyphRect: rect ? {x:rect.x,y:rect.y,width:rect.width,height:rect.height} : null,
+        dustParticleCount: EveristeNoirSwarm.metrics.dustParticleCount,
+        moteCount: EveristeNoirSwarm.motes.length,
+        refreshCount: EveristeNoirSwarm.metrics.refreshCount
+      };
+    }''')
+    assert before['progress'] > .47 and before['progress'] < .95, before
+    assert before['sourceVisibleCount'] > 12 and before['caretAnchored'], before
+    assert before['dustParticleCount'] == 0 and before['moteCount'] == 0, before
+    if engine_path == 'webkit':
+        assert before['typingMirrorRetained'] and before['glyphConnected'] and before['glyphRect'], before
+        assert before['typingScrollProjection'] == 'document-wrapper-transform', before
+        # A modest in-view scroll should move the existing glyph via one wrapper
+        # transform while leaving every glyph's local source coordinate untouched.
+        page.evaluate("window.scrollTo({top:48, left:0, behavior:'instant'})")
+        page.wait_for_timeout(100)
+        projected = page.evaluate('''() => {
+          const host=document.querySelector('.noir-swarm-overlay-host');
+          const glyph=window.__resumeGlyphNode;
+          const wrapper=host?.shadowRoot?.querySelector('.noir-typing-wrap');
+          const rect=glyph?.getBoundingClientRect();
+          return {scrollY:scrollY, rect:rect?{x:rect.x,y:rect.y}:null,
+            transform:wrapper?.style.transform || '',
+            mode:EveristeNoirSwarm.taskStates.find(t=>t.elementId==='resume-long-text'&&t.kind==='text')?.typingScrollProjection};
+        }''')
+        assert projected['scrollY'] >= 40 and projected['rect'], projected
+        assert abs(projected['rect']['y'] - (before['glyphRect']['y'] - projected['scrollY'])) <= 1.5, {'before':before,'projected':projected}
+        assert 'translate3d' in projected['transform'] and projected['mode'] == 'document-wrapper-transform', projected
+        page.evaluate("window.scrollTo({top:0, left:0, behavior:'instant'})")
+        page.wait_for_timeout(80)
+        restored = page.evaluate('''() => { const r=window.__resumeGlyphNode?.getBoundingClientRect();
+          return r?{x:r.x,y:r.y}:null; }''')
+        assert restored and abs(restored['y']-before['glyphRect']['y'])<=1.5, {'before':before,'restored':restored}
+
+    page.evaluate('scrollTo(0, document.documentElement.scrollHeight - innerHeight)')
+    page.wait_for_function('''id => {
+      const task = EveristeNoirSwarm.taskStates.find(t => t.id === id);
+      return !!task && task.state === 'pending' && task.wasSuspended
+        && task.suspendedProgress !== null && task.suspendCount >= 1;
+    }''', arg=before['id'], timeout=10000)
+    suspended = page.evaluate('''id => {
+      const task = EveristeNoirSwarm.taskStates.find(t => t.id === id);
+      return {
+        state: task.state, progress: task.progress, suspendedProgress: task.suspendedProgress,
+        sourceVisibleCount: task.sourceVisibleCount,
+        suspendedSourceVisibleCount: task.suspendedSourceVisibleCount,
+        typingMirrorRetained: task.typingMirrorRetained, caretAnchored: task.typingCaretAnchored,
+        suspendCount: task.suspendCount, refreshCount: EveristeNoirSwarm.metrics.refreshCount
+      };
+    }''', before['id'])
+    assert abs(suspended['progress'] - suspended['suspendedProgress']) < .0005, suspended
+    assert suspended['sourceVisibleCount'] == suspended['suspendedSourceVisibleCount'], suspended
+    assert suspended['sourceVisibleCount'] >= before['sourceVisibleCount'], {'before':before,'suspended':suspended}
+    if engine_path == 'webkit':
+        assert suspended['typingMirrorRetained'], suspended
+        assert page.evaluate('window.__resumeGlyphNode?.isConnected === true'), suspended
+
+    page.wait_for_timeout(260)
+    frozen = page.evaluate('''id => {
+      const task = EveristeNoirSwarm.taskStates.find(t => t.id === id);
+      return {progress:task.progress, visible:task.sourceVisibleCount, suspended:task.suspendedProgress};
+    }''', before['id'])
+    assert abs(frozen['progress'] - suspended['progress']) < .0005, {'suspended':suspended,'frozen':frozen}
+    assert frozen['visible'] == suspended['sourceVisibleCount'], {'suspended':suspended,'frozen':frozen}
+
+    page.evaluate('scrollTo(0, 0)')
+    page.wait_for_function('''id => {
+      const task = EveristeNoirSwarm.taskStates.find(t => t.id === id);
+      return !!task && task.state === 'active' && task.resumeCount >= 1
+        && task.resumeFromProgress !== null;
+    }''', arg=before['id'], timeout=15000)
+    resumed = page.evaluate('''id => {
+      const task = EveristeNoirSwarm.taskStates.find(t => t.id === id);
+      const host = document.querySelector('.noir-swarm-overlay-host');
+      const glyph = window.__resumeGlyphNode;
+      const rect = glyph?.getBoundingClientRect();
+      return {
+        progress:task.progress, resumeFromProgress:task.resumeFromProgress,
+        visible:task.sourceVisibleCount, resumeFromVisibleCount:task.resumeFromVisibleCount,
+        resumeCount:task.resumeCount, typingMirrorRetained:task.typingMirrorRetained,
+        sameGlyph:!!glyph && glyph.isConnected && host?.shadowRoot?.contains(glyph),
+        glyphRect:rect?{x:rect.x,y:rect.y,width:rect.width,height:rect.height}:null,
+        taskState:task.state, refreshCount:EveristeNoirSwarm.metrics.refreshCount
+      };
+    }''', before['id'])
+    assert abs(resumed['resumeFromProgress'] - suspended['suspendedProgress']) < .0005, {'suspended':suspended,'resumed':resumed}
+    assert resumed['resumeFromVisibleCount'] == suspended['suspendedSourceVisibleCount'], {'suspended':suspended,'resumed':resumed}
+    assert resumed['progress'] >= suspended['progress'] - .0005, {'suspended':suspended,'resumed':resumed}
+    assert resumed['visible'] >= suspended['sourceVisibleCount'], {'suspended':suspended,'resumed':resumed}
+    if engine_path == 'webkit':
+        assert resumed['typingMirrorRetained'] and resumed['sameGlyph'], resumed
+        if before['glyphRect'] and resumed['glyphRect']:
+            drift = max(abs(before['glyphRect'][axis] - resumed['glyphRect'][axis]) for axis in ('x','y'))
+            assert drift <= 1.5, {'before':before,'resumed':resumed,'glyphDriftPx':drift}
+            resumed['glyphDriftPx'] = round(drift, 3)
+
+    page.wait_for_function('''id => {
+      const task = EveristeNoirSwarm.taskStates.find(t => t.id === id);
+      return task && (task.progress > task.resumeFromProgress + .012
+        || task.sourceVisibleCount > task.resumeFromVisibleCount + 2);
+    }''', arg=before['id'], timeout=10000)
+    advanced = page.evaluate('''id => {
+      const task = EveristeNoirSwarm.taskStates.find(t => t.id === id);
+      return {progress:task.progress, visible:task.sourceVisibleCount,
+        resumeFromProgress:task.resumeFromProgress, resumeFromVisibleCount:task.resumeFromVisibleCount,
+        suspendCount:task.suspendCount, resumeCount:task.resumeCount};
+    }''', before['id'])
+    assert advanced['progress'] >= advanced['resumeFromProgress'], advanced
+    assert advanced['visible'] >= advanced['resumeFromVisibleCount'], advanced
+
+    # A second offscreen cycle proves the saved frontier can be reused repeatedly.
+    page.evaluate('scrollTo(0, document.documentElement.scrollHeight - innerHeight)')
+    page.wait_for_function('''id => {
+      const task = EveristeNoirSwarm.taskStates.find(t => t.id === id);
+      return task && task.state === 'pending' && task.wasSuspended && task.suspendCount >= 2;
+    }''', arg=before['id'], timeout=10000)
+    suspended2 = page.evaluate('''id => {
+      const task = EveristeNoirSwarm.taskStates.find(t => t.id === id);
+      return {progress:task.progress,saved:task.suspendedProgress,visible:task.sourceVisibleCount,
+        savedVisible:task.suspendedSourceVisibleCount,suspendCount:task.suspendCount};
+    }''', before['id'])
+    assert abs(suspended2['progress']-suspended2['saved']) < .0005, suspended2
+    assert suspended2['visible'] == suspended2['savedVisible'], suspended2
+    page.wait_for_timeout(140)
+    frozen2 = page.evaluate('''id => { const t=EveristeNoirSwarm.taskStates.find(x=>x.id===id); return {progress:t.progress,visible:t.sourceVisibleCount}; }''', before['id'])
+    assert abs(frozen2['progress']-suspended2['progress']) < .0005 and frozen2['visible'] == suspended2['visible'], {'suspended':suspended2,'frozen':frozen2}
+    page.evaluate('scrollTo(0,0)')
+    page.wait_for_function('''id => {
+      const task = EveristeNoirSwarm.taskStates.find(t => t.id === id);
+      return task && task.state === 'active' && task.resumeCount >= 2 && task.resumeFromProgress !== null;
+    }''', arg=before['id'], timeout=15000)
+    resumed2 = page.evaluate('''id => {
+      const t=EveristeNoirSwarm.taskStates.find(x=>x.id===id);
+      const glyph=window.__resumeGlyphNode;
+      const rect=glyph?.getBoundingClientRect();
+      return {progress:t.progress,from:t.resumeFromProgress,visible:t.sourceVisibleCount,
+        fromVisible:t.resumeFromVisibleCount,resumeCount:t.resumeCount,
+        mirror:t.typingMirrorRetained,sameGlyph:!!glyph&&glyph.isConnected,
+        glyphRect:rect?{x:rect.x,y:rect.y}:null};
+    }''', before['id'])
+    assert abs(resumed2['from']-suspended2['saved']) < .0005, {'suspended2':suspended2,'resumed2':resumed2}
+    assert resumed2['fromVisible'] == suspended2['savedVisible'], {'suspended2':suspended2,'resumed2':resumed2}
+    if engine_path == 'webkit':
+        assert resumed2['mirror'] and resumed2['sameGlyph'], resumed2
+        if before['glyphRect'] and resumed2['glyphRect']:
+            drift2=max(abs(before['glyphRect'][axis]-resumed2['glyphRect'][axis]) for axis in ('x','y'))
+            assert drift2 <= 1.5, {'before':before,'resumed2':resumed2,'glyphDriftPx':drift2}
+            resumed2['glyphDriftPx']=round(drift2,3)
+    page.wait_for_function('''id => { const t=EveristeNoirSwarm.taskStates.find(x=>x.id===id); return t&&(t.progress>t.resumeFromProgress+.008||t.sourceVisibleCount>t.resumeFromVisibleCount+2); }''', arg=before['id'], timeout=10000)
+    advanced2 = page.evaluate('''id => { const t=EveristeNoirSwarm.taskStates.find(x=>x.id===id); return {progress:t.progress,visible:t.sourceVisibleCount,from:t.resumeFromProgress,fromVisible:t.resumeFromVisibleCount,resumeCount:t.resumeCount}; }''', before['id'])
+    assert advanced2['progress'] >= advanced2['from'] and advanced2['visible'] >= advanced2['fromVisible'], advanced2
+    assert page.evaluate("document.querySelector('#resume-long-text').firstChild === window.__resumeSourceNode"), 'source text node was replaced'
+    assert not errors, errors
+    page.close(); context.close(); browser.close()
+    return {'enginePath':engine_path,'beforeScroll':before,'suspended':suspended,'frozenOffscreen':frozen,'resumed':resumed,'advancedAfterResume':advanced,'suspendedSecondVisit':suspended2,'frozenSecondVisit':frozen2,'resumedSecondVisit':resumed2,'advancedAfterSecondResume':advanced2,'errors':errors}
+
+def suspend_resume_frame_test(playwright) -> dict:
+    """Verify that non-text source elements preserve their reveal progress too."""
+    browser = playwright.chromium.launch(**launch_options())
+    page = browser.new_page(viewport={'width': 1280, 'height': 600})
+    errors = attach_errors(page)
+    html = """<!doctype html><html><head><meta charset="utf-8"><style>
+      html,body{margin:0;min-height:100%;overflow-x:hidden;background:#111;color:#eee}
+      main{padding:60px 8vw}
+      #resume-frame{width:min(820px,88vw);height:420px;border:1px solid #8b806e;
+        background:linear-gradient(140deg,rgba(117,101,72,.38),rgba(30,29,26,.92));
+        box-shadow:0 20px 48px rgba(0,0,0,.25)}
+      .spacer{height:2000px;pointer-events:none}
+    </style><script>
+      window.EveristeNoirSwarmConfig={root:'main',workers:1,maxWorkers:1,speed:1,agentSpeed:1.3,
+        trigger:1.02,showHud:false,showGuides:true,buildPolicy:'visible-viewport-only',buildViewportMargin:.02};
+    </script></head><body><main data-site-shell>
+      <div id="resume-frame" data-cs="frame"></div><div class="spacer"></div>
+    </main></body></html>"""
+    page.set_content(html, wait_until='load')
+    page.evaluate("window.__frameNode = document.querySelector('#resume-frame')")
+    page.add_script_tag(content=ENGINE)
+    page.wait_for_function("!!window.EveristeNoirSwarm && EveristeNoirSwarm.version === '6.0.13'", timeout=10000)
+    page.wait_for_function("""() => {
+      const task=EveristeNoirSwarm.taskStates.find(t=>t.elementId==='resume-frame'&&t.kind==='frame');
+      return task&&task.state==='active'&&task.progress>.47&&task.progress<.95;
+    }""", timeout=10000)
+    before=page.evaluate("""() => {
+      const t=EveristeNoirSwarm.taskStates.find(x=>x.elementId==='resume-frame'&&x.kind==='frame');
+      return {id:t.id,progress:t.progress,hidden:t.hiddenByEngine};
+    }""")
+    page.evaluate('scrollTo(0,document.documentElement.scrollHeight-innerHeight)')
+    page.wait_for_function("""id => {
+      const t=EveristeNoirSwarm.taskStates.find(x=>x.id===id);
+      return t&&t.state==='pending'&&t.wasSuspended&&t.suspendedProgress!==null;
+    }""", arg=before['id'], timeout=6000)
+    suspended=page.evaluate("""id => {
+      const t=EveristeNoirSwarm.taskStates.find(x=>x.id===id);
+      return {progress:t.progress,saved:t.suspendedProgress,suspendCount:t.suspendCount,hidden:t.hiddenByEngine};
+    }""", before['id'])
+    assert abs(suspended['progress']-suspended['saved'])<.0005, suspended
+    assert suspended['hidden'], suspended
+    page.wait_for_timeout(140)
+    frozen=page.evaluate("id=>EveristeNoirSwarm.taskStates.find(x=>x.id===id).progress",before['id'])
+    assert abs(frozen-suspended['progress'])<.0005, {'suspended':suspended,'frozen':frozen}
+    page.evaluate('scrollTo(0,0)')
+    page.wait_for_function("""id => {
+      const t=EveristeNoirSwarm.taskStates.find(x=>x.id===id);
+      return t&&t.state==='active'&&t.resumeCount===1&&t.resumeFromProgress!==null;
+    }""", arg=before['id'], timeout=8000)
+    resumed=page.evaluate("""id => {
+      const t=EveristeNoirSwarm.taskStates.find(x=>x.id===id);
+      return {progress:t.progress,from:t.resumeFromProgress,resumeCount:t.resumeCount,hidden:t.hiddenByEngine};
+    }""", before['id'])
+    assert abs(resumed['from']-suspended['saved'])<.0005, {'suspended':suspended,'resumed':resumed}
+    assert resumed['progress']>=resumed['from']-.0005, resumed
+    assert page.evaluate("document.querySelector('#resume-frame')===window.__frameNode"), 'source frame element was replaced'
+    assert not errors, errors
+    page.close(); browser.close()
+    return {'beforeScroll':before,'suspended':suspended,'frozenOffscreen':frozen,'resumed':resumed,'errors':errors}
+
+
+parser = argparse.ArgumentParser(description='Run DOM-native v6.0.13 Chromium regressions and Safari-UA fallback checks.')
+parser.add_argument('--only', choices=['source-dom','source-elements','typing','typography','copy-paste','desktop-top','desktop-bottom','mobile-top','mobile-bottom','structure','ruler','dynamic-lifecycle','safari-typing','safari-site','suspend-resume','suspend-resume-gecko','suspend-resume-webkit','suspend-resume-frame','all'], default='source-dom')
 args = parser.parse_args()
 
 with sync_playwright() as playwright:
@@ -1182,16 +1434,22 @@ with sync_playwright() as playwright:
       'onDemandRuler': lambda: ruler_test(playwright),
       'dynamicDomAndAmbientLifecycle': lambda: dynamic_lifecycle_test(playwright),
       'safariGlyphFallback': lambda: safari_glyph_fallback_test(playwright),
-      'safariProductionSiteShell': lambda: safari_production_shell_test(playwright)
+      'safariProductionSiteShell': lambda: safari_production_shell_test(playwright),
+      'suspendResumeBlink': lambda: suspend_resume_test(playwright, 'blink'),
+      'suspendResumeGeckoUA': lambda: suspend_resume_test(playwright, 'gecko'),
+      'suspendResumeWebKitUA': lambda: suspend_resume_test(playwright, 'webkit'),
+      'suspendResumeFrame': lambda: suspend_resume_frame_test(playwright)
     }
     selected = {
       'source-dom':['sourceDomInPlace'], 'source-elements':['sourceElementsInPlace'], 'typing':['wordLikeNativeTyping'], 'typography':['nativeTypographySequence'],
       'copy-paste':['nativeCopyPasteTool'],
       'desktop-top':['desktopTopFirst'], 'desktop-bottom':['desktopBottomFirst'],
       'mobile-top':['mobileTopFirst'], 'mobile-bottom':['mobileBottomFirst'],
-      'structure':['structureRecognition'], 'ruler':['onDemandRuler'], 'dynamic-lifecycle':['dynamicDomAndAmbientLifecycle'], 'safari-typing':['safariGlyphFallback'], 'safari-site':['safariProductionSiteShell'], 'all':list(cases)
+      'structure':['structureRecognition'], 'ruler':['onDemandRuler'], 'dynamic-lifecycle':['dynamicDomAndAmbientLifecycle'], 'safari-typing':['safariGlyphFallback'], 'safari-site':['safariProductionSiteShell'],
+      'suspend-resume':['suspendResumeBlink'], 'suspend-resume-gecko':['suspendResumeGeckoUA'],
+      'suspend-resume-webkit':['suspendResumeWebKitUA'], 'suspend-resume-frame':['suspendResumeFrame'], 'all':list(cases)
     }[args.only]
-    report = {'engine':'6.0.10'}
+    report = {'engine':'6.0.13'}
     for name in selected:
       print(f'Running {name}…', flush=True)
       report[name] = cases[name]()

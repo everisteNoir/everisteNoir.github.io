@@ -1,8 +1,8 @@
-# EveristeNoir Swarm Engine — Consolidated Test Report (v3.4.1 – v6.0.10)
+# EveristeNoir Swarm Engine — Consolidated Test Report (v3.4.1 – v6.0.13)
 
-Historical verification from `v3.4.1` through `v5.9.1`, the selected v5.8 maintenance line and the current v6.0.10 DOM-native release.
+Historical verification from `v3.4.1` through `v5.9.1`, the selected v5.8 maintenance line and the current v6.0.13 DOM-native release.
 
-> **Lineage note:** The historical v5.9.0–v5.9.1 reports describe an earlier experimental branch. The v5.8.8–v5.8.9 maintenance line is retained as an archive. The selected package is now v6.0.10; the v6.0.3 record is retained and the newest verification is appended below.
+> **Lineage note:** The historical v5.9.0–v5.9.1 reports describe an earlier experimental branch. The v5.8.8–v5.8.9 maintenance line is retained as an archive. The selected package is now v6.0.13; the v6.0.3 record is retained and the newest verification is appended below.
 
 ## Historical Release Verification Summary
 
@@ -1213,3 +1213,58 @@ All 14 scenarios passed when run in isolated Chromium processes against the v6.0
 The Safari regression sets a Safari 18.4 user-agent string in Chromium to exercise WebKit-specific branch selection and rendering code, and asserts that a selected format run actually produces source-Range selection rectangles. It is not a real WebKit rendering engine test. Playwright WebKit was not installed and the browser download failed because the environment could not resolve its external host. The user must still test the package in actual Safari on macOS/iOS. iOS Chrome, Firefox and Edge are also routed through the WebKit fallback based on their AppleWebKit token; desktop Gecko Firefox and Blink Chromium retain the existing native path.
 
 No new `.md` file was created. `README.md`, `PROJECT.md`, `CHANGELOG.md`, `ENGINE-NOTES.md` and this existing `TEST-REPORT.md` were updated in place. The package has not been committed or deployed to GitHub.
+
+
+---
+
+# Current Package Verification — v6.0.13 Compositor Scroll Projection and Exact Midpoint Resume
+
+Date: 2026-12-01
+
+## Static checks
+
+- `node --check js/everisteNoir-engine.js` — PASS.
+- `node tests/engine-invariants.test.cjs` — PASS (18 invariant checks), including source-DOM identity, site-default typing and later authored formatting, WebKit glyph fallback, compositor scroll projection, exact suspend/resume, crisp-dot rendering, copy tool, rulers and dynamic DOM lifecycle.
+- `python -m py_compile tests/run-playwright-regressions.py` — PASS.
+- The release archive contains only the five existing Markdown documents: `README.md`, `PROJECT.md`, `CHANGELOG.md`, `ENGINE-NOTES.md` and `TEST-REPORT.md`. No new Markdown document was created.
+
+## Isolated Chromium regression matrix
+
+All 18 scenarios passed when run independently against this exact v6.0.13 source. Running each case in its own Chromium process avoids an environment-level Playwright/Chromium `EPIPE`/timeout observed in some multi-case batches.
+
+| Scenario | Result | Evidence | Errors |
+|---|---|---|---:|
+| Source DOM in-place | PASS | Original root, heading, text node, frame, image and clipped elements preserved; no replacement page, canvas page-text paint or root morph | 0 |
+| Source frame/image reveal | PASS | Original source nodes and measured geometry retained; reveal masks applied to the real elements | 0 |
+| Typing and hyperlink | PASS | Site-default font, white/400/normal typing, source-anchored caret, 6/6 authored format runs and hyperlink commit; original destination preserved | 0 |
+| Typography sequence | PASS | Content-root Trebuchet MS during typing/selection; authored Georgia, bold 700 and italic restored after selection | 0 |
+| Copy/paste | PASS | Master/target identities and rectangles unchanged; wireframe-only gesture; zero page clone and zero canvas page-content paint | 0 |
+| Desktop top/bottom | PASS | Completed tasks retained 17/17 and 23/23 after scroll-away/return; `refreshCount=1`; average frame samples 1.03/1.31 ms | 0 |
+| Mobile top/bottom | PASS | Completed tasks retained 19/19 and 29/29 after scroll-away/return; `refreshCount=1`; average frame samples 1.21/1.01 ms | 0 |
+| Structure / ruler | PASS | Semantic headings classified correctly; edge ruler appears for measurement and retracts after snap | 0 |
+| Dynamic DOM / ambient | PASS | 11/11 initial tasks → 15/15 after insertion → ambient; 8 primary dots continue moving without scroll; dust/motes/glow metrics are zero; pause/resume/destroy preserve the original DOM | 0 |
+| Safari-UA glyph fallback | PASS (UA path only) | WebKit route renders source-anchored DOM glyphs and visible selection rectangles; 6/6 authored format runs commit; masks/glyphs cleaned | 0 |
+| Safari-UA production shell | PASS (UA path only) | Production portfolio CSS and boot cloak; Manrope content-root font, white/400/normal glyphs, original shell/heading/text-node/link identity; max measured anchor error 0 px | 0 |
+| Blink text suspend/resume | PASS | Two offscreen cycles; progress and source-visible frontier freeze exactly and resume from saved values | 0 |
+| Gecko-UA text suspend/resume | PASS (UA path only) | Two offscreen cycles; exact progress/frontier restored before the next text progression | 0 |
+| WebKit-UA text suspend/resume | PASS (UA path only) | Same glyph DOM node retained through two cycles; compositor projection restores its original rectangle with measured drift 0 px | 0 |
+| Frame suspend/resume | PASS | Frame task suspends at 0.473, resumes from 0.473 and then advances to 0.506 | 0 |
+
+## Midpoint continuation and WebKit scroll projection
+
+Text-task checkpoints were taken around 47–49% normalized progress rather than at the first few characters. Progress, `sourceVisibleCount`, typing/caret frontier and saved resume fields remained frozen while the task was outside the visible viewport. On return, `resumeFromProgress` and `resumeFromVisibleCount` matched the captured values before the next character action advanced. A second offscreen cycle repeated the same assertions.
+
+- **Blink:** first suspension at 0.471 / 401 visible graphemes; second at 0.474 / 404. Both values remained frozen offscreen and resumed from the exact saved frontier.
+- **Gecko route:** first suspension at 0.471 / 403; second at 0.473 / 406. Both cycles resumed without replaying earlier characters.
+- **WebKit route:** before scroll, 0.472 / 410 visible graphemes. A 48 px in-view document scroll moved the existing glyph through a single `translate3d()` wrapper transform; the glyph returned to its original rectangle before suspension. First suspension was 0.486 / 423 and resumed from 0.486 / 423 with the same glyph object and 0 px measured drift. The second suspension was 0.491 / 426 and resumed with the same glyph and 0 px drift, then advanced to 0.496 / 429.
+- **Frame task:** suspended at 0.473; offscreen progress stayed frozen; resume began from 0.473 and advanced to 0.506.
+
+`typingScrollProjection` reports `document-wrapper-transform` for ordinary document text and `dynamic-range` for sticky/nested-scroll content. Normal window scrolling updates the wrapper once instead of rewriting every glyph/caret `left/top`; dynamically positioned anchors keep the measured Range path.
+
+## Agent appearance and ambient lifecycle
+
+`metrics.dustParticleCount=0`, `ambientMoteCount=0`, `motes=[]` and `metrics.diffuseGlowCount=0`. Glow sprites, diffuse halos, secondary dust, satellites, orbit particles, detached sparks, trails and inter-particle links are absent. The 8 primary point agents continue moving in ambient mode; the dynamic fixture measured a maximum sampled agent displacement of 5.91 px over 700 ms without scroll input. Compact reticles remain only during concrete tool actions such as selection, measurement, alignment and copy/paste.
+
+## Verification boundary
+
+The 18 automated browser scenarios ran in Chromium. Blink and Gecko cases exercise their renderer-specific branches through user-agent routing; Safari cases select the AppleWebKit branch through a Safari user-agent and include the real portfolio CSS, but they do not certify native Safari/WebKit rasterization or compositing. Native Safari/macOS/iOS testing is still required on the target device. The source, syntax, invariants and fixtures pass locally; no GitHub commit or deployment was performed.

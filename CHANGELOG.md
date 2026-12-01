@@ -1,8 +1,8 @@
-# EveristeNoir Swarm Engine — Complete Changelog (v3.1 – v6.0.8)
+# EveristeNoir Swarm Engine — Complete Changelog (v3.1 – v6.0.10)
 
 ---
 
-Historical release entries from `v3.1` through `v5.9.1` are preserved. The selected v5.8 maintenance line is retained as a historical branch; the current distributable is the v6.0.8 DOM-native line.
+Historical release entries from `v3.1` through `v5.9.1` are preserved. The selected v5.8 maintenance line is retained as a historical branch; the current distributable is the v6.0.10 DOM-native line.
 
 ---
 
@@ -632,4 +632,57 @@ Frame-cost values are local fixture measurements, not guarantees for arbitrary h
 - Chromium `--only dynamic-lifecycle` — PASS: initial viewport build completed 11/11 tasks and entered ambient mode; particles moved without scroll; a MutationObserver insertion raised the graph to 15 tasks and all 15/15 returned to ambient; root/header/text-node identity and both original `href` values remained unchanged; copy render, page-content canvas paint and morph counters remained zero.
 - Runtime API lifecycle — PASS within the same isolated fixture: `pause()` froze the frame counter (933 → 933 over 260 ms); `resume()` returned to ambient and particle movement resumed; `destroy()` removed the overlay and engine-owned building state while keeping original source nodes, visible content and links intact.
 
-Frame-cost values are local fixture measurements, not guarantees for arbitrary hardware. The complete current Chromium matrix contains 12 isolated scenarios; the package has not been deployed to the live GitHub branch.
+Frame-cost values are local fixture measurements, not guarantees for arbitrary hardware. The v6.0.8 Chromium matrix contained 12 isolated scenarios; the package has not been deployed to the live GitHub branch.
+
+---
+
+## v6.0.9 — WebKit source-anchored glyph fallback
+
+### Fixed
+- Fixed missing text in Safari/WebKit when `CSS.highlights` exists but WebKit does not paint particular ranges in nested inline, flex or anonymous text-box structures. WebKit no longer relies on CSS Custom Highlight to make masked source text visible.
+- Added a source-anchored DOM-glyph rendering path. Each visible grapheme is an `aria-hidden` overlay span positioned from the immutable source `Range` rectangle and baseline; the original DOM text nodes, layout and link elements remain untouched. Glyph overlays are removed at native source handoff.
+- Ensured that already-visible fallback glyphs update when their authored format run commits, restoring source font family, weight, italic, decoration and text color after the selection action.
+- Expanded engine detection to all AppleWebKit clients, including iOS browsers whose product token is not Safari; Blink/Chromium clients retain the original CSS Highlight path.
+
+### Preserved
+- Site-default font typing in white / 400 / normal before visible format selection; the authored font, bold and italic are applied only after the relevant run is selected.
+- Source font size, original text-node identity, measured baseline and per-grapheme geometry; no page clone, copied text tree, canvas page-text paint, final morph or automatic page reload.
+- Existing copy/paste, hyperlink, ruler, visible-viewport scheduler, dynamic-DOM discovery, ambient motion and lifecycle API.
+
+### Diagnostics
+- Added/retained `metrics.typingCompatibilityMode` (`webkit-dom-glyph-fallback`, `dom-glyph-fallback` or `css-custom-highlight`).
+- `taskStates[].typingModel`, `typingCaretAnchored` and `typingCaretRenderMode` distinguish the source-Range glyph path from the CSS Highlight/inline-caret path.
+
+### Validation
+- `node --check js/everisteNoir-engine.js` — PASS.
+- `node tests/engine-invariants.test.cjs` — PASS (15 invariant groups).
+- `python -m py_compile tests/run-playwright-regressions.py` — PASS.
+- 13 isolated Chromium scenarios — PASS: `source-dom`, `source-elements`, `typing`, `typography`, `copy-paste`, `desktop-top`, `desktop-bottom`, `mobile-top`, `mobile-bottom`, `structure`, `ruler`, `dynamic-lifecycle` and `safari-typing`.
+- Safari-UA compatibility fixture — PASS: WebKit-selected fallback produced white site-default/400/normal glyphs and anchored carets during typing; all 6/6 format runs applied; source root/text-node/hyperlink identities were preserved; glyph masks were removed at handoff; 0 page/console errors. The fixture executes the Safari user-agent path in Chromium, not a real WebKit browser.
+- Actual Safari/WebKit and Firefox browser executables were unavailable in this environment; user-side Safari verification remains required. The user reports the existing Firefox experience is already close to the intended result.
+
+The combined `--only all` runner can time out while repeatedly starting Chromium; each of the 13 scenarios passed when run in its own process. Local fixture results are not a universal performance guarantee. The package has not been committed or deployed to the live GitHub branch.
+
+
+---
+
+## v6.0.10 — WebKit format-selection visibility
+
+### Fixed
+- Added a visible selection pass to the WebKit source-glyph renderer. Previously the fallback could mark a format run as selected and apply its style, but the early source-DOM render return bypassed the legacy selection painter, leaving no visible editor selection.
+- Draw temporary blue selection rectangles from the immutable source `Range` rectangles beneath the DOM glyph spans. This is selection chrome only; the canvas still never paints page text.
+- Preserve clipping and viewport visibility while painting selection rectangles; reset per-frame/per-task counts so stale selection marks cannot remain after a format run commits.
+
+### Diagnostics
+- Added `metrics.sourceFormatSelectionPaintCount` and per-task `sourceFormatSelectionPaintCount`; `taskStates[].formatRuns[].selected` remains the source state for the active run.
+
+### Validation
+- Production portfolio shell fixture — PASS under Safari UA in Chromium: original site CSS and boot cloak, site-shell/root/header/hero/text-node/link identities preserved; visible glyph/caret overlay uses the configured content-root font while the source-DOM path is active; no canvas page-content paint.
+- Safari-UA fallback fixture — PASS in Chromium: 7–10 visible source-anchored glyph spans across sampled timing points, white/site-default/400/normal typing, five anchored caret overlays, and no CSS Custom Highlight registration.
+- Format-selection capture — PASS: selected format run produced 9 measured selection rectangles; screenshot `previews/safari-glyph-format-selection.png` visibly shows the blue selection under the source-anchored glyphs.
+- Post-commit — PASS: 6/6 format runs applied; Georgia heading, italic emphasis and bold 700 restored; glyphs, caret and masks cleaned; original root, heading, text node and hyperlink destinations preserved; 0 page/console errors.
+- Chromium typing, typography and source-DOM paths — PASS unchanged. Media/frame reveal, copy tool, mobile top/bottom, Structure, ruler and dynamic lifecycle — PASS.
+- `node --check`, 16 invariant groups and Python runner compilation — PASS.
+- Safari-UA path is executed in Chromium, not a native WebKit runtime. Actual Safari/macOS/iOS confirmation remains required.
+
+No new Markdown file was created; this entry was appended to the existing changelog.

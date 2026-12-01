@@ -1,11 +1,11 @@
-# EveristeNoir Swarm Engine v6.0.8
+# EveristeNoir Swarm Engine v6.0.10
 
 A standalone swarm-driven page-construction engine for static websites and GitHub Pages. Unlike snapshot-based rebuilders, v6 renders the **original website in place**: the scanned DOM, text nodes, media elements and authored CSS remain the page. Agents progressively reveal those same objects; the canvas only renders agents, motion trails, edge rulers and temporary tool marks.
 
 ## What makes v6 different
 
-- **No replacement page:** no page clone, canvas screenshot, copied media, cloned glyph layer or final clone-to-source morph.
-- **Source-native surfaces:** original elements reveal through per-element CSS masks; original text nodes reveal through `Range` and CSS Custom Highlight.
+- **No replacement page:** no cloned page tree, canvas screenshot, copied media or final clone-to-source morph. WebKit uses only temporary source-anchored glyph spans, not a cloned text tree.
+- **Source-native surfaces:** original elements reveal through per-element CSS masks; original text nodes remain authoritative: Chromium/Firefox reveal through `Range` and CSS Custom Highlight; WebKit uses a temporary source-anchored DOM-glyph fallback when highlight painting is unreliable.
 - **Authored clip preservation:** an existing `clip-path` remains intact. When the source element has no authored `mask-image`, the engine composes an independent progressive mask with that clip. If the page already owns a mask or the browser cannot safely compose one, the engine keeps the source visible instead of hiding it and making it appear atomically later.
 - **Editor-like typography:** type first in the computed site-default font as white, regular/upright text; then visibly select each authored run and apply its actual font family, bold, italic and other recorded style to the original DOM owner. Source font sizes and text nodes remain original.
 - **Viewport-first scheduling:** restored scroll position is preserved; visible tasks with ready dependencies are prioritized; offscreen unfinished tasks remain queued.
@@ -17,13 +17,13 @@ A standalone swarm-driven page-construction engine for static websites and GitHu
 ```text
 README.md                   Integration guide and current release overview
 PROJECT.md                  Project index and non-negotiable rules
-CHANGELOG.md                Complete history from v3.1 through v6.0.8
+CHANGELOG.md                Complete history from v3.1 through v6.0.10
 ENGINE-NOTES.md              Current architecture and historical notes
 TEST-REPORT.md               Consolidated verification history
 index.html                   Sample integration page
 css/style.css                Sample page styles
 js/main.js                   Sample page interactions
-js/everisteNoir-engine.js     v6.0.8 engine
+js/everisteNoir-engine.js     v6.0.10 engine
 previews/                    Source-DOM, typography, copy-tool and ruler captures
 tests/                       Node invariants and Chromium regression fixtures
 ```
@@ -47,7 +47,7 @@ For a clean first paint, add the `swarm-dom-boot` class to the `<html>` element 
     const compact = window.matchMedia('(max-width: 700px)').matches;
     window.EveristeNoirSwarmConfig = {
       root: '[data-site-shell], main, body',
-      version: '6.0.7',
+      version: '6.0.10',
       typingFontFamily: 'site-default',
       buildPolicy: 'visible-viewport-only',
       buildViewportMargin: 0.035,
@@ -90,21 +90,29 @@ Use a stable root such as `[data-site-shell]` when possible. Keep exactly one en
 
 The initial worker pool stays at 6/4 to avoid throughput loss from an earlier 5/3 experiment. The adaptive ceiling remains lower than v5.8.8's 10/6. Typing speed is independent from geometric build speed.
 
-## Typography sequence (v6.0.8)
+## Typography sequence (v6.0.10)
 
 1. The engine resolves `typingFontFamily: 'site-default'` from the computed `font-family` on the configured content `root`. If the root inherits its typeface, this naturally resolves to the site's body font. For a `ShadowRoot`, the host element is used. An explicit `typingFontFamily` still overrides this behavior.
 2. During typing, the original text owners temporarily use that site-default family with `font-weight: 400`, `font-style: normal` and normal font variants. Source font size, line-height, letter spacing, original DOM nodes and element dimensions are not replaced by a cloned text layer.
-3. After text entry, the engine creates a visible blue CSS Custom Highlight selection for one contiguous authored-style run at a time.
+3. After text entry, the engine creates a visible selection for one contiguous authored-style run at a time: CSS Custom Highlight on Blink/Gecko, measured selection chrome on WebKit.
 4. The apply pass restores the run's authored font family and original weight/style (including bold and italic) on the original owner element. It then moves to the next run. The temporary selection is cleared only after that run is applied.
 5. A typography-driven ResizeObserver measurement is accepted as part of the edit operation; it must not restart the same text task. The engine refreshes source geometry for subsequent caret/ruler work.
 
 This is deliberately an editor-like sequence, not a permanent conversion of the website's typography to Arial. The dedicated fixture deliberately uses Arial on `body` and Trebuchet MS on the configured content root. It verifies that typing and the pre-commit selections use Trebuchet MS, then the original Georgia, bold 700 and italic styles return to their respective source owners.
 
+## Safari / WebKit text compatibility (v6.0.10)
+
+Some WebKit versions expose `CSS.highlights` but fail to paint particular ranges in nested inline, flex and anonymous text-box structures. The source text is intentionally masked during construction, so a missing highlight can look like missing text. v6.0.10 routes WebKit rendering engines through `webkit-dom-glyph-fallback`: each revealed grapheme is represented by a temporary `aria-hidden` span positioned from the original DOM `Range` geometry. The span uses the configured content-root font, source font size and baseline; it follows the same character/typo/caret timeline. It is not a cloned page or copied text tree, and is removed when the original text owner is restored.
+
+The fallback also restores authored font, bold, italic, decoration and color after each visible format-selection step. Selection rectangles are drawn as temporary editor chrome underneath the glyph layer; the WebKit fixture observes 9 painted grapheme rectangles during a selected format run. The canvas still does not paint page text. The fallback caret is absolutely positioned at the measured source insertion boundary, so `typingCaretInline` is false while `typingCaretAnchored` remains true and `typingCaretRenderMode` reports `absolute-source-anchor`. Chromium/Blink and desktop Firefox/Gecko keep the existing CSS Custom Highlight path. All AppleWebKit clients, including iOS browsers whose product names differ from Safari, use the WebKit path; Chromium/Blink user agents are excluded.
+
+The automated `safari-typing` fixture uses a Safari user-agent in Chromium to exercise the WebKit-selected code path. It is not a substitute for a final test on an actual Safari/WebKit runtime.
+
 ## Rendering and accuracy contract
 
 1. Scan the live DOM before construction: DOM order, parent/child relationships, computed styles, exact boxes, grapheme `Range` rectangles, source font sizes and baselines, links/media, clipping and scroll ancestry.
 2. The blueprint is a measurement/index of the existing document, not a second layout. It must not create a detached page that is later aligned to the source.
-3. Non-text tasks reveal the same source element. Text tasks operate on the original text nodes through `Range` and CSS Custom Highlight.
+3. Non-text tasks reveal the same source element. Text tasks operate on the original text nodes through measured `Range` geometry. Chromium/Firefox use CSS Custom Highlight; WebKit uses source-anchored, aria-hidden DOM glyph spans in the overlay because some WebKit highlight paint paths can omit text.
 4. Existing `clip-path` values are never overwritten. When safe, the engine adds a separate `mask-image` reveal that intersects the authored clip. If an authored `mask-image` already exists or CSS mask composition is unavailable, the source element remains visible rather than being hidden and revealed in one atomic snap.
 5. The engine never mutates source width/height, forces a font-fit reflow or shifts the visitor's scroll position. Restoring an authored typeface may cause the browser's natural line/grid reflow; the engine remeasures that result without replaying completed tasks.
 6. Build only the visible frontier. Offscreen pending content must not be pre-revealed.
@@ -133,7 +141,7 @@ EveristeNoirSwarm.resume()
 EveristeNoirSwarm.destroy()
 ```
 
-Important diagnostics include `metrics.renderMode`, `sourceDomMode`, `copyRenderCount`, `copyToolPaintCount`, `duplicateFrameCount`, `sourceCanvasContentPaintCount`, `finishSnapshotValid`, `morphTransitionCount`, `handoffMode`, `averageFrameMs`, `lastFrameCostMs`, `rulerMode`, `rulerVisible`, `rulerProgress`, `rulerGeometry` and `rulerShellMeasureCount` (kept at zero because ruler rendering no longer measures the shell). `taskStates` exposes `elementId`, `sourceMaskMode`, progress, `duplicateMasterElementId`, `duplicateIndex`, `copyToolStage`, `copyToolProgress` source-typing diagnostics and `linkReview` stage/progress/commit details.
+Important diagnostics include `metrics.renderMode`, `sourceDomMode`, `typingCompatibilityMode`, `copyRenderCount`, `copyToolPaintCount`, `duplicateFrameCount`, `sourceCanvasContentPaintCount`, `finishSnapshotValid`, `morphTransitionCount`, `handoffMode`, `averageFrameMs`, `lastFrameCostMs`, `rulerMode`, `rulerVisible`, `rulerProgress`, `rulerGeometry` and `rulerShellMeasureCount` (kept at zero because ruler rendering no longer measures the shell). `taskStates` exposes `elementId`, `sourceMaskMode`, `typingModel`, `typingCaretAnchored`, `typingCaretRenderMode`, progress, `duplicateMasterElementId`, `duplicateIndex`, `copyToolStage`, `copyToolProgress` source-typing diagnostics and `linkReview` stage/progress/commit details.
 
 ## Optional semantic hints
 
@@ -152,7 +160,7 @@ An explicit visual hint is authoritative: one source element must not be given t
 
 ## Test locally
 
-Requirements: Node.js, Python 3, Playwright and Chromium.
+Requirements: Node.js, Python 3, Playwright and Chromium. The `safari-typing` case sets a Safari user-agent in Chromium to exercise the WebKit fallback; it does not provide a real Safari/WebKit test.
 
 ```bash
 node --check js/everisteNoir-engine.js
@@ -170,6 +178,8 @@ python tests/run-playwright-regressions.py --only mobile-bottom
 python tests/run-playwright-regressions.py --only structure
 python tests/run-playwright-regressions.py --only ruler
 python tests/run-playwright-regressions.py --only dynamic-lifecycle
+python tests/run-playwright-regressions.py --only safari-typing
+python tests/run-playwright-regressions.py --only safari-site
 ```
 
 Run each browser scenario as a separate process. Fresh Chromium instances isolate canvas/compositor state. The `dynamic-lifecycle` case additionally checks no-scroll ambient motion, MutationObserver discovery, a second ambient handoff, pause/resume frame control and destroy cleanup. A fixture pass does not replace validation on the actual target site.
@@ -182,17 +192,18 @@ The `previews/` directory contains captures of the same source nodes during reve
 - `source-dom-ruler-retracted.png` — original page after the ruler retracts while offscreen work remains queued.
 - `source-frame-active.png` and `source-image-active.png` — in-place frame and image reveal.
 - `source-clipped-active.png` — a source element with an authored polygon clip revealed through a separate mask.
-- `typography-site-default-typing.png` — original source text appearing in white with the inline caret, using the configured content-root font.
+- `typography-site-default-typing.png` — original source text appearing in white with the source-anchored caret, using the configured content-root font.
 - `typography-format-selection.png`, `typography-bold-selection.png` and `typography-italic-selection.png` — visible run-by-run selection before authored formatting is committed.
 - `typography-formatted-final.png` — authored typeface, bold and italic restored after the selection pass.
 - `copy-transfer-active.png` and `ruler-active.png` — repeated-frame copy wireframe and on-demand edge ruler choreography.
+- `safari-glyph-typing-compat.png`, `safari-glyph-format-selection.png` and `safari-production-typing.png` — WebKit fallback glyph reveal, format-selection stage and the actual portfolio CSS/site-shell integration under Safari UA.
 
 ## Compatibility boundaries
 
-CSS Custom Highlight is required for native text Range reveal. Browsers without it must retain visible, functional source text rather than switch to a cloned page renderer. When an element already owns a CSS mask that cannot safely be composed, the engine leaves that source element visible instead of hiding it. Closed Shadow DOM, cross-origin iframe internals, protected media and arbitrary Canvas/WebGL drawing commands remain outside ordinary page-script inspection.
+CSS Custom Highlight is used by Blink/Gecko for native text Range reveal. WebKit bypasses its unreliable highlight paint path and uses source-anchored glyph spans. Browsers without either path must retain visible, functional source text rather than switch to a cloned page renderer. When an element already owns a CSS mask that cannot safely be composed, the engine leaves that source element visible instead of hiding it. Closed Shadow DOM, cross-origin iframe internals, protected media and arbitrary Canvas/WebGL drawing commands remain outside ordinary page-script inspection.
 
 ## Release lineage and deployment status
 
-The v5.9.0–v5.9.1 entries are an archived exploratory branch. The v5.8.8–v5.8.9 records describe the selected v5.8 maintenance path. v6.0.0 introduced source-DOM-native rendering; v6.0.1–v6.0.3 hardened text style, caret/selection geometry and the render loop; v6.0.4 composes reveal masks with authored clipping and uses viewport-edge scales for alignment; v6.0.5 adds a canvas-only master-to-target copy gesture for repeated sibling frames while revealing the original target DOM in place. v6.0.6 adds the site-default typing and native authored-format selection pass. v6.0.7 removes resolved geometry from DOM-native content signatures, so font-induced grid reflow is remeasured without replaying completed source tasks. v6.0.8 resolves the default typeface from the configured content root (including a ShadowRoot host) and exposes/verifies the complete hyperlink editor action through the committed `link-attached` stage.
+The v5.9.0–v5.9.1 entries are an archived exploratory branch. The v5.8.8–v5.8.9 records describe the selected v5.8 maintenance path. v6.0.0 introduced source-DOM-native rendering; v6.0.1–v6.0.3 hardened text style, caret/selection geometry and the render loop; v6.0.4 composes reveal masks with authored clipping and uses viewport-edge scales for alignment; v6.0.5 adds a canvas-only master-to-target copy gesture for repeated sibling frames while revealing the original target DOM in place. v6.0.6 adds the site-default typing and native authored-format selection pass. v6.0.7 removes resolved geometry from DOM-native content signatures, so font-induced grid reflow is remeasured without replaying completed source tasks. v6.0.8 resolves the default typeface from the configured content root (including a ShadowRoot host) and exposes/verifies the complete hyperlink editor action through the committed `link-attached` stage. v6.0.9 bypasses WebKit Custom Highlight painting for typing and uses source-Range-anchored glyph spans. v6.0.10 adds the missing WebKit selection rectangles beneath those glyphs and verifies that selected format runs visibly paint before authored font/bold/italic commit.
 
 This package was built locally from the v6 working source and the supplied `swarm-site-main(1).zip` reference. The current GitHub `draft` branch could not be fetched or edited in this session; this package has **not** been committed or deployed to GitHub Pages. Compare with the live branch before merging.

@@ -1,8 +1,8 @@
 # EveristeNoir Swarm Engine — ENGINE NOTES
 
-**Selected runtime:** `v6.0.8` · **Architecture:** source-DOM-native in-place reveal · **Implementation:** standalone browser JavaScript
+**Selected runtime:** `v6.0.10` · **Architecture:** source-DOM-native in-place reveal · **Implementation:** standalone browser JavaScript
 
-The v6.0.8 release resolves the initial typing font from the configured content root (or a ShadowRoot host), keeps the visible format-selection → authored font/bold/italic sequence, and exposes each hyperlink editor stage through task diagnostics. It preserves v6.0.7 geometry retention, v6.0.5 repeated-frame copy gestures and v6.0.4 ruler/clip/mask behavior. The historical v3–v5 subsystem notes are retained after this current architecture section. They are not instructions to re-enable the previous clone/canvas renderer.
+The v6.0.10 release adds visible source-Range selection chrome to the v6.0.9 WebKit-specific, source-Range-anchored DOM-glyph fallback for browsers where CSS Custom Highlight exposes ranges but fails to paint some text structures. Chromium/Blink and desktop Firefox/Gecko retain the existing CSS Highlight path. Both paths preserve the site-default font typing → visible selection → authored font/bold/italic sequence, original text nodes and hyperlink stages. It preserves v6.0.8 root-default typography/hyperlink diagnostics, v6.0.7 geometry retention, v6.0.5 repeated-frame copy gestures and v6.0.4 ruler/clip/mask behavior. The historical v3–v5 subsystem notes are retained after this current architecture section. They are not instructions to re-enable the previous clone/canvas renderer.
 
 ## 1. The original website is the renderer
 
@@ -22,11 +22,13 @@ Explicit semantic hints are authoritative. An element explicitly tagged `data-cs
 
 ## 3. Native text reveal, typography and caret
 
-Text tasks use `Range` objects over the original text nodes and CSS Custom Highlight. No cloned glyph nodes are inserted. Each text segment retains source font family/size, weight/style, line-height/baseline geometry, color, text fill, underline/decoration, text shadow and source rectangles.
+Text tasks always measure `Range` objects over the original text nodes. Chromium/Blink and desktop Firefox/Gecko use CSS Custom Highlight for the progressive white typing reveal. WebKit uses the `webkit-dom-glyph-fallback`: each committed grapheme is represented by a temporary `aria-hidden` span in the renderer overlay, positioned from its original measured Range rectangle and source baseline. This is not a cloned page tree or a copied text tree; original source text nodes remain the authoritative content and are restored at handoff.
 
-Owner-scoped Highlight rules restore the author's visible style as the committed Range advances. This avoids the old white-to-source-color completion flash. Semantic accent colors remain phrase-scoped and cannot recolor the entire parent paragraph.
+The WebKit route exists because Custom Highlight API feature presence does not guarantee successful paint for every nested inline/flex/anonymous text-box structure. Since the source text owner is transparent during construction, a missed WebKit highlight can otherwise make text disappear. The fallback bypasses that paint path rather than weakening the source mask.
 
-The insertion caret uses cached grapheme rectangles. It does not call `Range.getBoundingClientRect()` during every paint frame. Typing cadence (including spaces, punctuation, pauses, mistakes, Backspace, format selection and hyperlink apply) remains independent of agent travel/build speed.
+Both paths normalize the live source owner to the content-root default family, white, weight 400 and normal style during typing. Each authored style run is visibly selected before its original family/weight/italic/decoration/color is restored. Chromium/Firefox selection uses Custom Highlight; the WebKit path draws measured selection chrome as an effect/tool mark. Fallback glyph styles are updated after commit so the overlay does not remain in its neutral typing style.
+
+The caret uses cached grapheme rectangles. It does not call `Range.getBoundingClientRect()` during every paint frame. The CSS Highlight path uses an inline Range caret; WebKit uses an absolutely positioned caret at the same measured source insertion boundary (`typingCaretRenderMode: 'absolute-source-anchor'`). Character cadence (spaces, punctuation, pauses, mistakes, Backspace, format selection and hyperlink apply) remains independent of agent travel/build speed.
 
 ## 4. Canvas boundary
 
@@ -146,7 +148,7 @@ The regression asserts `copyRenderCount === 0`, `sourceCanvasContentPaintCount =
 
 ## 15. Compatibility boundaries
 
-Native text Range reveal requires CSS Custom Highlight. If unavailable, leave source text visible; do not switch to a cloned page renderer. Existing author `mask-image` is not overwritten; if a clipped element also owns a mask that cannot be safely composed, preserve the source-visible state. Closed Shadow DOM, cross-origin iframe internals, protected media and arbitrary Canvas/WebGL drawing commands cannot be inspected through ordinary page JavaScript. Keep the original element and report the limitation instead of inventing an imitation.
+Native text Range measurement is always used. CSS Custom Highlight is the preferred reveal path on Blink/Gecko. WebKit (including iOS WebKit browsers) uses source-anchored DOM glyph spans because highlight painting can omit some real-world structures; the original source text remains masked only while those visible fallback glyphs are present. If neither a safe native highlight nor the measured glyph overlay can be created for a task, preserve the source-visible state rather than hiding text or switching to a cloned page renderer. Existing author `mask-image` is not overwritten; if a clipped element also owns a mask that cannot be safely composed, preserve the source-visible state. Closed Shadow DOM, cross-origin iframe internals, protected media and arbitrary Canvas/WebGL drawing commands cannot be inspected through ordinary page JavaScript. Keep the original element and report the limitation instead of inventing an imitation.
 
 ## 16. Test workflow
 
@@ -168,13 +170,14 @@ python tests/run-playwright-regressions.py --only mobile-bottom
 python tests/run-playwright-regressions.py --only structure
 python tests/run-playwright-regressions.py --only ruler
 python tests/run-playwright-regressions.py --only dynamic-lifecycle
+python tests/run-playwright-regressions.py --only safari-typing
 ```
 
 Each Chromium scenario should run in its own process. Fixture passes are not a substitute for testing on the live target branch.
 
 ## 17. Repository and deployment status
 
-This v6.0.8 package was built locally from the source available in this session and the supplied `swarm-site` reference archive. The user's GitHub `draft` branch could not be fetched or modified here. The package has not been committed or deployed to GitHub Pages.
+This v6.0.10 package was built locally from the source available in this session and the supplied `swarm-site` reference archive. The user's GitHub `draft` branch could not be fetched or modified here. The package has not been committed or deployed to GitHub Pages.
 
 # Historical Architecture Appendix
 
@@ -653,3 +656,24 @@ The marker attribute is intentionally excluded from content-significant mutation
 - The visible typing pass still forces white, regular (400), upright text only for the temporary entry phase. It does not replace source font size, line-height, text nodes or measured source anchors. Authored font family/bold/italic styles still return only after each run is visibly selected.
 - `taskStates[].linkReview` exposes `{ stage, progress, display, committed }`. The hyperlink choreography has observable states: `select-link-text`, `insert---link`, `paste-destination`, `apply-hyperlink`, and `link-attached`. This is a rendering/interaction audit of the actual source anchor; the engine preserves the original `href` rather than guessing or rewriting destinations.
 - Regression fixture intentionally differs the body and root fonts (Arial vs Trebuchet MS) and verifies typing and format selection use the root font, then checks final Georgia / bold / italic styles. The long-copy fixture waits for a committed `link-attached` state and confirms the source `href` is unchanged.
+
+
+## 19. WebKit / Safari source-anchored typing fallback (v6.0.9)
+
+- The failure mode was a mismatch between API support and paint reliability: some Safari/WebKit builds expose `window.Highlight` and `CSS.highlights`, but do not paint every range in particular anonymous, flex and nested inline text structures. The original source owner is temporarily masked, so a non-painted highlight appears as missing text.
+- `IS_WEBKIT_ENGINE` is based on the AppleWebKit engine token, not the Safari product name. It therefore covers iOS browsers that use WebKit even when their UA contains `FxiOS`, `CriOS` or `EdgiOS`. Blink/Chromium UAs are excluded by their Chrome/Chromium token; desktop Gecko Firefox never matches AppleWebKit.
+- `USE_WEBKIT_GLYPH_FALLBACK` bypasses `CSS.highlights` for progressive typing. `updateSourceTextReveal()` forwards the same visible-count, caret frontier, typo and timing state into `updateTypingMirror()`. `createTypingGlyph()` creates only the visible grapheme spans, using `sourceAnchorRect()` from the immutable source Range scan. Scroll changes reproject those cached source coordinates; they do not remeasure the whole text on every frame.
+- `applyTypingGlyphStyle()` keeps fallback glyphs white/site-default/400/normal while typing, then applies the corresponding source-authored run only after `formatRun.applied`. Existing visible glyphs are restyled during the format commit, so Safari does not need a new key event to reflect bold/italic/font changes.
+- The WebKit format selection uses measured canvas selection chrome, not CSS Custom Highlight. This is tool/selection artwork only; page glyphs are still DOM spans and the canvas never paints page text.
+- The fallback caret is anchored to the same measured source insertion boundary, but is absolutely positioned rather than inline. Diagnostics distinguish `typingCaretInline`, `typingCaretAnchored` and `typingCaretRenderMode`. The fallback overlays are removed at the original source-DOM handoff.
+- `tests/run-playwright-regressions.py --only safari-typing` applies a Safari user agent in Chromium to exercise the branch and checks visible white glyphs, source font/400/normal style, caret, six applied style runs, original DOM/text-node/link identity and cleanup. This is a UA-path test only; it does not certify actual WebKit paint. A real Safari pass on macOS/iOS is still required.
+
+
+## 20. WebKit format-selection paint (v6.0.10)
+
+- The source-DOM renderer returns before the legacy canvas text painter, by design. The WebKit fallback therefore cannot rely on the legacy text-selection drawing code that exists outside the source-DOM path.
+- `drawSourceDomTextSelection(task)` is called after the source text reveal update for visible text tasks. It reads the active, unapplied `formatRuns[]` selection (or an active color-review range) and paints translucent blue rectangles from the cached original `Range` rectangles.
+- The selection canvas is behind the `aria-hidden` glyph layer. It paints no glyphs, never changes the source DOM, and respects each task's measured clipping rectangle and viewport bounds.
+- `sourceFormatSelectionPaintCount` records the per-frame total; each task exposes its own count in `taskStates[]`. Counts reset before painting and for tasks without an active selection, preventing stale diagnostic or visual state after commit.
+- The dedicated Safari-UA fixture waits for a selected format run and requires a positive paint count before capturing `previews/safari-glyph-format-selection.png`. The current isolated Chromium simulation records 9 painted rectangles for the visible selected run.
+- A Safari user-agent only chooses the WebKit path; the environment does not have a native WebKit runtime. Actual Safari/iOS verification remains a release acceptance step.

@@ -1,8 +1,8 @@
-# EveristeNoir Swarm Engine — Consolidated Test Report (v3.4.1 – v6.0.8)
+# EveristeNoir Swarm Engine — Consolidated Test Report (v3.4.1 – v6.0.10)
 
-Historical verification from `v3.4.1` through `v5.9.1`, the selected v5.8 maintenance line and the current v6.0.8 DOM-native release.
+Historical verification from `v3.4.1` through `v5.9.1`, the selected v5.8 maintenance line and the current v6.0.10 DOM-native release.
 
-> **Lineage note:** The historical v5.9.0–v5.9.1 reports describe an earlier experimental branch. The v5.8.8–v5.8.9 maintenance line is retained as an archive. The selected package is now v6.0.8; the v6.0.3 record is retained and the newest verification is appended below.
+> **Lineage note:** The historical v5.9.0–v5.9.1 reports describe an earlier experimental branch. The v5.8.8–v5.8.9 maintenance line is retained as an archive. The selected package is now v6.0.10; the v6.0.3 record is retained and the newest verification is appended below.
 
 ## Historical Release Verification Summary
 
@@ -1136,3 +1136,80 @@ All 12 scenarios pass when run in isolated Chromium processes: `source-dom`, `so
 
 Static verification: JavaScript syntax PASS; 14 invariant checks PASS; Python runner compilation PASS; zip/archive validation and SHA-256 verification are performed on the final distributable.
 
+---
+
+# Previous Package Verification — v6.0.9 WebKit Text Compatibility
+
+Date: 2026-12-01
+
+## Static checks
+
+- `node --check js/everisteNoir-engine.js` — PASS.
+- `node tests/engine-invariants.test.cjs` — PASS (15 invariant groups, including WebKit routing and source-anchored glyph fallback).
+- `python -m py_compile tests/run-playwright-regressions.py` — PASS.
+
+## Chromium regression matrix
+
+All 13 scenarios passed when run in isolated Chromium processes against v6.0.9: `source-dom`, `source-elements`, `typing`, `typography`, `copy-paste`, `desktop-top`, `desktop-bottom`, `mobile-top`, `mobile-bottom`, `structure`, `ruler`, `dynamic-lifecycle` and `safari-typing`. The combined `--only all` runner timed out while starting/reusing browser processes after the first four cases; the remaining scenarios were then run separately and passed.
+
+| Scenario | Result | Evidence | Errors |
+|---|---|---|---:|
+| Safari-UA WebKit typing fallback | PASS (UA-path only) | Four visible source-anchored glyph spans in active sample; white text and text-fill; Arial site default; weight 400 / normal; five caret overlays; CSS Highlight typing registry not used | 0 |
+| WebKit fallback format commit | PASS (UA-path only) | 6/6 format runs applied; final Georgia heading, italic emphasis, bold 700; temporary glyph and source-mask counts return to zero; original root, heading, text node and link destinations preserved | 0 |
+| Native Chromium typing | PASS | CSS Custom Highlight path still active; 6/6 format runs and hyperlink `link-attached`; 0 cloned glyphs in the Blink path | 0 |
+| Native Chromium typography | PASS | Content-root font during typing and selection; authored Georgia/bold/italic after commit; source text-node identity retained | 0 |
+| Repeated-frame copy tool | PASS | Master → duplicate drag → target commit; original master/target geometry and text unchanged; no copy render/page paint/morph | 0 |
+| Desktop top / bottom | PASS | 1280 × 800; initial completed tasks retained 17/17 and 23/23 after scrolling; `refreshCount=1` | 0 |
+| Mobile top / bottom | PASS | 390 × 844; initial completed tasks retained 19/19 and 29/29 after scrolling; `refreshCount=1` | 0 |
+| Structure and ruler | PASS | Semantic/named heading classification; top/left viewport-edge ruler shows during alignment, retracts after snap and returns on scroll | 0 |
+| Dynamic DOM and lifecycle | PASS | Initial 11/11 → dynamic graph 15/15 → ambient; particles move without scroll; pause freezes frames, resume restarts motion, destroy removes overlay but keeps source nodes and links | 0 |
+| Source DOM / source elements | PASS | Original root/text/media/frame identity; element clip preserved; no page-content canvas paint, clone or morph | 0 |
+
+## Safari issue and implementation
+
+The v6.0.8 typing path masked source text owners with transparent text color and depended on CSS Custom Highlight to paint the visible prefix. A browser can expose `window.Highlight` and `CSS.highlights` while still failing to paint some ranges in nested inline/flex/anonymous structures. In that case both the original text and highlight are invisible. v6.0.9 uses an AppleWebKit-specific `webkit-dom-glyph-fallback`: it creates only the currently visible grapheme spans in the temporary overlay and positions them from the source DOM Range scan. The original source text nodes, root, anchors and media remain unchanged. After typing, each format run is visibly selected, then the source-authored family/weight/italic/decoration/color is restored; fallback glyphs update in the same commit.
+
+The Safari regression applies a Safari 18.4 user-agent string to Chromium and verifies that the runtime selects the WebKit route. It is not a real Safari/WebKit browser test. The environment did not have an installed Playwright WebKit executable, and downloading one failed because the runtime could not resolve the external host. Firefox executable was also unavailable for a fresh in-session run; the user reports Firefox was already working well before this patch, and the Gecko path was intentionally left unchanged. Therefore the package must still be validated once on the user's actual Safari/macOS or iOS browser before treating the Safari defect as closed.
+
+## Scope and limitations
+
+- `typingCaretRenderMode` is `absolute-source-anchor` in the WebKit fallback; the glyph/ caret positions are source-Range anchored but the caret is not a native inline DOM insertion point. The Blink/Gecko Custom Highlight route retains its inline Range caret.
+- Per-grapheme overlay spans follow the browser's measured source rectangles and baseline. Complex shaping, variable fonts, ligatures, bidirectional inline content and unusual transforms should be checked on the actual target page in Safari.
+- Frame costs and assertions are local fixtures, not guarantees for all devices, fonts or browser versions.
+- No new `.md` documentation file was created for this release; the existing README, CHANGELOG, ENGINE-NOTES, PROJECT and TEST-REPORT were updated in place.
+
+The package has not been committed or deployed to the live GitHub branch.
+
+
+---
+
+# Current Package Verification — v6.0.10 WebKit Selection Visibility
+
+Date: 2026-12-01
+
+## Static checks
+
+- `node --check js/everisteNoir-engine.js` — PASS.
+- `node tests/engine-invariants.test.cjs` — PASS (16 invariant groups).
+- `python -m py_compile tests/run-playwright-regressions.py` — PASS.
+
+## Regression checks
+
+All 14 scenarios passed when run in isolated Chromium processes against the v6.0.10 candidate: `source-dom`, `source-elements`, `typing`, `typography`, `copy-paste`, `desktop-top`, `desktop-bottom`, `mobile-top`, `mobile-bottom`, `structure`, `ruler`, `dynamic-lifecycle`, `safari-typing` and `safari-site`. The combined batch runner occasionally emits a process-level Playwright `EPIPE`/timeout when a browser is reused across multiple cases; running each case in its own process passes. The selection painter is guarded by `USE_WEBKIT_GLYPH_FALLBACK`, so Blink/Gecko render paths return before any WebKit selection work.
+
+| Scenario | Result | Evidence | Errors |
+|---|---|---|---:|
+| Production site shell under Safari UA | PASS (UA-path only) | Original portfolio CSS and boot cloak retained; site-default Manrope font, white/400/normal glyphs, 8 visible hero-heading graphemes, anchored caret, 0 px measured anchor error; shell/heading/text-node/link identities retained; zero canvas page-content paint | 0 |
+| Safari-UA WebKit typing fallback | PASS (UA-path only) | 7–10 visible source-anchored glyph spans across timing samples; white/site-default/400/normal; five anchored caret overlays; no CSS Highlight registration | 0 |
+| WebKit format selection | PASS (UA-path only) | Active run selected; `sourceFormatSelectionPaintCount=9`; visible blue selection rectangles under glyph DOM in `previews/safari-glyph-format-selection.png` | 0 |
+| WebKit format commit | PASS (UA-path only) | 6/6 runs applied; Georgia heading, italic emphasis, bold 700; glyph/mask/caret counts return to zero; original root, heading, text node and hyperlink destinations preserved | 0 |
+| Native Chromium typing/typography/source DOM | PASS | CSS Custom Highlight route remains active; content-root font during typing; authored font/bold/italic after selection; original text-node identity | 0 |
+| Copy tool and media/frame reveal | PASS | Source master/target geometry unchanged; original image/frame nodes revealed in place; no canvas page-content paint or morph | 0 |
+| Desktop top/bottom and mobile top/bottom | PASS | Retained 17/17, 23/23, 19/19 and 29/29 completed tasks; `refreshCount=1` | 0 |
+| Structure/ruler/dynamic lifecycle | PASS | Structure classification; edge rulers show/retract; 11/11 → 15/15 dynamic tasks; ambient motion, pause/resume/destroy preserve DOM | 0 |
+
+## Safari/WebKit limitation
+
+The Safari regression sets a Safari 18.4 user-agent string in Chromium to exercise WebKit-specific branch selection and rendering code, and asserts that a selected format run actually produces source-Range selection rectangles. It is not a real WebKit rendering engine test. Playwright WebKit was not installed and the browser download failed because the environment could not resolve its external host. The user must still test the package in actual Safari on macOS/iOS. iOS Chrome, Firefox and Edge are also routed through the WebKit fallback based on their AppleWebKit token; desktop Gecko Firefox and Blink Chromium retain the existing native path.
+
+No new `.md` file was created. `README.md`, `PROJECT.md`, `CHANGELOG.md`, `ENGINE-NOTES.md` and this existing `TEST-REPORT.md` were updated in place. The package has not been committed or deployed to GitHub.

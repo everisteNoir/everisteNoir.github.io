@@ -1,5 +1,5 @@
 /*
- * EVERISTENOIR — DOM-native in-place swarm builder (v6.0.8)
+ * EVERISTENOIR — DOM-native in-place swarm builder (v6.0.10)
  *
  * Original implementation based on public descriptions and observed behavior
  * of self-building-page projects. No source code, cursor artwork, or assets are
@@ -43,7 +43,7 @@
     showAgentLabels: false,
     showTaskLabels: false,
     continuousIdle: true,
-    version: '6.0.8',
+    version: '6.0.10',
     // Follow the configured website content root's computed face unless explicitly overridden.
     typingFontFamily: 'site-default',
     typingSpeed: 2.5,
@@ -56,10 +56,26 @@
     buildViewportMargin: 0.035
   }, window.EveristeNoirSwarmConfig || {});
 
-  // v6.0.8 is intentionally DOM-native: never paint a second copy of page content.
+  // v6.0.10 is intentionally DOM-native: never paint a second copy of page content.
   const SOURCE_DOM_MODE = true;
   const SOURCE_TEXT_HIGHLIGHT_SUPPORTED = typeof window.Highlight === 'function'
     && !!window.CSS?.highlights && typeof window.CSS.highlights.set === 'function';
+  // WebKit exposes the Custom Highlight API, but its paint path still drops
+  // ranges in several real-world anonymous/flex/text-selection structures.
+  // Since source text is deliberately transparent during construction, a
+  // missed highlight becomes missing text. Use source-anchored DOM glyphs on
+  // WebKit rather than trusting feature presence alone. This does not clone
+  // the page or alter the source tree: only aria-hidden glyph spans are added
+  // to the transparent renderer overlay and removed at task handoff.
+  const USER_AGENT = String(navigator.userAgent || '');
+  // Route every real WebKit client through the compatibility path, including
+  // iOS browsers whose product token is FxiOS/EdgiOS/CriOS but whose rendering
+  // engine is still WebKit. Desktop Blink clients advertise AppleWebKit for
+  // legacy UA compatibility, so exclude their Chrome/Blink engine tokens.
+  const IS_WEBKIT_ENGINE = /AppleWebKit\//i.test(USER_AGENT)
+    && !/(Chrome|Chromium|HeadlessChrome)/i.test(USER_AGENT);
+  const USE_WEBKIT_GLYPH_FALLBACK = IS_WEBKIT_ENGINE || !SOURCE_TEXT_HIGHLIGHT_SUPPORTED;
+  const USE_SOURCE_RANGE_TYPING = SOURCE_TEXT_HIGHLIGHT_SUPPORTED && !USE_WEBKIT_GLYPH_FALLBACK;
 
   function resolveRoot(value) {
     if (value && typeof value !== 'string') return value;
@@ -249,9 +265,14 @@
     const ownerIndex = sourceTextStyleSheet.cssRules.length;
     sourceTextStyleSheet.insertRule(`${ownerSelector}{}`, ownerIndex);
     const ownerRule = sourceTextStyleSheet.cssRules[ownerIndex];
-    const highlightIndex = sourceTextStyleSheet.cssRules.length;
-    sourceTextStyleSheet.insertRule(`${highlightSelector}{}`, highlightIndex);
-    const highlightRule = sourceTextStyleSheet.cssRules[highlightIndex];
+    let highlightRule = null;
+    if (USE_SOURCE_RANGE_TYPING) {
+      try {
+        const highlightIndex = sourceTextStyleSheet.cssRules.length;
+        sourceTextStyleSheet.insertRule(`${highlightSelector}{}`, highlightIndex);
+        highlightRule = sourceTextStyleSheet.cssRules[highlightIndex];
+      } catch (_) { highlightRule = null; }
+    }
     const originalStyle = {
       family: computed.family || computed.fontFamily || getComputedStyle(owner).fontFamily,
       weight: computed.weight || computed.fontWeight || getComputedStyle(owner).fontWeight,
@@ -269,10 +290,12 @@
       originalStyle, typographyMode: 'typing' };
     owner.setAttribute('data-everiste-source-text-owner-id', id);
     setOwnerTypographyRule(record, 'typing');
-    highlightRule.style.setProperty('color', BUILD_TEXT_COLOR, 'important');
-    highlightRule.style.setProperty('-webkit-text-fill-color', BUILD_TEXT_COLOR, 'important');
-    highlightRule.style.setProperty('text-decoration-color', 'transparent', 'important');
-    highlightRule.style.setProperty('text-shadow', 'none', 'important');
+    if (highlightRule?.style) {
+      highlightRule.style.setProperty('color', BUILD_TEXT_COLOR, 'important');
+      highlightRule.style.setProperty('-webkit-text-fill-color', BUILD_TEXT_COLOR, 'important');
+      highlightRule.style.setProperty('text-decoration-color', 'transparent', 'important');
+      highlightRule.style.setProperty('text-shadow', 'none', 'important');
+    }
     sourceTextOwnerRecords.set(owner, record);
     return record;
   }
@@ -287,19 +310,26 @@
       sourceTextStyleSheet.insertRule(`${selector}{}`, index);
       record.ownerRule = sourceTextStyleSheet.cssRules[index];
       setOwnerTypographyRule(record, record.typographyMode || 'typing');
-      index = sourceTextStyleSheet.cssRules.length;
-      sourceTextStyleSheet.insertRule(`${selector}::highlight(everisteNoirSourceTyping){}`, index);
-      record.rule = sourceTextStyleSheet.cssRules[index];
-      record.rule.style.setProperty('color', BUILD_TEXT_COLOR, 'important');
-      record.rule.style.setProperty('-webkit-text-fill-color', BUILD_TEXT_COLOR, 'important');
-      record.rule.style.setProperty('text-decoration-color', 'transparent', 'important');
-      record.rule.style.setProperty('text-shadow', 'none', 'important');
+      record.rule = null;
+      if (USE_SOURCE_RANGE_TYPING) {
+        try {
+          index = sourceTextStyleSheet.cssRules.length;
+          sourceTextStyleSheet.insertRule(`${selector}::highlight(everisteNoirSourceTyping){}`, index);
+          record.rule = sourceTextStyleSheet.cssRules[index];
+          record.rule.style.setProperty('color', BUILD_TEXT_COLOR, 'important');
+          record.rule.style.setProperty('-webkit-text-fill-color', BUILD_TEXT_COLOR, 'important');
+          record.rule.style.setProperty('text-decoration-color', 'transparent', 'important');
+          record.rule.style.setProperty('text-shadow', 'none', 'important');
+        } catch (_) { record.rule = null; }
+      }
     }
     sourceTextRuleRemovalCount = 0;
   }
 
   function ensureSourceFormatHighlight() {
-    if (!SOURCE_TEXT_HIGHLIGHT_SUPPORTED) return false;
+    // Safari formatting selection is painted by measured per-glyph selection
+    // rectangles on the engine canvas. Avoid a second unreliable WebKit range.
+    if (!USE_SOURCE_RANGE_TYPING) return false;
     if (!sourceFormatHighlight) {
       try {
         sourceFormatHighlight = new window.Highlight();
@@ -318,7 +348,7 @@
   }
 
   function updateSourceFormatSelection(task, run) {
-    if (!SOURCE_DOM_MODE || !ensureSourceFormatHighlight()) return false;
+    if (!SOURCE_DOM_MODE || !USE_SOURCE_RANGE_TYPING || !ensureSourceFormatHighlight()) return false;
     if (!run?.selected) { clearSourceFormatSelection(task); return false; }
     const key = `${run.startIndex}:${run.endIndex}`;
     if (task.sourceFormatSelectionKey === key && task.sourceFormatSelectionRange) return true;
@@ -482,7 +512,7 @@
   }
 
   function ensureSourceTypingHighlight() {
-    if (!SOURCE_TEXT_HIGHLIGHT_SUPPORTED) return false;
+    if (!USE_SOURCE_RANGE_TYPING) return false;
     if (!sourceTypingHighlight) {
       try {
         sourceTypingHighlight = new window.Highlight();
@@ -494,7 +524,8 @@
   }
 
   function applySourceTextMask(task) {
-    if (!SOURCE_DOM_MODE || task?.kind !== 'text' || !task.parts?.length || !ensureSourceTypingHighlight()) return false;
+    if (!SOURCE_DOM_MODE || task?.kind !== 'text' || !task.parts?.length) return false;
+    if (USE_SOURCE_RANGE_TYPING && !ensureSourceTypingHighlight()) return false;
     if (task.sourceTextOwners?.length) return true;
     const ownerStyles = new Map();
     for (const part of task.parts) {
@@ -542,6 +573,21 @@
     const parts = task.parts || [];
     const previous = task.sourceVisibleCount || 0;
     const nextCount = clamp(Math.floor(revealCount), 0, parts.length);
+    if (USE_WEBKIT_GLYPH_FALLBACK) {
+      // Paint each measured source grapheme with an absolutely positioned DOM
+      // glyph in the transparent renderer layer. This avoids WebKit's
+      // incomplete Custom Highlight paint while leaving the source DOM tree,
+      // line map and layout untouched. The same timeline drives the caret and
+      // typing corrections; format/color commits restyle these glyphs live.
+      const fallbackState = state && typeof state === 'object'
+        ? { ...state, visibleCount: nextCount,
+            caretFrontier: { ...(state.caretFrontier || {}), boundary: clamp(caretBoundary, 0, parts.length) } }
+        : { visibleCount: nextCount, typingPhase: 'typing',
+            caretFrontier: { boundary: clamp(caretBoundary, 0, parts.length) } };
+      updateTypingMirror(task, fallbackState, renderTime);
+      task.sourceVisibleCount = nextCount;
+      return true;
+    }
     for (let i = previous; i < nextCount; i++) {
       const range = parts[i]?.range;
       if (range) {
@@ -799,6 +845,8 @@
   let legacyCanvasContentPaintCount = 0;
   // Counts canvas-only copy-tool marks; it never counts or paints page content.
   let copyToolPaintCount = 0;
+  // Counts temporary selection rectangles for source-anchored WebKit text runs.
+  let sourceFormatSelectionPaintCount = 0;
   let ctx = null;
   let overlayHost = null;
   let overlayShadow = null;
@@ -999,7 +1047,11 @@
     });
     typingCss = document.createElement('style');
     typingCss.textContent = `
-      /* The only DOM node rendered above source content is the real insertion caret. */
+      /* WebKit-only source-anchored glyph fallback; never a cloned page tree. */
+      .noir-typing-glyph { position:absolute !important; display:inline-block !important;
+        box-sizing:content-box !important; margin:0 !important; padding:0 !important;
+        border:0 !important; background:transparent !important; pointer-events:none !important; }
+      /* The insertion caret is shared by source-range and glyph fallback paths. */
       .noir-typing-caret { display:block !important; box-sizing:content-box !important;
         width:0 !important; min-width:0 !important; max-width:0 !important;
         height:.82em; padding:0 !important; margin:0 !important;
@@ -1143,6 +1195,51 @@
     return Math.max(.1, canvasFontMetrics(text, size, {}, SITE_DEFAULT_FONT_FAMILY).width);
   }
 
+  function applyTypingGlyphStyle(task, index, node, entry) {
+    if (!task || !node || !entry) return;
+    const part = task.parts[index];
+    const authored = part?.style || {};
+    const formatRun = formatRunForPart(task, index);
+    const formatted = !!formatRun?.applied;
+    // The neutral typing phase is always the content root's default face,
+    // white, regular and upright. Authored styling is restored only after the
+    // matching format-run selection has committed.
+    const style = formatted ? authored : {};
+    const family = formatted
+      ? (style.family || style.fontFamily || SITE_DEFAULT_FONT_FAMILY)
+      : SITE_DEFAULT_FONT_FAMILY;
+    const weight = formatted ? (style.weight || style.fontWeight || '400') : '400';
+    const fontStyle = formatted ? (style.fontStyle || 'normal') : 'normal';
+    const color = formatted ? (textPartRenderColor(task, index) || style.color || BUILD_TEXT_COLOR)
+      : (textPartRenderColor(task, index) || BUILD_TEXT_COLOR);
+    const textDecoration = formatted ? (style.textDecoration || 'none') : 'none';
+    const textShadow = formatted ? (style.textShadow || 'none') : 'none';
+    const letterSpacing = formatted ? (style.letterSpacing || '0px') : '0px';
+    const wordSpacing = formatted ? (style.wordSpacing || '0px') : '0px';
+    const fontVariant = formatted ? (style.fontVariant || 'normal') : 'normal';
+    const fontKerning = formatted ? (style.fontKerning || 'auto') : 'auto';
+    const fontSynthesis = formatted ? (style.fontSynthesis || 'weight style small-caps') : 'none';
+    const styleKey = [family, weight, fontStyle, color, textDecoration, textShadow,
+      letterSpacing, wordSpacing, fontVariant, fontKerning, fontSynthesis].join('|');
+    if (entry.styleKey === styleKey) return;
+    Object.assign(node.style, {
+      color,
+      webkitTextFillColor: color,
+      fontFamily: family,
+      fontWeight: weight,
+      fontStyle,
+      fontVariant,
+      fontKerning,
+      letterSpacing,
+      wordSpacing,
+      textDecoration,
+      textDecorationColor: color,
+      textShadow,
+      fontSynthesis
+    });
+    entry.styleKey = styleKey;
+  }
+
   function createTypingGlyph(task, mirror, index, text = null) {
     const part = task.parts[index];
     const anchor = sourceAnchorRect(task, mirror, index);
@@ -1158,17 +1255,23 @@
       const fitX = anchor.w > .1 && advance > .1 ? clamp(anchor.w / advance, .35, 3) : 1;
       const entry = { el: node, fontSize, index, fitX, baselineY: 0, currentFontPx: fontSize };
       Object.assign(node.style, {
+        position: 'absolute', display: 'inline-block', boxSizing: 'content-box',
         left: `${anchor.x}px`, top: `${anchor.y}px`,
+        margin: '0', padding: '0', border: '0',
         fontSize: `${fontSize}px`, lineHeight: `${fontSize}px`, height: `${fontSize}px`,
         fontFamily: SITE_DEFAULT_FONT_FAMILY,
-        fontWeight: '400', fontStyle: 'normal', letterSpacing: '0px', wordSpacing: '0px',
+        fontWeight: '400', fontStyle: 'normal', fontVariant: 'normal',
+        color: BUILD_TEXT_COLOR, webkitTextFillColor: BUILD_TEXT_COLOR,
+        textDecoration: 'none', textShadow: 'none',
+        letterSpacing: '0px', wordSpacing: '0px',
         whiteSpace: 'pre', textTransform: 'none', visibility: 'visible',
-        transform: `scaleX(${fitX})`, transformOrigin: 'left center'
+        pointerEvents: 'none', transform: `scaleX(${fitX})`, transformOrigin: 'left center'
       });
       node.dataset.sourceFontSize = String(fontSize);
       node.dataset.fontSizeLocked = 'true';
       node.dataset.sourceHeading = String(task.visual?.heading === true);
       node.textContent = text == null ? sourceGlyphText(part) : String(text);
+      applyTypingGlyphStyle(task, index, node, entry);
       mirror.wrapper.append(node);
       mirror.glyphNodes[index] = node;
       mirror.glyphEntries.push(entry);
@@ -1185,7 +1288,10 @@
         Math.abs(actualBox.left - anchor.x));
     } else {
       const entry = mirror.glyphEntryByIndex.get(index);
-      if (entry) positionTypingGlyph(task, mirror, entry);
+      if (entry) {
+        positionTypingGlyph(task, mirror, entry);
+        applyTypingGlyphStyle(task, index, node, entry);
+      }
     }
     node.textContent = text == null ? sourceGlyphText(part) : String(text);
     return node;
@@ -1305,7 +1411,7 @@
     const current = state?.current;
     const visibleCount = clamp(state?.visibleCount ?? 0, 0, task.parts.length);
     const mistake = state?.mistake || (current?.kind === 'mistake' ? current : null);
-    const caretBoundary = visibleCount;
+    const caretBoundary = clamp(state?.caretFrontier?.boundary ?? visibleCount, 0, task.parts.length);
     const mistakeKey = mistake ? `${mistake.charIndex}:${mistake.value}` : '';
     const nextStep = state?.step?.index ?? -1;
     const nextInputToken = state?.lastInputToken ?? -1;
@@ -1364,6 +1470,15 @@
         mirror.caret.style.top = `${caretPoint.y + Math.max(0, (caretPoint.h - caretHeight) * .5)}px`;
         mirror.caret.style.height = `${caretHeight}px`;
       }
+    }
+
+    // Keep authored formatting/color previews synchronized without waiting
+    // for another character to be typed. Style writes are guarded by a stable
+    // signature, so the per-frame pass does not churn CSS declarations.
+    for (let index = 0; index < visibleCount; index++) {
+      const node = mirror.glyphNodes[index];
+      const entry = mirror.glyphEntryByIndex.get(index);
+      if (node && entry) applyTypingGlyphStyle(task, index, node, entry);
     }
 
     // Keep all already-created glyphs pinned to the source scan coordinates.
@@ -6172,6 +6287,45 @@
     ctx.restore();
   }
 
+  function drawSourceDomTextSelection(task) {
+    if (!USE_WEBKIT_GLYPH_FALLBACK || !task || task.kind !== 'text') return 0;
+    const run = (task.formatRuns || []).find((entry) => entry.selected && !entry.applied);
+    const colorReview = task.colorReview?.active && task.colorReview.stage === 'selecting-text'
+      ? task.colorReview : null;
+    const start = run?.startIndex ?? colorReview?.startIndex;
+    const end = run?.endIndex ?? colorReview?.endIndex;
+    if (!Number.isInteger(start) || !Number.isInteger(end) || end <= start) {
+      task.sourceFormatSelectionPaintCount = 0;
+      return 0;
+    }
+
+    // WebKit source text is painted by measured DOM glyph spans above this
+    // canvas. Draw only temporary editor selection chrome underneath those
+    // spans; the canvas never paints the page glyphs themselves.
+    let painted = 0;
+    ctx.save();
+    if (task.clipRect) {
+      const clip = worldToScreen(task.clipRect);
+      ctx.beginPath(); ctx.rect(clip.x, clip.y, clip.w, clip.h); ctx.clip();
+    }
+    ctx.fillStyle = colorReview ? 'rgba(70, 112, 151, .48)' : 'rgba(82, 128, 170, .68)';
+    for (let index = start; index < Math.min(end, task.sourceVisibleCount ?? task.parts.length); index++) {
+      const part = task.parts[index];
+      const rect = part?.rect || part?.fallbackRect;
+      if (!rect || rect.w <= 0 || rect.h <= 0) continue;
+      const screen = worldToScreen(rect);
+      if (screen.w <= 0 || screen.h <= 0 || !inside(screen)) continue;
+      const insetY = Math.min(screen.h * .1, 1.2);
+      ctx.fillRect(screen.x - .25, screen.y + insetY,
+        Math.max(.8, screen.w + .5), Math.max(1, screen.h - insetY * 2));
+      painted++;
+    }
+    ctx.restore();
+    task.sourceFormatSelectionPaintCount = painted;
+    sourceFormatSelectionPaintCount += painted;
+    return painted;
+  }
+
   function drawSourceDomTaskMark(task) {
     if (!task || task.state !== 'active' || task.kind === 'text') return;
     const r = worldToScreen(task.docRect);
@@ -6294,6 +6448,7 @@
   function renderBlueprint(t, options = {}) {
     if (SOURCE_DOM_MODE) {
       ctx.clearRect(0, 0, vw, vh);
+      sourceFormatSelectionPaintCount = 0;
       if (options.guides !== false && config.showGuides !== false) drawGuides(t);
       else { rulerVisible = false; rulerProgress = 0; rulerGeometry = null; }
 
@@ -6302,7 +6457,10 @@
       // Ranges, then paints only the swarm, rulers and temporary tool marks.
       for (const task of visiblePaintTasks) {
         if (task.state !== 'active') continue;
-        if (task.kind === 'text') drawText(task, t, true);
+        if (task.kind === 'text') {
+          drawText(task, t, true);
+          drawSourceDomTextSelection(task);
+        }
         else if (task.kind === 'frame' && task.groupMaster && task.copyEnabled !== false) {
           // Keep the original target masked while the empty copy-tool frame is
           // transferred. Once it reaches the measured slot, reveal that same
@@ -7446,7 +7604,7 @@
         } catch (_) {}
       }
       engineApi = {
-        get version() { return '6.0.8'; },
+        get version() { return '6.0.10'; },
         get state() { return phaseName(); },
         get progress() { return tasks.length ? completed / tasks.length : 1; },
         get taskCount() { return tasks.length; },
@@ -7469,7 +7627,7 @@
         get overlayConnected() { return !!overlayHost?.isConnected; },
         get layerKinds() { return tasks.reduce((out, task) => (out[task.kind] = (out[task.kind] || 0) + 1, out), {}); },
         get buildModes() { return tasks.reduce((out, task) => (out[task.buildMode] = (out[task.buildMode] || 0) + 1, out), {}); },
-        get taskStates() { return tasks.map((task) => ({ id: task.id, elementId: task.el?.id || null, kind: task.kind, mode: task.buildMode, y: Math.round(task.docRect.y), state: task.state, hiddenByEngine: !!task.layerHiddenByEngine, sourceMaskMode: task.sourceMaskMode || (task.sourceTextOwners?.length ? 'source-range' : null), sourceVisibleCount: task.sourceVisibleCount || 0, sourceOwnerTypography: task.sourceTextOwners?.map(owner => sourceTextOwnerRecords.get(owner)?.typographyMode || null) || [], sourceFormattedOwnerCount: task.sourceFormattedOwnerCount || 0, sourceTypographyCommitted: !!task.sourceTypographyCommitted, sourceFormatSelected: !!task.sourceFormatSelectionRange, progress: Number(task.progress.toFixed(2)), duration: task.duration, typingFraction: task.typingFraction || null, typingPhase: task.typingPhase || null, typingModel: SOURCE_DOM_MODE ? 'source-dom-range' : (task.typingUsedInlineDOM ? 'source-anchored-dom-glyphs' : 'canvas-fallback'), typingCaretInline: SOURCE_DOM_MODE ? !!task.sourceCaret?.isConnected : !!task.typingMirror?.caret?.isConnected, typingFontFit: task.typingMirror?.fontFit ? { ...task.typingMirror.fontFit, baselineErrorPx: Number((task.typingMirror?.baselineErrorPx || 0).toFixed(3)) } : (task.typingDiagnostics?.fontFit || null), sourceLayoutCaptured: !!(task.typingMirror?.sourceAnchored || task.typingDiagnostics?.sourceLayoutCaptured), sourceAnchorCount: task.typingMirror?.fontFit?.anchoredGlyphCount || task.typingDiagnostics?.sourceAnchorCount || 0, typingAnchorErrorPx: Number((task.typingMirror?.anchorErrorPx ?? task.typingDiagnostics?.anchorErrorPx ?? 0).toFixed(3)), typingFontGrowProgress: 0, typingFontScale: task.typingMirror ? 1 : (task.typingDiagnostics ? 1 : null), typingFontSizeLocked: !!(task.typingMirror?.fontFit?.fontSizeLocked || task.typingDiagnostics?.fontSizeLocked), typingFontSizeMode: task.typingMirror?.fontFit?.fontSizeMode || task.typingDiagnostics?.fontSizeMode || null, typingFirstGlyphFontPx: task.typingMirror?.glyphEntries?.[0]?.currentFontPx || task.typingDiagnostics?.firstGlyphFontPx || null, typingCaretWasInline: !!(task.sourceCaret?.isConnected || task.typingMirror?.caret?.isConnected || task.typingDiagnostics?.caretWasInline), typingFontAudit: task.typingFontAudit ? [...task.typingFontAudit.values()].map((sample) => ({ ...sample })) : [], typingCaretBlinking: !!(task.sourceCaret?.classList?.contains('is-blinking') || task.typingMirror?.caret?.classList?.contains('is-blinking')), typingCaretState: task.sourceCaret ? (task.sourceCaret.classList.contains('is-blinking') ? 'blinking' : 'active') : (task.typingMirror?.caretState || null), typingCaretIdleMs: task.sourceCaret ? Math.max(0, Math.round(now() - (task.sourceCaretLastInputAt || now()))) : (task.typingMirror ? Math.max(0, Math.round(now() - task.typingMirror.lastInputAt)) : 0), typingProfile: task.charTimeline?.profile ? { paceProfile: task.charTimeline.profile.paceProfile, scriptMs: task.charTimeline.total, typoCount: task.charTimeline.profile.mistakeCount, schedule: task.textPhaseSchedule ? { ...task.textPhaseSchedule } : null, audit: { ...(task.charTimeline.profile.audit || {}) } } : null, typingAction: task.typingAction ? { ...task.typingAction } : null, typingFrontier: task.typingFrontier ? { index: task.typingFrontier.index, fraction: Number(task.typingFrontier.fraction.toFixed(3)), complete: task.typingFrontier.complete } : null, caretFrontier: task.caretFrontier ? { index: task.caretFrontier.index, fraction: Number(task.caretFrontier.fraction.toFixed(3)) } : null, typoCount: task.typoCount || 0, formatRuns: (task.formatRuns || []).map((run) => ({ startIndex: run.startIndex, endIndex: run.endIndex, flags: [...run.flags], stage: run.stage, active: !!run.active, applied: !!run.applied })), linkReview: task.linkReview ? { targetIndex: task.linkReview.targetIndex, stage: task.linkReview.stage, progress: Number((task.linkReview.progress || 0).toFixed(3)), display: task.linkReview.display, committed: !!task.linkReview.committed } : null, formatAppliedCount: task.formatAppliedCount || 0, deps: task.dependencies?.length || 0, duplicateMasterElementId: task.groupMaster?.el?.id || null, duplicateIndex: task.duplicateIndex || 0, copyToolStage: task.copyToolStage || null, copyToolProgress: task.copyToolProgress ?? null, priority: task.priority, visual: task.visual ? { ...task.visual } : null, regionId: task.regionId, supervisorId: task.supervisorId, pageBand: task.pageBand, longPage: task.longPage, clipRect: task.clipRect ? { ...task.clipRect } : null, layout: task.layout ? { ...task.layout } : null, fontReady: !!task.fontReady, fontSettled: !!task.fontSettled, fontApplied: !!task.fontApplied, fontAppliedAt: task.fontAppliedAt || 0, fontWrapFit: task.fontWrapFit ? { ...task.fontWrapFit } : null, fontWrapMotion: task.fontWrapMotion ? { mode: task.fontWrapMotion.mode, played: !!task.fontWrapMotion.played, progress: task.fontWrapMotion.played ? Number(clamp((now() - task.fontWrapMotion.startedAt) / task.fontWrapMotion.duration).toFixed(3)) : 0 } : null, colorReview: task.colorReview ? { targetText: task.colorReview.targetText, startIndex: task.colorReview.startIndex, endIndex: task.colorReview.endIndex, stage: task.colorReview.stage, active: !!task.colorReview.active, selected: !!task.colorReview.selected, progress: Number((task.colorReview.progress || 0).toFixed(3)), previewColor: task.colorReview.previewColor, chosenColor: task.colorReview.bestColor, applied: !!task.colorReview.applied, preserved: !!task.colorReview.preserved, contrastBefore: task.colorReview.contrastBefore, contrastAfter: task.colorReview.contrastAfter, options: task.colorReview.options.map((entry) => ({ color: entry.color, label: entry.label, contrast: Number(entry.contrast.toFixed(2)) })) } : null, colorReviews: (task.colorReviews || []).map((review) => ({ targetText: review.targetText, startIndex: review.startIndex, endIndex: review.endIndex, explicit: !!review.explicit, forceAccent: !!review.forceAccent, baseColor: review.baseColor, stage: review.stage, active: !!review.active, selected: !!review.selected, applied: !!review.applied, bestColor: review.bestColor, preserved: !!review.preserved, contrastBefore: review.contrastBefore, contrastAfter: review.contrastAfter })) })); },
+        get taskStates() { return tasks.map((task) => ({ id: task.id, elementId: task.el?.id || null, kind: task.kind, mode: task.buildMode, y: Math.round(task.docRect.y), state: task.state, hiddenByEngine: !!task.layerHiddenByEngine, sourceMaskMode: task.sourceMaskMode || (task.sourceTextOwners?.length ? 'source-range' : null), sourceVisibleCount: task.sourceVisibleCount || 0, sourceOwnerTypography: task.sourceTextOwners?.map(owner => sourceTextOwnerRecords.get(owner)?.typographyMode || null) || [], sourceFormattedOwnerCount: task.sourceFormattedOwnerCount || 0, sourceTypographyCommitted: !!task.sourceTypographyCommitted, sourceFormatSelected: USE_WEBKIT_GLYPH_FALLBACK ? !!task.formatRuns?.some(run => run.selected && !run.applied) : !!task.sourceFormatSelectionRange, sourceFormatSelectionPaintCount: task.sourceFormatSelectionPaintCount || 0, progress: Number(task.progress.toFixed(2)), duration: task.duration, typingFraction: task.typingFraction || null, typingPhase: task.typingPhase || null, typingModel: SOURCE_DOM_MODE ? (USE_WEBKIT_GLYPH_FALLBACK ? 'webkit-source-anchored-glyph-fallback' : 'source-dom-range') : (task.typingUsedInlineDOM ? 'source-anchored-dom-glyphs' : 'canvas-fallback'), typingCaretInline: SOURCE_DOM_MODE ? (!USE_WEBKIT_GLYPH_FALLBACK && !!task.sourceCaret?.isConnected) : !!task.typingMirror?.caret?.isConnected, typingCaretAnchored: !!(task.sourceCaret?.isConnected || task.typingMirror?.caret?.isConnected), typingCaretRenderMode: SOURCE_DOM_MODE && USE_WEBKIT_GLYPH_FALLBACK ? 'absolute-source-anchor' : 'inline-range', typingFontFit: task.typingMirror?.fontFit ? { ...task.typingMirror.fontFit, baselineErrorPx: Number((task.typingMirror?.baselineErrorPx || 0).toFixed(3)) } : (task.typingDiagnostics?.fontFit || null), sourceLayoutCaptured: !!(task.typingMirror?.sourceAnchored || task.typingDiagnostics?.sourceLayoutCaptured), sourceAnchorCount: task.typingMirror?.fontFit?.anchoredGlyphCount || task.typingDiagnostics?.sourceAnchorCount || 0, typingAnchorErrorPx: Number((task.typingMirror?.anchorErrorPx ?? task.typingDiagnostics?.anchorErrorPx ?? 0).toFixed(3)), typingFontGrowProgress: 0, typingFontScale: task.typingMirror ? 1 : (task.typingDiagnostics ? 1 : null), typingFontSizeLocked: !!(task.typingMirror?.fontFit?.fontSizeLocked || task.typingDiagnostics?.fontSizeLocked), typingFontSizeMode: task.typingMirror?.fontFit?.fontSizeMode || task.typingDiagnostics?.fontSizeMode || null, typingFirstGlyphFontPx: task.typingMirror?.glyphEntries?.[0]?.currentFontPx || task.typingDiagnostics?.firstGlyphFontPx || null, typingCaretWasInline: !!(task.sourceCaret?.isConnected || task.typingMirror?.caret?.isConnected || task.typingDiagnostics?.caretWasInline), typingFontAudit: task.typingFontAudit ? [...task.typingFontAudit.values()].map((sample) => ({ ...sample })) : [], typingCaretBlinking: !!(task.sourceCaret?.classList?.contains('is-blinking') || task.typingMirror?.caret?.classList?.contains('is-blinking')), typingCaretState: task.sourceCaret ? (task.sourceCaret.classList.contains('is-blinking') ? 'blinking' : 'active') : (task.typingMirror?.caretState || null), typingCaretIdleMs: task.sourceCaret ? Math.max(0, Math.round(now() - (task.sourceCaretLastInputAt || now()))) : (task.typingMirror ? Math.max(0, Math.round(now() - task.typingMirror.lastInputAt)) : 0), typingProfile: task.charTimeline?.profile ? { paceProfile: task.charTimeline.profile.paceProfile, scriptMs: task.charTimeline.total, typoCount: task.charTimeline.profile.mistakeCount, schedule: task.textPhaseSchedule ? { ...task.textPhaseSchedule } : null, audit: { ...(task.charTimeline.profile.audit || {}) } } : null, typingAction: task.typingAction ? { ...task.typingAction } : null, typingFrontier: task.typingFrontier ? { index: task.typingFrontier.index, fraction: Number(task.typingFrontier.fraction.toFixed(3)), complete: task.typingFrontier.complete } : null, caretFrontier: task.caretFrontier ? { index: task.caretFrontier.index, fraction: Number(task.caretFrontier.fraction.toFixed(3)) } : null, typoCount: task.typoCount || 0, formatRuns: (task.formatRuns || []).map((run) => ({ startIndex: run.startIndex, endIndex: run.endIndex, flags: [...run.flags], stage: run.stage, active: !!run.active, selected: !!run.selected, applied: !!run.applied })), linkReview: task.linkReview ? { targetIndex: task.linkReview.targetIndex, stage: task.linkReview.stage, progress: Number((task.linkReview.progress || 0).toFixed(3)), display: task.linkReview.display, committed: !!task.linkReview.committed } : null, formatAppliedCount: task.formatAppliedCount || 0, deps: task.dependencies?.length || 0, duplicateMasterElementId: task.groupMaster?.el?.id || null, duplicateIndex: task.duplicateIndex || 0, copyToolStage: task.copyToolStage || null, copyToolProgress: task.copyToolProgress ?? null, priority: task.priority, visual: task.visual ? { ...task.visual } : null, regionId: task.regionId, supervisorId: task.supervisorId, pageBand: task.pageBand, longPage: task.longPage, clipRect: task.clipRect ? { ...task.clipRect } : null, layout: task.layout ? { ...task.layout } : null, fontReady: !!task.fontReady, fontSettled: !!task.fontSettled, fontApplied: !!task.fontApplied, fontAppliedAt: task.fontAppliedAt || 0, fontWrapFit: task.fontWrapFit ? { ...task.fontWrapFit } : null, fontWrapMotion: task.fontWrapMotion ? { mode: task.fontWrapMotion.mode, played: !!task.fontWrapMotion.played, progress: task.fontWrapMotion.played ? Number(clamp((now() - task.fontWrapMotion.startedAt) / task.fontWrapMotion.duration).toFixed(3)) : 0 } : null, colorReview: task.colorReview ? { targetText: task.colorReview.targetText, startIndex: task.colorReview.startIndex, endIndex: task.colorReview.endIndex, stage: task.colorReview.stage, active: !!task.colorReview.active, selected: !!task.colorReview.selected, progress: Number((task.colorReview.progress || 0).toFixed(3)), previewColor: task.colorReview.previewColor, chosenColor: task.colorReview.bestColor, applied: !!task.colorReview.applied, preserved: !!task.colorReview.preserved, contrastBefore: task.colorReview.contrastBefore, contrastAfter: task.colorReview.contrastAfter, options: task.colorReview.options.map((entry) => ({ color: entry.color, label: entry.label, contrast: Number(entry.contrast.toFixed(2)) })) } : null, colorReviews: (task.colorReviews || []).map((review) => ({ targetText: review.targetText, startIndex: review.startIndex, endIndex: review.endIndex, explicit: !!review.explicit, forceAccent: !!review.forceAccent, baseColor: review.baseColor, stage: review.stage, active: !!review.active, selected: !!review.selected, applied: !!review.applied, bestColor: review.bestColor, preserved: !!review.preserved, contrastBefore: review.contrastBefore, contrastAfter: review.contrastAfter })) })); },
         get agents() { return workers.map((worker) => ({ id: worker.id, role: worker.role, activeRole: worker.activeRole || worker.role, personality: worker.personality, state: worker.state, editStage: worker.editStage || null, supervisorId: worker.supervisorId, x: Number(worker.x.toFixed(2)), y: Number(worker.y.toFixed(2)), targetX: worker.target ? Number(worker.target.x.toFixed(2)) : null, targetY: worker.target ? Number(worker.target.y.toFixed(2)) : null, approachProgress: Number((worker.approachProgress || 0).toFixed(3)), approachDuration: worker.approachDuration || 0, task: worker.task?.id || null, speed: Number(Math.hypot(worker.vx, worker.vy).toFixed(2)) })); },
         get motes() { const source = handoffMotes.length ? handoffMotes : ambientMotes; return source.map((mote, id) => ({ id, x: Number(mote.x.toFixed(2)), y: Number(mote.y.toFixed(2)), color: mote.color })); },
         get supervisors() { return supervisors.map((sup) => ({ id: sup.id, parentId: sup.parentId, childIds: [...sup.childIds], depth: sup.depth, label: sup.label, status: sup.status, taskCount: sup.taskCount, directTaskCount: sup.directTaskCount, pendingCount: sup.pendingCount, activeCount: sup.activeCount, doneCount: sup.doneCount, workerIds: [...sup.workerIds], priority: sup.priority, maxSalience: Number((sup.maxSalience || 0).toFixed(2)), visualRoles: { ...(sup.visualRoles || {}) }, layout: { ...sup.layout }, bounds: sup.bounds ? { ...sup.bounds } : null })); },
@@ -7486,7 +7644,7 @@
         get textColorPreservedCount() { return textColorPreservedCount; },
         get failedAssetCount() { return tasks.filter((task) => task.kind === 'media' && task.mediaFailed).length; },
         get finishDuration() { return finishDuration; },
-        get metrics() { return Object.freeze({ frames: frameSamples, revealDuration, revealing, revealProgress: revealing ? clamp((now() - revealStartedAt) / revealDuration) : (finished ? 1 : 0), averageFrameMs: frameSamples ? Number((frameTimeTotal / frameSamples).toFixed(2)) : 0, lastFrameCostMs: Number(lastFrameCost.toFixed(2)), taskStarts, taskCompletions, taskCount: tasks.length, completed, activeCount, pendingCount: tasks.filter((task) => task.state === 'pending').length, refreshCount, discoveredBands: discoveredBands.size, lastRefreshMs: Number(lastRefreshMs.toFixed(2)), ignoredMutationCount, coalescedMutationCount, nestedScrollCount, geometryMeasureCount, textColorReviewCount, textColorAppliedCount, textColorPreservedCount, typoTaskCount: tasks.filter((task) => (task.typoCount || 0) > 0).length, typingMirrorCount: tasks.filter((task) => !!task.typingMirror).length, sourceDomTypingCount: tasks.filter((task) => task.kind === 'text' && SOURCE_DOM_MODE && (task.sourceVisibleCount || 0) > 0).length, hyperlinkTaskCount: tasks.filter((task) => task.hyperlinkTargets?.length).length, hyperlinkCount: tasks.reduce((sum, task) => sum + (task.hyperlinkTargets?.length || 0), 0), pageTypoAssigned, formatRunCount: tasks.reduce((sum, task) => sum + (task.formatRuns?.length || 0), 0), formatAppliedCount: tasks.reduce((sum, task) => sum + (task.formatAppliedCount || 0), 0), initialViewportExposedAt, initialViewportTaskCount, initialViewportBuildDurationMs: Number(initialViewportBuildDurationMs.toFixed(1)), handoffWorkerDeltaPx: Number(handoffWorkerDeltaPx.toFixed(4)), handoffMoteDeltaPx: Number(handoffMoteDeltaPx.toFixed(4)), activeWorkerBudget: desiredWorkerCount(), pageHeight: document.documentElement.scrollHeight, pageBands: tasks.reduce((bands, task) => (bands.add(task.pageBand), bands), new Set()).size, sourceCanvasContentPaintCount: legacyCanvasContentPaintCount, renderMode: SOURCE_DOM_MODE ? (ambientMode ? 'ambient-agents-only' : 'source-dom-in-place') : (ambientMode ? 'ambient-source-dom' : (incrementalBuildMode ? 'live-overlay' : (finishing ? 'snapshot-settle' : 'blueprint'))), sourceDomMode: SOURCE_DOM_MODE, typingFontMode: String(config.typingFontFamily || 'site-default'), typingDefaultFontFamily: SITE_DEFAULT_FONT_FAMILY, sourceFormatSelectionCount: sourceFormatHighlight?.size || 0, sourceFormattedOwnerCount: tasks.reduce((sum, task) => sum + (task.sourceFormattedOwnerCount || 0), 0), sourceTypographyCommittedCount: tasks.filter(task => task.sourceTypographyCommitted).length, sourceTextHighlightSupported: SOURCE_TEXT_HIGHLIGHT_SUPPORTED, sourceTextTaskCount: sourceTextTasks.size, sourceTextOwnerStyleCount: sourceTextOwnerRecords.size, sourceElementMaskCount: sourceTaskRules.size, sourceStaleRuleCount: Math.max(0, (sourceDomStyleSheet?.cssRules?.length || 0) - sourceTaskRules.size), sourceCaretCount: sourceTextTasks.size ? [...sourceTextTasks].filter((task) => task.sourceCaret?.isConnected).length : 0, sourceRuleCount: sourceDomStyleSheet?.cssRules?.length || 0, finishSnapshotValid: SOURCE_DOM_MODE ? false : finishSnapshotValid, livePageExposed, handoffMode: SOURCE_DOM_MODE ? 'source-dom-in-place' : 'direct-source-dom', morphTransitionCount: 0, copyRenderCount: 0, copyToolPaintCount, duplicateFrameCount: tasks.filter((task) => !!task.groupMaster && task.kind === 'frame').length, rulerVisible, rulerProgress: Number(rulerProgress.toFixed(3)), rulerGeometry: rulerGeometry ? { horizontal: { ...rulerGeometry.horizontal }, vertical: { ...rulerGeometry.vertical }, target: { ...rulerGeometry.target }, anchor: { ...rulerGeometry.anchor }, projectionSegments: 0, fullViewportEdges: !!rulerGeometry.fullViewportEdges } : null, rulerShellMeasureCount, rulerMode: 'viewport-edge-scales', indexedElements: taskIndex.size, indexedDiscoveryNodes, visibleCandidateCount, paintBandCount: paintBands.size, supervisorCount: supervisors.length, activeSupervisorCount: supervisors.filter((sup) => sup.activeCount > 0).length, supervisorDepth: supervisors.reduce((depth, sup) => Math.max(depth, sup.depth), 0), maxTasks: MAX_TASKS }); },
+        get metrics() { return Object.freeze({ frames: frameSamples, revealDuration, revealing, revealProgress: revealing ? clamp((now() - revealStartedAt) / revealDuration) : (finished ? 1 : 0), averageFrameMs: frameSamples ? Number((frameTimeTotal / frameSamples).toFixed(2)) : 0, lastFrameCostMs: Number(lastFrameCost.toFixed(2)), taskStarts, taskCompletions, taskCount: tasks.length, completed, activeCount, pendingCount: tasks.filter((task) => task.state === 'pending').length, refreshCount, discoveredBands: discoveredBands.size, lastRefreshMs: Number(lastRefreshMs.toFixed(2)), ignoredMutationCount, coalescedMutationCount, nestedScrollCount, geometryMeasureCount, textColorReviewCount, textColorAppliedCount, textColorPreservedCount, typoTaskCount: tasks.filter((task) => (task.typoCount || 0) > 0).length, typingMirrorCount: tasks.filter((task) => !!task.typingMirror).length, sourceDomTypingCount: tasks.filter((task) => task.kind === 'text' && SOURCE_DOM_MODE && (task.sourceVisibleCount || 0) > 0).length, hyperlinkTaskCount: tasks.filter((task) => task.hyperlinkTargets?.length).length, hyperlinkCount: tasks.reduce((sum, task) => sum + (task.hyperlinkTargets?.length || 0), 0), pageTypoAssigned, formatRunCount: tasks.reduce((sum, task) => sum + (task.formatRuns?.length || 0), 0), formatAppliedCount: tasks.reduce((sum, task) => sum + (task.formatAppliedCount || 0), 0), initialViewportExposedAt, initialViewportTaskCount, initialViewportBuildDurationMs: Number(initialViewportBuildDurationMs.toFixed(1)), handoffWorkerDeltaPx: Number(handoffWorkerDeltaPx.toFixed(4)), handoffMoteDeltaPx: Number(handoffMoteDeltaPx.toFixed(4)), activeWorkerBudget: desiredWorkerCount(), pageHeight: document.documentElement.scrollHeight, pageBands: tasks.reduce((bands, task) => (bands.add(task.pageBand), bands), new Set()).size, sourceCanvasContentPaintCount: legacyCanvasContentPaintCount, renderMode: SOURCE_DOM_MODE ? (ambientMode ? 'ambient-agents-only' : 'source-dom-in-place') : (ambientMode ? 'ambient-source-dom' : (incrementalBuildMode ? 'live-overlay' : (finishing ? 'snapshot-settle' : 'blueprint'))), sourceDomMode: SOURCE_DOM_MODE, typingFontMode: String(config.typingFontFamily || 'site-default'), typingDefaultFontFamily: SITE_DEFAULT_FONT_FAMILY, sourceFormatSelectionCount: sourceFormatHighlight?.size || 0, sourceFormattedOwnerCount: tasks.reduce((sum, task) => sum + (task.sourceFormattedOwnerCount || 0), 0), sourceTypographyCommittedCount: tasks.filter(task => task.sourceTypographyCommitted).length, sourceTextHighlightSupported: SOURCE_TEXT_HIGHLIGHT_SUPPORTED, sourceTextTaskCount: sourceTextTasks.size, sourceTextOwnerStyleCount: sourceTextOwnerRecords.size, sourceElementMaskCount: sourceTaskRules.size, sourceStaleRuleCount: Math.max(0, (sourceDomStyleSheet?.cssRules?.length || 0) - sourceTaskRules.size), sourceCaretCount: sourceTextTasks.size ? [...sourceTextTasks].filter((task) => (USE_WEBKIT_GLYPH_FALLBACK ? task.typingMirror?.caret?.isConnected : task.sourceCaret?.isConnected)).length : 0, typingCompatibilityMode: USE_WEBKIT_GLYPH_FALLBACK ? (IS_WEBKIT_ENGINE ? 'webkit-dom-glyph-fallback' : 'dom-glyph-fallback') : 'css-custom-highlight', sourceRuleCount: sourceDomStyleSheet?.cssRules?.length || 0, finishSnapshotValid: SOURCE_DOM_MODE ? false : finishSnapshotValid, livePageExposed, handoffMode: SOURCE_DOM_MODE ? 'source-dom-in-place' : 'direct-source-dom', morphTransitionCount: 0, copyRenderCount: 0, copyToolPaintCount, sourceFormatSelectionPaintCount, duplicateFrameCount: tasks.filter((task) => !!task.groupMaster && task.kind === 'frame').length, rulerVisible, rulerProgress: Number(rulerProgress.toFixed(3)), rulerGeometry: rulerGeometry ? { horizontal: { ...rulerGeometry.horizontal }, vertical: { ...rulerGeometry.vertical }, target: { ...rulerGeometry.target }, anchor: { ...rulerGeometry.anchor }, projectionSegments: 0, fullViewportEdges: !!rulerGeometry.fullViewportEdges } : null, rulerShellMeasureCount, rulerMode: 'viewport-edge-scales', indexedElements: taskIndex.size, indexedDiscoveryNodes, visibleCandidateCount, paintBandCount: paintBands.size, supervisorCount: supervisors.length, activeSupervisorCount: supervisors.filter((sup) => sup.activeCount > 0).length, supervisorDepth: supervisors.reduce((depth, sup) => Math.max(depth, sup.depth), 0), maxTasks: MAX_TASKS }); },
         get config() { return Object.freeze({ ...config, maxTasks: MAX_TASKS, maxDiscoveryNodes: MAX_DISCOVERY_NODES, speed: speedMultiplier, agentSpeed: AGENT_SPEED_MULTIPLIER, agentVisual: 'glowing-dots', glowIntensity: GLOW_INTENSITY, buildTextColor: BUILD_TEXT_COLOR, textColorPolicy: 'white-base-semantic-phrases-only', agentCount: workers.length, buildPolicy: 'visible-viewport-only', initialViewportExposedAt, initialViewportTaskCount }); },
         on(name, listener) { if (typeof listener !== 'function') return engineApi; const set = eventHandlers.get(name) || new Set(); set.add(listener); eventHandlers.set(name, set); return engineApi; },
         off(name, listener) { const set = eventHandlers.get(name); if (set) { set.delete(listener); if (!set.size) eventHandlers.delete(name); } return engineApi; },

@@ -1,4 +1,4 @@
-"""Chromium regression runner for the DOM-native Dot Swarm Engine v6.0.16, including the Safari-UA fallback path.
+"""Chromium regression runner for the DOM-native Dot Swarm Engine v6.1.1, including the Safari-UA fallback path.
 
 Requirements:
   pip install playwright
@@ -97,7 +97,7 @@ def viewport_test(playwright, width: int, height: int, start: str) -> dict:
       workerCount: EveristeNoirSwarm.workerCount,
       tasks: EveristeNoirSwarm.taskStates.map(t => ({id:t.id,y:t.y,state:t.state,hidden:t.hiddenByEngine,mask:t.sourceMaskMode}))
     })''')
-    assert initial['version'] == '6.0.16', initial
+    assert initial['version'] == '6.1.1', initial
     assert initial['metrics']['sourceDomMode'] is True, initial
     assert initial['metrics']['handoffMode'] == 'source-dom-in-place', initial
     assert initial['metrics']['copyRenderCount'] == 0 and initial['metrics']['morphTransitionCount'] == 0, initial
@@ -287,7 +287,7 @@ def source_dom_test(playwright) -> dict:
         tasks: EveristeNoirSwarm.taskStates.filter(t => t.state === 'active').map(t => ({kind:t.kind, id:t.id, mask:t.sourceMaskMode, textVisible:t.sourceVisibleCount}))
       };
     }''')
-    assert first['version'] == '6.0.16' and first['sourceDomMode'], first
+    assert first['version'] == '6.1.1' and first['sourceDomMode'], first
     assert first['highlightSupported'] and first['highlightCount'] > 0 and first['highlightedText'], first
     assert first['sourceOwnerStyleCount'] > 0, first
     # Typing is intentionally neutral: white, regular, upright, and set in
@@ -520,7 +520,7 @@ def native_typography_test(playwright) -> dict:
     errors = attach_errors(page)
     page.set_content(NATIVE_TYPOGRAPHY_FIXTURE, wait_until='load')
     page.add_script_tag(content=ENGINE)
-    page.wait_for_function("window.EveristeNoirSwarm?.version === '6.0.16'", timeout=10000)
+    page.wait_for_function("window.EveristeNoirSwarm?.version === '6.1.1'", timeout=10000)
     page.wait_for_function('''() => {
       const highlight = CSS.highlights?.get('everisteNoirSourceTyping');
       return !!highlight && highlight.size > 0
@@ -638,7 +638,7 @@ def copy_paste_tool_test(playwright) -> dict:
       };
     }""")
     page.add_script_tag(content=ENGINE)
-    page.wait_for_function("!!window.EveristeNoirSwarm && EveristeNoirSwarm.version === '6.0.16'", timeout=10000)
+    page.wait_for_function("!!window.EveristeNoirSwarm && EveristeNoirSwarm.version === '6.1.1'", timeout=10000)
     page.wait_for_function("""() => {
       const task = EveristeNoirSwarm.taskStates.find(t => t.elementId === 'copy-target' && t.kind === 'frame');
       return task && task.duplicateMasterElementId === 'copy-master' && task.duplicateIndex === 1
@@ -750,7 +750,7 @@ def dynamic_lifecycle_test(playwright) -> dict:
       agents: EveristeNoirSwarm.agents.map(a => ({x:a.x,y:a.y})),
       motes: EveristeNoirSwarm.motes.map(m => ({x:m.x,y:m.y}))
     })''')
-    assert initial['version'] == '6.0.16' and initial['state'] == 'ambient', initial
+    assert initial['version'] == '6.1.1' and initial['state'] == 'ambient', initial
     assert initial['taskCount'] > 0 and initial['completedCount'] == initial['taskCount'], initial
     assert initial['ambientMoteCount'] == 0 and initial['motes'] == [] and initial['agents'] and initial['overlayConnected'], initial
     assert initial['renderMode'] == 'ambient-agents-only', initial
@@ -1011,7 +1011,7 @@ def safari_glyph_fallback_test(playwright) -> dict:
         sourceText: document.querySelector('h1').textContent
       };
     }''')
-    assert during['version'] == '6.0.16', during
+    assert during['version'] == '6.1.1', during
     assert during['mode'] == 'webkit-dom-glyph-fallback', during
     assert during['taskModel'] == 'webkit-source-anchored-glyph-fallback', during
     assert during['glyphCount'] > 0 and during['visibleGlyphCount'] > 0, during
@@ -1091,7 +1091,7 @@ def font_fit_transaction_test(playwright) -> dict:
       window.__fontFitRefs = { heading, textNode: heading.firstChild, originalText: heading.textContent };
     }''')
     page.add_script_tag(content=ENGINE)
-    page.wait_for_function("window.EveristeNoirSwarm?.version === '6.0.16'", timeout=10000)
+    page.wait_for_function("window.EveristeNoirSwarm?.version === '6.1.1'", timeout=10000)
     page.wait_for_function('''() => EveristeNoirSwarm.metrics.typingCompatibilityMode === 'webkit-dom-glyph-fallback'
       && EveristeNoirSwarm.fontReadyCount > 0
       && EveristeNoirSwarm.taskStates.some(task => task.elementId === 'font-fit-heading'
@@ -1328,7 +1328,7 @@ def safari_production_shell_test(playwright) -> dict:
         averageFrameMs: EveristeNoirSwarm.metrics.averageFrameMs
       };
     }''')
-    assert during['version'] == '6.0.16', during
+    assert during['version'] == '6.1.1', during
     assert during['mode'] == 'webkit-dom-glyph-fallback', during
     assert during['glyphCount'] > 0 and during['visibleGlyphCount'] > 0, during
     assert during['caretCount'] > 0, during
@@ -1362,7 +1362,7 @@ def suspend_resume_test(playwright, engine_path: str = 'blink') -> dict:
     page.set_content(SUSPEND_RESUME_FIXTURE, wait_until='load')
     page.evaluate("window.__resumeSourceNode = document.querySelector('#resume-long-text').firstChild")
     page.add_script_tag(content=ENGINE)
-    page.wait_for_function("!!window.EveristeNoirSwarm && EveristeNoirSwarm.version === '6.0.16'", timeout=10000)
+    page.wait_for_function("!!window.EveristeNoirSwarm && EveristeNoirSwarm.version === '6.1.1'", timeout=10000)
 
     page.wait_for_function('''() => {
       const task = EveristeNoirSwarm.taskStates.find(t => t.elementId === 'resume-long-text' && t.kind === 'text');
@@ -1558,7 +1558,7 @@ def suspend_resume_frame_test(playwright) -> dict:
     page.set_content(html, wait_until='load')
     page.evaluate("window.__frameNode = document.querySelector('#resume-frame')")
     page.add_script_tag(content=ENGINE)
-    page.wait_for_function("!!window.EveristeNoirSwarm && EveristeNoirSwarm.version === '6.0.16'", timeout=10000)
+    page.wait_for_function("!!window.EveristeNoirSwarm && EveristeNoirSwarm.version === '6.1.1'", timeout=10000)
     page.wait_for_function("""() => {
       const task=EveristeNoirSwarm.taskStates.find(t=>t.elementId==='resume-frame'&&t.kind==='frame');
       return task&&task.state==='active'&&task.progress>.47&&task.progress<.95;
@@ -1598,7 +1598,7 @@ def suspend_resume_frame_test(playwright) -> dict:
     return {'beforeScroll':before,'suspended':suspended,'frozenOffscreen':frozen,'resumed':resumed,'errors':errors}
 
 
-parser = argparse.ArgumentParser(description='Run DOM-native v6.0.16 Chromium regressions and Safari-UA fallback checks.')
+parser = argparse.ArgumentParser(description='Run DOM-native v6.1.1 Chromium regressions and Safari-UA fallback checks.')
 parser.add_argument('--only', choices=['source-dom','source-elements','typing','typography','copy-paste','desktop-top','desktop-bottom','mobile-top','mobile-bottom','structure','ruler','dynamic-lifecycle','safari-typing','safari-site','suspend-resume','suspend-resume-gecko','suspend-resume-webkit','suspend-resume-frame','font-fit','all'], default='source-dom')
 args = parser.parse_args()
 
@@ -1633,7 +1633,7 @@ with sync_playwright() as playwright:
       'suspend-resume':['suspendResumeBlink'], 'suspend-resume-gecko':['suspendResumeGeckoUA'],
       'suspend-resume-webkit':['suspendResumeWebKitUA'], 'suspend-resume-frame':['suspendResumeFrame'], 'font-fit':['fontFitAndWebKitResume'], 'all':list(cases)
     }[args.only]
-    report = {'engine':'6.0.16'}
+    report = {'engine':'6.1.1'}
     for name in selected:
       print(f'Running {name}…', flush=True)
       report[name] = cases[name]()

@@ -1,0 +1,626 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f1efe7">
+  <meta name="description" content="Éveriste — a curious mind exploring number theory, Galois theory, classical geometry, and the quiet magic of making things.">
+  <meta property="og:title" content="Éveriste — Mathematics & Magic">
+  <meta property="og:description" content="No game No life, No Maths No fun.">
+  <meta property="og:type" content="website">
+  <title>Éveriste — Mathematics & Magic</title>
+
+  <script>
+    (() => {
+      let theme = 'light';
+      try {
+        const saved = localStorage.getItem('everiste-theme');
+        if (saved === 'dark' || saved === 'light') theme = saved;
+      } catch (_) {}
+      document.documentElement.dataset.theme = theme;
+      document.documentElement.style.colorScheme = theme;
+    })();
+
+    const compactViewport = window.matchMedia('(max-width: 700px)').matches;
+    window.DotSwarmEngineConfig = {
+      engineName: 'Dot Swarm Engine',
+      root: '[data-site-shell]',
+      version: '6.1.1',
+      buildTextColor: 'auto',
+      lightBuildTextColor: '#111111',
+      darkBuildTextColor: '#FFFFFF',
+      themeTransitionDuration: 1180,
+      showThemeTransition: true,
+      showAmbientGeometry: true,
+      speed: 3.0,
+      agentSpeed: 2.8,
+      typingSpeed: 4.2,
+      workers: compactViewport ? 5 : 8,
+      maxWorkers: compactViewport ? 6 : 10,
+      typingFontFamily: 'site-default',
+      agentDots: compactViewport ? 6 : 10,
+      agentCursors: compactViewport ? 6 : 10,
+      typingFitPadding: 6,
+      buildPolicy: 'visible-viewport-only',
+      buildViewportMargin: 0.035,
+      maxTasks: 5000,
+      maxDiscoveryNodes: 60000,
+      workerBudgetMs: compactViewport ? 8 : 9.5,
+      idleFps: 42,
+      handoffMode: 'source-dom-in-place',
+      maxAccentPhrasesPerTask: 3,
+      showHud: false,
+      showInspector: false,
+      showLiveStatus: false,
+      showGuides: true,
+      continuousIdle: true,
+      showCanvasTools: true
+    };
+    window.EveristeNoirSwarmConfig = window.DotSwarmEngineConfig;
+
+    // Briefly mask the real DOM while the engine installs its source masks.
+    // The watchdog always reveals the semantic page if the engine cannot load.
+    document.documentElement.classList.add('swarm-dom-boot');
+    window.__EveristeNoirBootWatchdog = window.setTimeout(() => {
+      if (!window.DotSwarmEngine) {
+        document.documentElement.classList.remove('swarm-dom-boot');
+        document.documentElement.dataset.swarmFallback = 'true';
+      }
+    }, 9000);
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500&family=IBM+Plex+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <style>
+    :root {
+      --paper: #f1efe7;
+      --paper-soft: #e9e6dc;
+      --paper-raised: #f7f5ed;
+      --ink: #292a26;
+      --ink-soft: #55564f;
+      --muted: #85857b;
+      --line: rgba(48, 49, 43, .18);
+      --line-strong: rgba(48, 49, 43, .34);
+      --accent: #88734e;
+      --accent-soft: rgba(136, 115, 78, .12);
+      --geometry: #343832;
+      --geometry-dim: rgba(52, 56, 50, .38);
+      --header-bg: rgba(241, 239, 231, .82);
+      --shadow: 0 22px 70px rgba(45, 43, 34, .08);
+      --serif: "EB Garamond", Georgia, serif;
+      --sans: "Manrope", Arial, sans-serif;
+      --mono: "IBM Plex Mono", monospace;
+      --page-width: 1160px;
+      --gutter: clamp(22px, 5.5vw, 84px);
+      --ease: cubic-bezier(.2, .7, .2, 1);
+    }
+
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --paper: #0b0c12;
+      --paper-soft: #11131c;
+      --paper-raised: #151722;
+      --ink: #eeeaf3;
+      --ink-soft: #b6b1c2;
+      --muted: #858294;
+      --line: rgba(218, 211, 239, .15);
+      --line-strong: rgba(218, 211, 239, .3);
+      --accent: #c3a8f1;
+      --accent-soft: rgba(171, 139, 235, .13);
+      --geometry: #c5b4eb;
+      --geometry-dim: rgba(170, 151, 216, .34);
+      --header-bg: rgba(11, 12, 18, .82);
+      --shadow: 0 25px 90px rgba(0, 0, 0, .26);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; background: var(--paper); }
+    body {
+      margin: 0;
+      min-width: 320px;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.7;
+      letter-spacing: -.012em;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+      transition: background .65s var(--ease), color .65s var(--ease);
+    }
+    html, body { overflow-x: clip; }
+    a { color: inherit; text-decoration: none; }
+    button { color: inherit; font: inherit; }
+    button, a { -webkit-tap-highlight-color: transparent; }
+    button:focus-visible, a:focus-visible { outline: 1px solid var(--accent); outline-offset: 5px; }
+    ::selection { color: var(--paper); background: var(--ink); }
+
+    html.swarm-dom-boot .site-shell > * { filter: opacity(0) !important; pointer-events: none !important; }
+    html[data-swarm-fallback="true"] .site-shell > * { filter: none !important; pointer-events: auto !important; }
+
+    .site-shell { position: relative; isolation: isolate; }
+    .container { width: min(var(--page-width), calc(100% - var(--gutter) * 2)); margin-inline: auto; }
+    .mono, .eyebrow, .section-kicker, .meta-label, .header-nav, .theme-state, .footer-note, .project-meta {
+      font-family: var(--mono); text-transform: uppercase; letter-spacing: .105em;
+    }
+    .eyebrow, .section-kicker, .meta-label { color: var(--muted); font-size: 9px; line-height: 1.5; }
+    .fine-rule { height: 1px; background: var(--line); }
+
+    /* Header */
+    .site-header {
+      position: sticky;
+      z-index: 20;
+      top: 0;
+      min-height: 76px;
+      border-bottom: 1px solid var(--line);
+      background: var(--header-bg);
+      backdrop-filter: blur(18px) saturate(125%);
+      -webkit-backdrop-filter: blur(18px) saturate(125%);
+      transition: background .65s var(--ease), border-color .65s var(--ease);
+    }
+    .header-inner {
+      width: min(var(--page-width), calc(100% - var(--gutter) * 2));
+      min-height: 76px;
+      margin: auto;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 24px;
+    }
+    .wordmark {
+      justify-self: start;
+      font-family: var(--serif);
+      font-size: 28px;
+      font-weight: 500;
+      letter-spacing: -.045em;
+      line-height: 1;
+    }
+    .wordmark i { color: var(--accent); font-style: normal; }
+    .header-nav { display: flex; align-items: center; gap: clamp(20px, 3vw, 42px); color: var(--ink-soft); font-size: 9px; }
+    .header-nav a { position: relative; padding: 9px 0; transition: color .25s ease; }
+    .header-nav a::after { position: absolute; right: 0; bottom: 2px; left: 0; height: 1px; content: ""; background: var(--accent); transform: scaleX(0); transform-origin: right; transition: transform .35s var(--ease); }
+    .header-nav a:hover { color: var(--ink); }
+    .header-nav a:hover::after { transform: scaleX(1); transform-origin: left; }
+    .header-actions { display: flex; justify-self: end; align-items: center; gap: 17px; }
+    .github-link { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-soft); font: 9px var(--mono); letter-spacing: .09em; text-transform: uppercase; transition: color .25s ease; }
+    .github-link:hover { color: var(--accent); }
+    .github-link svg { width: 13px; height: 13px; }
+    .theme-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      min-height: 36px;
+      padding: 0 11px;
+      border: 1px solid var(--line-strong);
+      border-radius: 99px;
+      background: transparent;
+      cursor: pointer;
+      transition: border-color .3s ease, background .3s ease, transform .3s ease;
+    }
+    .theme-toggle:hover { border-color: var(--accent); background: var(--accent-soft); transform: translateY(-1px); }
+    .theme-toggle svg { width: 14px; height: 14px; overflow: visible; }
+    .theme-state { min-width: 78px; color: var(--ink-soft); font-size: 8px; text-align: left; }
+    .sun-icon, .moon-icon { transition: opacity .35s ease, transform .5s var(--ease); }
+    html[data-theme="light"] .moon-icon { opacity: 0; transform: rotate(-55deg) scale(.5); transform-origin: center; }
+    html[data-theme="dark"] .sun-icon { opacity: 0; transform: rotate(55deg) scale(.5); transform-origin: center; }
+    html[data-theme="dark"] .moon-icon { opacity: 1; transform: rotate(0) scale(1); }
+
+    /* Hero */
+    .hero { position: relative; min-height: min(790px, calc(100svh - 76px)); display: grid; align-items: center; padding-block: clamp(88px, 12vh, 150px) 76px; }
+    .hero-grid { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(330px, .92fr); align-items: center; gap: clamp(30px, 6vw, 90px); }
+    .hero-copy { position: relative; z-index: 2; padding-block: 12px; }
+    .hero-eyebrow { display: inline-flex; align-items: center; gap: 12px; margin: 0 0 30px; color: var(--muted); font: 9px var(--mono); letter-spacing: .16em; text-transform: uppercase; }
+    .eyebrow-mark { width: 6px; height: 6px; border: 1px solid var(--accent); border-radius: 50%; box-shadow: 0 0 0 4px var(--accent-soft); }
+    .hero h1 { max-width: 690px; margin: 0; font-family: var(--serif); font-size: clamp(78px, 11.5vw, 158px); font-weight: 400; letter-spacing: -.075em; line-height: .77; }
+    .hero h1 .accent-word { display: inline-block; padding-right: .08em; color: var(--accent); font-style: italic; font-weight: 400; }
+    .hero-subline { max-width: 465px; margin: 32px 0 0; color: var(--ink-soft); font-family: var(--serif); font-size: clamp(22px, 2.5vw, 31px); font-style: italic; line-height: 1.24; }
+    .hero-description { max-width: 410px; margin: 22px 0 0; color: var(--muted); font-size: 12px; line-height: 1.9; }
+    .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 24px; margin-top: 34px; }
+    .text-action { display: inline-flex; align-items: center; gap: 12px; padding-bottom: 7px; border-bottom: 1px solid var(--line-strong); color: var(--ink); font: 9px var(--mono); letter-spacing: .1em; text-transform: uppercase; transition: gap .3s ease, border-color .3s ease, color .3s ease; }
+    .text-action:hover { gap: 18px; border-color: var(--accent); color: var(--accent); }
+    .text-action span { color: var(--accent); font-size: 13px; }
+    .hero-index { position: absolute; right: 0; bottom: 20px; color: var(--muted); font: 9px var(--mono); letter-spacing: .12em; }
+
+    .hero-diagram { position: relative; display: grid; min-height: 480px; place-items: center; isolation: isolate; }
+    .hero-diagram::before { position: absolute; z-index: -2; width: min(88%, 470px); aspect-ratio: 1; border: 1px solid var(--line); border-radius: 50%; content: ""; }
+    .hero-diagram::after { position: absolute; z-index: -2; width: min(68%, 365px); aspect-ratio: 1; border: 1px dashed var(--line); border-radius: 50%; content: ""; transform: rotate(-18deg); }
+    .construction-svg { width: min(94%, 460px); height: auto; overflow: visible; }
+    .construction-circle { fill: none; stroke: var(--geometry-dim); stroke-width: .8; vector-effect: non-scaling-stroke; }
+    .construction-axis { fill: none; stroke: var(--line-strong); stroke-width: .7; stroke-dasharray: 2 6; vector-effect: non-scaling-stroke; }
+    .construction-hexagon { fill: none; stroke: var(--geometry); stroke-width: 1.05; vector-effect: non-scaling-stroke; }
+    .construction-triangle { fill: none; stroke: var(--accent); stroke-width: 1.15; vector-effect: non-scaling-stroke; }
+    .construction-vertex { fill: var(--paper); stroke: var(--accent); stroke-width: 1.25; vector-effect: non-scaling-stroke; }
+    .construction-center { fill: var(--accent); }
+    .construction-letter { fill: var(--muted); font: 9px var(--mono); letter-spacing: .08em; }
+    .construction-arc { fill: none; stroke: var(--geometry-dim); stroke-width: .8; stroke-dasharray: 3 5; vector-effect: non-scaling-stroke; }
+    .diagram-label { position: absolute; color: var(--muted); font: 8px var(--mono); letter-spacing: .13em; text-transform: uppercase; }
+    .diagram-label.top { top: 4%; left: 50%; transform: translateX(-50%); }
+    .diagram-label.left { top: 54%; left: 0; }
+    .diagram-label.right { right: -1%; bottom: 25%; text-align: right; }
+    .diagram-crosshair { position: absolute; width: 11px; height: 11px; border: 1px solid var(--accent); border-radius: 50%; opacity: .7; }
+    .diagram-crosshair::before, .diagram-crosshair::after { position: absolute; top: 50%; left: 50%; width: 19px; height: 1px; content: ""; background: var(--accent); transform: translate(-50%, -50%); }
+    .diagram-crosshair::after { transform: translate(-50%, -50%) rotate(90deg); }
+    .diagram-crosshair-a { top: 17%; right: 14%; }
+    .diagram-crosshair-b { bottom: 17%; left: 17%; transform: scale(.65); }
+    .hero-diagram-caption { position: absolute; right: 4%; bottom: 3%; left: 4%; display: flex; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 12px; color: var(--muted); font: 8px var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+
+    .hero-bottomline { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-top: 30px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--muted); font: 8px var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+    .hero-bottomline .coordinates { color: var(--accent); }
+
+    /* Section common */
+    .section { padding-block: clamp(90px, 12vw, 154px); border-top: 1px solid var(--line); }
+    .section-head { display: grid; grid-template-columns: minmax(140px, .38fr) 1fr; gap: 34px; margin-bottom: clamp(36px, 6vw, 76px); }
+    .section-kicker { display: flex; align-items: flex-start; gap: 13px; padding-top: 13px; }
+    .section-kicker b { color: var(--accent); font-weight: 500; }
+    .section-title { max-width: 760px; margin: 0; font-family: var(--serif); font-size: clamp(48px, 7vw, 88px); font-weight: 400; letter-spacing: -.055em; line-height: .98; }
+    .section-title em { color: var(--accent); font-weight: 400; }
+
+    /* About */
+    .about-grid { display: grid; grid-template-columns: minmax(140px, .38fr) 1fr minmax(170px, .55fr); gap: 34px; align-items: start; }
+    .about-index { padding-top: 9px; color: var(--muted); font: 9px var(--mono); letter-spacing: .1em; }
+    .about-copy { max-width: 610px; }
+    .about-lead { margin: 0; font-family: var(--serif); font-size: clamp(29px, 3.8vw, 46px); line-height: 1.15; letter-spacing: -.025em; }
+    .about-lead em { color: var(--accent); font-weight: 400; }
+    .about-copy p:not(.about-lead) { max-width: 550px; margin: 24px 0 0; color: var(--ink-soft); font-size: 12px; line-height: 2; }
+    .tetractys-card { position: relative; min-height: 230px; display: flex; flex-direction: column; justify-content: center; align-items: center; border: 1px solid var(--line); background: var(--paper-raised); transition: background .65s ease, border-color .65s ease; }
+    .tetractys-card svg { width: min(150px, 75%); overflow: visible; }
+    .tetractys-dot { fill: var(--accent); }
+    .tetractys-line { fill: none; stroke: var(--geometry-dim); stroke-width: .8; }
+    .tetractys-label { position: absolute; right: 13px; bottom: 11px; color: var(--muted); font: 7px var(--mono); letter-spacing: .12em; }
+
+    /* Interests */
+    .interest-intro { display: flex; justify-content: space-between; align-items: end; gap: 30px; margin: -23px 0 42px calc(38% + 34px); }
+    .interest-intro p { max-width: 430px; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.9; }
+    .interest-mark { color: var(--accent); font: 10px var(--mono); letter-spacing: .12em; white-space: nowrap; }
+    .interest-grid { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); }
+    .interest-card { position: relative; min-height: 300px; padding: 25px 25px 28px; border-right: 1px solid var(--line); transition: background .35s ease; }
+    .interest-card:last-child { border-right: 0; }
+    .interest-card:hover { background: var(--accent-soft); }
+    .interest-card-head { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font: 8px var(--mono); letter-spacing: .13em; }
+    .interest-card-number { color: var(--accent); }
+    .interest-symbol { display: flex; height: 126px; align-items: center; justify-content: flex-start; color: var(--geometry); font-family: var(--serif); font-size: 76px; font-style: italic; line-height: 1; }
+    .interest-card:nth-child(2) .interest-symbol { font-size: 48px; letter-spacing: -.06em; }
+    .interest-card:nth-child(3) .interest-symbol { width: 95px; }
+    .interest-card h3 { margin: 0; font-family: var(--serif); font-size: 30px; font-weight: 400; letter-spacing: -.02em; }
+    .interest-card p { max-width: 270px; margin: 8px 0 0; color: var(--muted); font-size: 11px; line-height: 1.85; }
+    .interest-foot { display: flex; justify-content: space-between; gap: 20px; margin-top: 15px; color: var(--muted); font: 8px var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+
+
+    /* Work */
+    .work-layout { display: grid; grid-template-columns: minmax(140px, .38fr) 1fr; gap: 34px; }
+    .work-side-note { max-width: 160px; color: var(--muted); font: 8px/1.9 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+    .project-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, .78fr); min-height: 340px; border: 1px solid var(--line-strong); background: var(--paper-raised); box-shadow: var(--shadow); transition: background .65s ease, border-color .65s ease, transform .35s var(--ease), box-shadow .35s ease; }
+    .project-card:hover { transform: translateY(-4px); box-shadow: 0 27px 85px rgba(50, 45, 65, .12); }
+    .project-copy { display: flex; flex-direction: column; align-items: flex-start; padding: clamp(25px, 4vw, 50px); }
+    .project-meta { color: var(--muted); font-size: 8px; }
+    .project-title { margin: 35px 0 0; font-family: var(--serif); font-size: clamp(46px, 6vw, 74px); font-weight: 400; letter-spacing: -.06em; line-height: .9; }
+    .project-copy p { max-width: 390px; margin: 19px 0 0; color: var(--ink-soft); font-size: 11px; line-height: 2; }
+    .project-link { display: inline-flex; align-items: center; gap: 12px; margin-top: auto; padding-top: 30px; color: var(--ink); font: 9px var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+    .project-link span { color: var(--accent); transition: transform .25s ease; }
+    .project-link:hover span { transform: translate(3px, -3px); }
+    .project-art { position: relative; display: grid; min-height: 300px; place-items: center; overflow: hidden; background: var(--paper-soft); border-left: 1px solid var(--line); transition: background .65s ease; }
+    .project-art::before, .project-art::after { position: absolute; width: 78%; aspect-ratio: 1; border: 1px solid var(--line); border-radius: 50%; content: ""; }
+    .project-art::after { width: 56%; border-style: dashed; }
+    .pdf-sheet { position: relative; z-index: 1; width: 126px; height: 166px; padding: 17px 15px; border: 1px solid var(--line-strong); background: var(--paper-raised); box-shadow: 12px 15px 35px rgba(25, 25, 28, .12); transform: rotate(-5deg); transition: transform .5s var(--ease), background .65s ease; }
+    .project-card:hover .pdf-sheet { transform: rotate(0) translateY(-5px); }
+    .pdf-sheet::before { display: block; width: 100%; height: 3px; margin-bottom: 18px; content: ""; background: var(--accent); opacity: .8; }
+    .pdf-word { color: var(--accent); font: 9px var(--mono); letter-spacing: .12em; }
+    .pdf-line { height: 2px; margin-top: 9px; background: var(--line-strong); }
+    .pdf-line.short { width: 58%; }
+    .pdf-formula { margin-top: 21px; color: var(--ink-soft); font: italic 14px var(--serif); }
+    .pdf-corner { position: absolute; right: 15px; bottom: 13px; color: var(--muted); font: 7px var(--mono); }
+    .project-art-label { position: absolute; right: 16px; bottom: 14px; color: var(--muted); font: 7px var(--mono); letter-spacing: .11em; text-transform: uppercase; }
+
+    /* Closing statement / Footer */
+    .closing { padding-block: clamp(80px, 11vw, 132px); border-top: 1px solid var(--line); text-align: center; }
+    .closing-mark { width: 24px; height: 24px; margin: 0 auto 25px; border: 1px solid var(--accent); border-radius: 50%; position: relative; }
+    .closing-mark::before, .closing-mark::after { position: absolute; top: 50%; left: 50%; width: 34px; height: 1px; content: ""; background: var(--accent); transform: translate(-50%, -50%); }
+    .closing-mark::after { transform: translate(-50%, -50%) rotate(90deg); }
+    .closing h2 { margin: 0; font-family: var(--serif); font-size: clamp(37px, 6vw, 68px); font-weight: 400; letter-spacing: -.045em; line-height: 1.05; }
+    .closing h2 em { color: var(--accent); font-weight: 400; }
+    .closing p { margin: 17px 0 0; color: var(--muted); font: 9px var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+    .site-footer { border-top: 1px solid var(--line); }
+    .footer-inner { min-height: 88px; display: flex; justify-content: space-between; align-items: center; gap: 20px; color: var(--muted); font: 8px var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+    .footer-brand { color: var(--ink); font-family: var(--serif); font-size: 20px; letter-spacing: -.02em; text-transform: none; }
+    .footer-brand i { color: var(--accent); font-style: normal; }
+    .footer-inner a { transition: color .25s ease; }
+    .footer-inner a:hover { color: var(--accent); }
+
+    /* Theme-specific atmosphere: geometry is redrawn in-place, not reloaded. */
+    html[data-theme="dark"] body::before {
+      position: fixed; z-index: -1; inset: 0; pointer-events: none; content: "";
+      background: radial-gradient(ellipse at 78% 16%, rgba(107, 77, 161, .105), transparent 35%), radial-gradient(ellipse at 12% 68%, rgba(50, 79, 132, .075), transparent 34%);
+    }
+    html[data-theme="dark"] .tetractys-dot { filter: drop-shadow(0 0 3px rgba(192, 159, 247, .45)); }
+    html[data-theme="dark"] .construction-vertex { filter: drop-shadow(0 0 4px rgba(192, 159, 247, .34)); }
+    html[data-theme="dark"] .construction-triangle { filter: drop-shadow(0 0 5px rgba(192, 159, 247, .20)); }
+    html[data-theme="dark"] .project-art { background-image: radial-gradient(circle at center, rgba(151, 119, 211, .09), transparent 58%); }
+
+    @media (min-width: 1300px) { .hero { min-height: 790px; } }
+    @media (max-width: 900px) {
+      .hero-grid { grid-template-columns: minmax(0, 1fr) minmax(250px, .8fr); gap: 18px; }
+      .hero-diagram { min-height: 390px; }
+      .about-grid { grid-template-columns: 130px 1fr; }
+      .tetractys-card { grid-column: 2; width: 190px; min-height: 190px; margin-top: 12px; }
+      .interest-intro { margin-left: calc(130px + 34px); }
+      .work-layout { grid-template-columns: 130px 1fr; }
+    }
+    @media (max-width: 700px) {
+      :root { --gutter: 22px; }
+      .site-header, .header-inner { min-height: 66px; }
+      .header-inner { grid-template-columns: 1fr auto; gap: 12px; }
+      .wordmark { font-size: 26px; }
+      .header-nav { display: none; }
+      .header-actions { gap: 11px; }
+      .github-link { font-size: 8px; }
+      .theme-toggle { min-height: 34px; padding-inline: 9px; gap: 7px; }
+      .theme-state { min-width: 0; font-size: 7px; }
+      .hero { min-height: auto; padding-block: 84px 62px; }
+      .hero-grid { grid-template-columns: 1fr; gap: 23px; }
+      .hero h1 { font-size: clamp(76px, 19vw, 116px); }
+      .hero-eyebrow { margin-bottom: 24px; }
+      .hero-subline { max-width: 390px; margin-top: 27px; font-size: 25px; }
+      .hero-description { max-width: 370px; margin-top: 15px; }
+      .hero-actions { margin-top: 26px; }
+      .hero-diagram { min-height: min(91vw, 410px); margin: 0 -5px; }
+      .hero-diagram::before { width: 78%; }
+      .hero-diagram::after { width: 59%; }
+      .diagram-label.left { left: 3%; }
+      .diagram-label.right { right: 3%; }
+      .hero-index { display: none; }
+      .hero-bottomline { margin-top: 10px; font-size: 7px; }
+      .section { padding-block: 82px; }
+      .section-head { grid-template-columns: 1fr; gap: 18px; margin-bottom: 37px; }
+      .section-kicker { padding: 0; }
+      .section-title { font-size: clamp(48px, 12vw, 70px); }
+      .about-grid { grid-template-columns: 1fr; gap: 22px; }
+      .about-index { padding: 0; }
+      .about-copy p:not(.about-lead) { margin-top: 18px; }
+      .tetractys-card { grid-column: auto; width: 100%; min-height: 185px; margin-top: 4px; }
+      .interest-intro { flex-direction: column; align-items: flex-start; gap: 15px; margin: -12px 0 30px; }
+      .interest-grid { grid-template-columns: 1fr; }
+      .interest-card { display: grid; grid-template-columns: 44px minmax(0, 1fr); column-gap: 17px; min-height: 0; padding: 20px 14px; border-right: 0; border-bottom: 1px solid var(--line); }
+      .interest-card:last-child { border-bottom: 0; }
+      .interest-card-head { grid-column: 1 / -1; }
+      .interest-symbol { grid-row: 2 / span 2; height: auto; min-height: 74px; align-items: center; font-size: 57px; }
+      .interest-card:nth-child(2) .interest-symbol { font-size: 34px; }
+      .interest-card h3 { align-self: end; font-size: 27px; }
+      .interest-card p { margin-top: 5px; }
+      .interest-foot { margin-top: 22px; }
+      .work-layout { grid-template-columns: 1fr; gap: 20px; }
+      .work-side-note { max-width: 310px; }
+      .project-card { grid-template-columns: 1fr; }
+      .project-copy { min-height: 290px; padding: 27px; }
+      .project-art { min-height: 245px; border-top: 1px solid var(--line); border-left: 0; }
+      .project-title { margin-top: 27px; }
+      .closing { padding-block: 84px; }
+      .footer-inner { min-height: 76px; flex-wrap: wrap; padding-block: 18px; }
+    }
+    @media (max-width: 380px) {
+      .theme-state { display: none; }
+      .hero h1 { font-size: 72px; }
+      .diagram-label { font-size: 7px; }
+      .footer-inner { font-size: 7px; }
+    }
+  </style>
+
+  <script src="js/dot-swarm-engine.js" defer></script>
+</head>
+<body>
+  <div class="site-shell" data-site-shell>
+    <header class="site-header">
+      <div class="header-inner">
+        <a class="wordmark" href="#top" aria-label="Éveriste home">Éveriste<i>.</i></a>
+        <nav class="header-nav" aria-label="Main navigation">
+          <a href="#about">About</a>
+          <a href="#interests">Interests</a>
+          <a href="#work">Selected work</a>
+        </nav>
+        <div class="header-actions">
+          <a class="github-link" href="https://github.com/everisteNoir" target="_blank" rel="noopener noreferrer" aria-label="Éveriste on GitHub">
+            <svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 .65a7.35 7.35 0 0 0-2.32 14.33c.37.07.5-.16.5-.36v-1.4c-2.05.45-2.49-.87-2.49-.87-.34-.85-.82-1.08-.82-1.08-.67-.46.05-.45.05-.45.74.05 1.13.76 1.13.76.66 1.12 1.73.8 2.15.61.07-.48.26-.8.47-.98-1.64-.19-3.36-.82-3.36-3.64 0-.8.29-1.46.76-1.98-.08-.19-.33-.94.07-1.96 0 0 .62-.2 2.02.76a7.02 7.02 0 0 1 3.68 0c1.4-.95 2.02-.76 2.02-.76.4 1.02.15 1.77.07 1.96.47.52.76 1.18.76 1.98 0 2.83-1.72 3.45-3.37 3.63.27.23.5.67.5 1.35v2.07c0 .2.13.44.5.36A7.35 7.35 0 0 0 8 .65Z"/></svg>
+            GitHub
+          </a>
+          <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch to dark theme" aria-pressed="false">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <g class="sun-icon" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><circle cx="10" cy="10" r="3.2"/><path d="M10 1.8v2M10 16.2v2M18.2 10h-2M3.8 10h-2m14-5.8-1.4 1.4M5.6 14.4l-1.4 1.4m11.6 0-1.4-1.4M5.6 5.6 4.2 4.2"/></g>
+              <path class="moon-icon" d="M16.7 12.1A7 7 0 0 1 7.9 3.3a7.1 7.1 0 1 0 8.8 8.8Z" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span class="theme-state" id="theme-state">Mathematics</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="hero container" aria-labelledby="hero-title">
+        <div class="hero-grid">
+          <div class="hero-copy">
+            <p class="hero-eyebrow"><span class="eyebrow-mark"></span> A SMALL WORLD OF CURIOSITY</p>
+            <h1 id="hero-title">Éveriste<span class="accent-word">.</span></h1>
+            <p class="hero-subline">No game No life,<br>No Maths No fun.</p>
+            <p class="hero-description">A curious mind wandering through numbers, classical constructions, and the quiet joy of making things.</p>
+            <div class="hero-actions">
+              <a class="text-action" href="#interests">Explore the ideas <span>↓</span></a>
+              <a class="text-action" href="#work">A thing I made <span>↗</span></a>
+            </div>
+          </div>
+
+          <div class="hero-diagram" aria-label="A classical compass-and-straightedge construction of a regular hexagon">
+            <span class="diagram-label top">EUCLIDEAN CONSTRUCTION</span>
+            <span class="diagram-label left">COMPASS / STRAIGHTEDGE</span>
+            <span class="diagram-label right">SINCE ANTIQUITY</span>
+            <span class="diagram-crosshair diagram-crosshair-a" aria-hidden="true"></span>
+            <span class="diagram-crosshair diagram-crosshair-b" aria-hidden="true"></span>
+            <svg class="construction-svg" viewBox="0 0 460 460" role="img" aria-label="A regular hexagon and inscribed equilateral triangle drawn inside a circle">
+              <circle class="construction-arc" cx="230" cy="230" r="158" />
+              <circle class="construction-circle" cx="230" cy="230" r="140" />
+              <path class="construction-axis" d="M72 230H388 M230 72V388" />
+              <path class="construction-hexagon" d="M230 90 351.244 160 351.244 300 230 370 108.756 300 108.756 160Z" />
+              <path class="construction-triangle" d="M230 90 351.244 300 108.756 300Z" />
+              <path class="construction-arc" d="M230 72V90 M351.244 160 367 151 M351.244 300 367 309 M230 370V388 M108.756 300 93 309 M108.756 160 93 151" />
+              <g class="construction-vertex">
+                <circle cx="230" cy="90" r="3.2"/><circle cx="351.244" cy="160" r="3.2"/><circle cx="351.244" cy="300" r="3.2"/>
+                <circle cx="230" cy="370" r="3.2"/><circle cx="108.756" cy="300" r="3.2"/><circle cx="108.756" cy="160" r="3.2"/>
+              </g>
+              <circle class="construction-center" cx="230" cy="230" r="2.8" />
+              <g class="construction-letter">
+                <text x="239" y="88">A</text><text x="360" y="158">B</text><text x="360" y="304">C</text>
+                <text x="239" y="384">D</text><text x="91" y="304">E</text><text x="91" y="158">F</text><text x="240" y="224">O</text>
+              </g>
+            </svg>
+            <div class="hero-diagram-caption"><span>Fig. 01 — Regular hexagon</span><span>Circle / Symmetry</span></div>
+          </div>
+        </div>
+        <div class="hero-bottomline"><span>Mathematics / Number Theory / Wonder</span><span class="coordinates">Ancient questions · New beginnings</span></div>
+        <span class="hero-index">01 — 04</span>
+      </section>
+
+      <section class="section" id="about" aria-labelledby="about-title">
+        <div class="container">
+          <div class="section-head">
+            <div class="section-kicker"><b>01</b><span>ABOUT</span></div>
+            <h2 class="section-title" id="about-title">Curiosity over <em>certainty.</em></h2>
+          </div>
+          <div class="about-grid">
+            <div class="about-index">A NOTE ON<br>THE JOURNEY</div>
+            <div class="about-copy">
+              <p class="about-lead">I am drawn to mathematics not because I have <em>mastered</em> it, but because it never seems to run out of things to discover.</p>
+              <p>There is a kind of poetry in a proof, a quiet elegance in a prime number, and something almost magical about finding symmetry where none was obvious. I am especially fascinated by number theory and the ideas surrounding Galois theory.</p>
+              <p>Beyond mathematics, I enjoy taking things apart, experimenting with ideas, and turning curiosity into things I can build.</p>
+            </div>
+            <div class="tetractys-card" aria-label="The Pythagorean tetractys: ten points arranged in four rows">
+              <svg viewBox="0 0 180 150" role="img" aria-hidden="true">
+                <path class="tetractys-line" d="M90 18 48 91h84L90 18Zm-21 36h42M58.5 73h63"/>
+                <g class="tetractys-dot">
+                  <circle cx="90" cy="18" r="3.1"/>
+                  <circle cx="76" cy="42" r="3.1"/><circle cx="104" cy="42" r="3.1"/>
+                  <circle cx="62" cy="66" r="3.1"/><circle cx="90" cy="66" r="3.1"/><circle cx="118" cy="66" r="3.1"/>
+                  <circle cx="48" cy="91" r="3.1"/><circle cx="76" cy="91" r="3.1"/><circle cx="104" cy="91" r="3.1"/><circle cx="132" cy="91" r="3.1"/>
+                </g>
+              </svg>
+              <span class="tetractys-label">Tetractys / 1 + 2 + 3 + 4</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="interests" aria-labelledby="interests-title">
+        <div class="container">
+          <div class="section-head">
+            <div class="section-kicker"><b>02</b><span>MATHEMATICAL INTERESTS</span></div>
+            <h2 class="section-title" id="interests-title">A world of <em>patterns.</em></h2>
+          </div>
+          <div class="interest-intro">
+            <p>Not a list of achievements, but a map of the questions I keep coming back to. Some are familiar; others are still wonderfully difficult.</p>
+            <span class="interest-mark">THINGS WORTH WONDERING ABOUT</span>
+          </div>
+          <div class="interest-grid">
+            <article class="interest-card">
+              <div class="interest-card-head"><span class="interest-card-number">I</span><span>ARITHMETIC</span></div>
+              <div class="interest-symbol" aria-hidden="true">ℤ</div>
+              <div><h3>Number theory</h3><p>Primes, congruences, divisibility, and the surprising structures hidden in the integers.</p></div>
+            </article>
+            <article class="interest-card">
+              <div class="interest-card-head"><span class="interest-card-number">II</span><span>ABSTRACT ALGEBRA</span></div>
+              <div class="interest-symbol" aria-hidden="true">Gal(K/F)</div>
+              <div><h3>Galois theory</h3><p>Fields, roots, and the deep connection between algebraic equations and symmetry.</p></div>
+            </article>
+            <article class="interest-card">
+              <div class="interest-card-head"><span class="interest-card-number">III</span><span>CLASSICAL THOUGHT</span></div>
+              <div class="interest-symbol" aria-hidden="true">△</div>
+              <div><h3>Ancient geometry</h3><p>Euclidean constructions, compass and straightedge, proportion, and the geometry that has outlived empires.</p></div>
+            </article>
+          </div>
+          <div class="interest-foot"><span>Always learning / Never quite finished</span><span>Q.E.D. — and then another question.</span></div>
+        </div>
+      </section>
+
+      <section class="section" id="work" aria-labelledby="work-title">
+        <div class="container">
+          <div class="section-head">
+            <div class="section-kicker"><b>03</b><span>SELECTED WORK</span></div>
+            <h2 class="section-title" id="work-title">A thing made out of <em>curiosity.</em></h2>
+          </div>
+          <div class="work-layout">
+            <p class="work-side-note">An experiment in making a familiar tool feel a little more considered.</p>
+            <article class="project-card">
+              <div class="project-copy">
+                <span class="project-meta">01 / SOFTWARE EXPERIMENT</span>
+                <h3 class="project-title">DDpdf<span style="color:var(--accent)">.</span></h3>
+                <p>A PDF-reading experiment exploring a more comfortable way to work with documents, colour, and visual attention.</p>
+                <a class="project-link" href="https://github.com/everisteNoir/DDpdf" target="_blank" rel="noopener noreferrer">Explore the project <span>↗</span></a>
+              </div>
+              <div class="project-art" aria-label="Abstract document illustration">
+                <div class="pdf-sheet" aria-hidden="true">
+                  <div class="pdf-word">DD / PDF</div>
+                  <div class="pdf-line"></div><div class="pdf-line"></div><div class="pdf-line short"></div>
+                  <div class="pdf-formula">∫ f(x) dx = F(x)</div>
+                  <div class="pdf-line"></div><div class="pdf-line short"></div>
+                  <span class="pdf-corner">01 — 08</span>
+                </div>
+                <span class="project-art-label">A STUDY IN READING</span>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="closing container" aria-label="Closing thought">
+        <div class="closing-mark" aria-hidden="true"></div>
+        <h2>Stay curious.<br><em>Keep wondering.</em></h2>
+        <p>No game No life, No Maths No fun.</p>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <a class="footer-brand" href="#top">Éveriste<i>.</i></a>
+        <span>Made with curiosity · 2026</span>
+        <a href="https://github.com/everisteNoir" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </div>
+    </footer>
+  </div>
+
+  <noscript><style>html.swarm-dom-boot .site-shell>*{filter:none!important;pointer-events:auto!important}</style></noscript>
+
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const toggle = document.getElementById('theme-toggle');
+      const state = document.getElementById('theme-state');
+      const themeColor = document.querySelector('meta[name="theme-color"]');
+
+      function applyTheme(theme, persist = true) {
+        const previousTheme = root.dataset.theme === 'dark' ? 'dark' : 'light';
+        const next = theme === 'dark' ? 'dark' : 'light';
+        root.dataset.theme = next;
+        root.style.colorScheme = next;
+        toggle.setAttribute('aria-pressed', String(next === 'dark'));
+        toggle.setAttribute('aria-label', next === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
+        state.textContent = next === 'dark' ? 'Magic' : 'Mathematics';
+        themeColor.setAttribute('content', next === 'dark' ? '#0b0c12' : '#f1efe7');
+        if (persist) {
+          try { localStorage.setItem('everiste-theme', next); } catch (_) {}
+        }
+        window.dispatchEvent(new CustomEvent('dot-swarm:themechange', {
+          detail: { previous: previousTheme, theme: next, source: 'everiste-theme-toggle' }
+        }));
+      }
+
+      toggle.addEventListener('click', () => {
+        const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+        root.dataset.themeSwitching = 'true';
+        applyTheme(next);
+        window.setTimeout(() => root.removeAttribute('data-theme-switching'), 750);
+      });
+
+      applyTheme(root.dataset.theme || 'light', false);
+
+    })();
+  </script>
+</body>
+</html>

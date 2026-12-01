@@ -1,8 +1,8 @@
-# Dot Swarm Engine — Consolidated Test Report (v3.4.1 – v6.0.16)
+# Dot Swarm Engine — Consolidated Test Report (v3.4.1 – v6.1.1)
 
-Historical verification from `v3.4.1` through `v5.9.1`, the selected v5.8 maintenance line and the current v6.0.16 DOM-native release.
+Historical verification from `v3.4.1` through `v5.9.1`, the selected v5.8 maintenance line and the current v6.1.1 DOM-native release.
 
-> **Lineage note:** The historical v5.9.0–v5.9.1 reports describe an earlier experimental branch. The v5.8.8–v5.8.9 maintenance line is retained as an archive. The selected package is now v6.0.16; the v6.0.3 record is retained and the newest verification is appended below.
+> **Lineage note:** The historical v5.9.0–v5.9.1 reports describe an earlier experimental branch. The v5.8.8–v5.8.9 maintenance line is retained as an archive. The selected package is now v6.1.1; the v6.0.3 record is retained and the newest verification is appended below.
 
 ## Historical Release Verification Summary
 
@@ -1368,3 +1368,50 @@ The current source passed the following independent Playwright Chromium runs. Th
 | Dynamic DOM + ambient lifecycle | PASS | 11 initial tasks → 15 after insertion; exact source nodes/links retained; pause/resume/destroy cleanly restore the page |
 
 Safari-UA runs select the WebKit branch inside Chromium and are not native Safari rasterization tests. A native Safari pass remains necessary on the target Safari release/device.
+
+
+## v6.1.1 — fixed ruler palette and portfolio geometry verification
+
+### Static checks
+
+- Engine source and public API report version `6.1.1`.
+- `RULER_PALETTE` is immutable and defines panel, edge, label, major/minor tick, notch and marker colors.
+- `drawViewportEdgeRulers()` reads only `RULER_PALETTE` for ruler color; it does not read `activeThemeName` or the page palette.
+- `metrics.rulerColorMode` reports `fixed-paper-sepia`.
+- Portfolio removes all Platonic-solid markup, `data-solid` hooks, vertex/edge coordinate arrays and 3D projection code; the hero construction is a 2D regular hexagon and inscribed equilateral triangle.
+- The Pythagorean Tetractys, DDpdf-only selected work, English copy, anonymous presentation and GitHub-only public link remain.
+- The complete v3.1–v6.0.16 documentation history is retained and v6.1.0/v6.1.1 entries are appended in all project documents.
+
+### Executed v6.1.1 checks (Chromium)
+
+| Scenario | Result | Evidence |
+|---|---|---|
+| Static engine invariants | PASS | Existing source-DOM invariant suite completed; Node syntax checks passed |
+| Release-specific static invariants | PASS | Ruler renderer uses only `RULER_PALETTE`; portfolio has no polyhedron/3D-solid renderer; full document set and older changelog entries are present |
+| Source DOM | PASS | Original root, heading, text node, frame and image identities retained; `copyRenderCount = 0`, `sourceCanvasContentPaintCount = 0`, `morphTransitionCount = 0`; no page errors |
+| On-demand ruler | PASS | Ruler appears while measuring, retracts after snap, survives scroll; root identity retained and shell measurement count stays 0 |
+| Desktop top-first (1280×800) | PASS | 33 visible tasks completed; 8 workers; average frame 1.98 ms; no page errors |
+| Mobile top-first (390×844) | PASS | 25 visible tasks completed; 5 workers; average frame 1.66 ms; no page errors |
+| Native typing + hyperlink | PASS | 5 native text tasks and 5 source carets; six format runs applied; original link preserved; no clone or canvas page paint |
+| Typography | PASS | Five authored font/weight/style runs selected and applied; original text node identity retained |
+| Copy/paste | PASS | Master/target identity and geometry preserved (0 px delta); copy tool marks 113; `copyRenderCount = 0`; no morph |
+| Portfolio theme toggle | PASS | Real portfolio markup loaded with engine source inline: light ink `#111111`, dark ink `#FFFFFF`, return to light restores `#111111`; `refreshCount` remains 0 across both switches; no polyhedron elements; one DDpdf project; no page errors |
+
+| Dynamic DOM lifecycle | PASS | Initial ambient state retained original root/header/text nodes; new section discovered (11 → 15 tasks), built in place, and pause/resume/destroy restored the original DOM; no page errors |
+| Safari-UA typing | PASS (UA path) | Eight source-anchored glyphs visible while typing; six format runs applied; original node identities and links preserved |
+| Font-fit/WebKit resume | PASS (UA path) | Same glyph node retained across suspension; 52 selected glyphs in two rectangles; final committed glyph fit error 0 px |
+
+The portfolio toggle check blocks external network resources and injects the exact engine source inline so it can run without local HTTP navigation. It validates the page/engine logic, but not remote font downloading or final visual rasterization. Safari-native execution has not been performed; existing Safari-UA cases remain Chromium branch tests.
+
+
+## v6.1.1 — ruler theme invariance and portfolio cleanup
+
+### Release acceptance checks
+
+- Engine reports version `6.1.1`; the viewport-edge ruler reads exclusively from immutable `RULER_PALETTE`.
+- The ruler uses a fixed paper/sepia palette in both themes and reports `rulerColorMode: fixed-paper-sepia`.
+- Theme changes can still update typing ink, page palette and canvas transition choreography; the ruler is excluded from theme palette changes.
+- Portfolio markup contains no Platonic-solid gallery, polyhedron vertex/edge arrays, 3D projection or hero polyhedron. It retains the 2D compass construction, Tetractys and DDpdf as the only featured project.
+- Full project documentation is restored: README, complete historical CHANGELOG, ENGINE-NOTES, PROJECT and TEST-REPORT. Earlier release history is retained, with v6.1.0 and v6.1.1 appended.
+
+Browser-specific results are recorded only after the corresponding v6.1.1 scenario is executed against this exact package.

@@ -1,13 +1,13 @@
 # Dot Swarm Engine — Project Index
 
-**Selected package:** `v6.0.16`
+**Selected package:** `v6.1.1`
 
 Project documentation is split into four maintained files:
 
 - [`README.md`](README.md) — project overview, integration instructions, production configuration and test commands.
-- [`CHANGELOG.md`](CHANGELOG.md) — full release history from v3.1 through v6.0.16, including the experimental v5.9.x line and the selected v6 DOM-native line.
+- [`CHANGELOG.md`](CHANGELOG.md) — full release history from v3.1 through v6.1.1, including the experimental v5.9.x line and the selected v6 DOM-native line.
 - [`ENGINE-NOTES.md`](ENGINE-NOTES.md) — current source-DOM architecture, renderer boundary, scheduler, ruler, performance rules and historical notes.
-- [`TEST-REPORT.md`](TEST-REPORT.md) — consolidated historical verification and v6.0.16 regression evidence, including dynamic DOM discovery and pause/resume/destroy lifecycle.
+- [`TEST-REPORT.md`](TEST-REPORT.md) — consolidated historical verification and v6.1.1 regression evidence, including dynamic DOM discovery and pause/resume/destroy lifecycle.
 
 ## Non-negotiable project rules
 
@@ -18,9 +18,9 @@ Project documentation is split into four maintained files:
 5. Build the restored visible viewport first. Keep offscreen unfinished layers pending and masked until they enter the viewport; suspend the exact progress/frontier and resume it without restarting. Retain WebKit glyph nodes/anchors across scroll suspension.
 6. Preserve source font sizes and text anchors from the first glyph, including micro-copy below 7px. No artificial 18px entry phase or post-typing zoom.
 7. Keep typing cadence independent from agent/build speed. Preserve the source-anchored caret, punctuation timing, corrections, formatting and hyperlink actions.
-8. Type first in the computed website default font, white, upright and regular. Then visibly select each authored run and apply its font family, bold, italic and decoration on the original DOM owner. Do not drop the editor sequence to imitate a visual reference.
+8. Type first in the computed website default font, upright and regular, using `#111111` in light mode or `#FFFFFF` in dark mode by default. Then visibly select each authored run and apply its font family, bold, italic and decoration on the original DOM owner. Do not drop the editor sequence to imitate a visual reference.
 9. Agents remain crisp point dots with compact colored/white cores. Remove diffuse halos, secondary dust, satellites, ambient motes, trails, inter-particle links and diffuse radial glow sprites. Agents are crisp point cores; tool semantics are represented only by compact reticles, ruler marks and selection details, not pointer silhouettes.
-10. The horizontal top ruler and vertical left ruler slide in only when active measuring/alignment work requires them, then retract after the snap tail.
+10. The horizontal top ruler and vertical left ruler slide in only when active measuring/alignment work requires them, then retract after the snap tail. Their paper/sepia palette is invariant across light and dark themes; no ruler fill, label, tick or marker may read the page theme palette.
 11. WebKit must use its source-anchored glyph fallback when CSS Custom Highlight painting is unreliable; never leave original text transparent without a visible fallback. Format selection must also visibly paint source-Range selection chrome before applying authored formatting.
 12. No root opacity morph, page snapshot, cloned page tree, cloned media layer or canvas-rendered replacement page is permitted in the selected v6 line.
 
@@ -28,7 +28,7 @@ All project source, comments, tests, diagnostics and documentation are written i
 
 ## Release and deployment status
 
-The v6.0.16 package is a locally prepared source release. The remote GitHub `draft` branch has not been modified, committed or deployed from this session.
+The v6.1.1 project is a locally prepared source release. The remote GitHub `draft` branch has not been modified, committed or deployed from this session.
 
 
 ## v6.0.12 acceptance invariants
@@ -78,3 +78,18 @@ A glyph is never measured before its current text and complete font descriptor a
 - Keep the WebKit source-anchored glyph fallback and atomic font readiness/fit transaction.
 - Canvas additions must be short-lived, active-task scoped and limited to crop, vector, transform, dimension and text-tool marks; no dust, satellites, trails or large page-copy panels.
 - Prefer `DotSwarmEngine` / `DotSwarmEngineConfig`; retain the old EveristeNoir API names as aliases.
+
+
+## v6.1.1 acceptance invariants
+
+- Build text color defaults to `#111111` in light mode and `#FFFFFF` in dark mode. A valid explicit `buildTextColor` remains a fixed override; separate per-theme override settings remain supported.
+- A theme toggle is a palette/presentation transaction. It must not rebuild the task graph or replay completed tasks; ResizeObserver may still remeasure real layout changes.
+- The viewport-edge ruler uses only `RULER_PALETTE`; no part of its panel, labels, ticks or target marker may branch on `activeThemeName` or use the page palette. `metrics.rulerColorMode` must equal `fixed-paper-sepia`.
+- The bundled portfolio must contain no Platonic-solid gallery, polyhedron vertex/edge generator, `data-solid` renderer or hero polyhedron. The 2D Euclidean compass construction and Tetractys are allowed.
+- The portfolio remains anonymous, English-only, and features DDpdf as its single project with GitHub as its only public channel.
+- The complete `README.md`, `CHANGELOG.md`, `ENGINE-NOTES.md`, `PROJECT.md` and `TEST-REPORT.md` are required in every full project archive. Historical release notes through v6.0.16 must be retained when v6.1.x notes are appended.
+
+
+## Documentation preservation
+
+The full `README.md`, `CHANGELOG.md`, `ENGINE-NOTES.md`, `PROJECT.md` and `TEST-REPORT.md` are required in every full project package. The complete historical development notes through v6.0.16 must remain intact when v6.1.x notes are appended; do not replace the long-form history with a short release-only changelog.

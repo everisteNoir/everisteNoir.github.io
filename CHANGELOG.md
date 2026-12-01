@@ -1,11 +1,29 @@
-# Dot Swarm Engine — Complete Changelog (v3.1 – v6.0.16)
+# Dot Swarm Engine — Complete Changelog (v3.1 – v6.1.1)
 
 ---
 
-Historical release entries from `v3.1` through `v5.9.1` are preserved. The selected v5.8 maintenance line is retained as a historical branch; the current distributable is the v6.0.16 DOM-native line.
+Historical release entries from `v3.1` through `v5.9.1` are preserved. The selected v5.8 maintenance line is retained as a historical branch; the current distributable is the v6.1.1 DOM-native line.
 
 ---
 
+
+## v6.1.1 — Invariant ruler palette and portfolio geometry cleanup
+
+- Gives the viewport-edge ruler a dedicated, theme-independent paper/sepia palette. Its rail, edge, numeric labels, major/minor ticks, target notches and center marker retain the same colors in both light and dark website modes.
+- Adds `metrics.rulerColorMode: 'fixed-paper-sepia'` so integrations can verify the fixed palette policy.
+- Removes the faulty 3D/Platonic-solid hero illustration, the five-solids gallery, the vertex/edge projection code and their unused responsive/theme CSS from the bundled Éveriste portfolio.
+- Replaces the hero artwork with a static, mathematically exact 2D compass-and-straightedge construction of a regular hexagon and its inscribed equilateral triangle. The Pythagorean Tetractys remains as a separate historical motif.
+- Simplifies page navigation and section numbering after removing the solids section. DDpdf remains the sole featured project; privacy and English-only presentation are preserved.
+- Restores the complete project documentation set and appends v6.1.1 notes without removing the v3.1–v6.0.16 history.
+
+## v6.1.0 — Theme-aware typography and canvas Mathematics / Magic transition
+
+- Adds automatic build-text color selection: `#111111` in light mode and `#FFFFFF` in dark mode, with separate `lightBuildTextColor` and `darkBuildTextColor` overrides. An explicit `buildTextColor` continues to act as a fixed compatibility override.
+- Detects theme changes through common root data attributes/classes, computed `color-scheme`, system preference and background luminance; adds the `dot-swarm:themechange` event and `DotSwarmEngine.notifyThemeChange()` API.
+- Adds a canvas theme-transition construction: radial calibration rings, ruler-like ticks, rotating wireframe octahedron, Pythagorean Tetractys points and short constellation connections.
+- Adds subtle ambient compass arcs/Tetractys geometry and active-task baseline guides, crop diagonals/center reticles and frame construction grids.
+- Treats theme presentation changes as a palette transaction, not a task-graph refresh. Theme-toggle label/ARIA mutations and root color-scheme-only changes are ignored by DOM discovery; genuine geometry changes continue to be measured normally.
+- Preserves source-DOM rendering, viewport-first scheduling, rapid grapheme typing, WebKit glyph fallback, font-fit commits and exact offscreen suspend/resume.
 
 ## v6.0.16 — Dot Swarm Engine: rapid build and richer canvas tools
 

@@ -1,8 +1,8 @@
 # Dot Swarm Engine — ENGINE NOTES
 
-**Selected runtime:** `v6.0.16` · **Architecture:** source-DOM-native in-place reveal · **Implementation:** standalone browser JavaScript
+**Selected runtime:** `v6.1.1` · **Architecture:** source-DOM-native in-place reveal · **Implementation:** standalone browser JavaScript
 
-The selected v6.0.16 runtime continues the DOM-native v6 line: secondary dust/satellite/trail particles remain removed, offscreen suspend/resume is exact, and WebKit retains source-anchored glyph nodes. It builds on the v6.0.10 visible source-Range selection chrome and the v6.0.9 WebKit-specific, source-Range-anchored DOM-glyph fallback for browsers where CSS Custom Highlight exposes ranges but fails to paint some text structures. Chromium/Blink and desktop Firefox/Gecko retain the existing CSS Highlight path. Both paths preserve the site-default font typing → visible selection → authored font/bold/italic sequence, original text nodes and hyperlink stages. It preserves v6.0.8 root-default typography/hyperlink diagnostics, v6.0.7 geometry retention, v6.0.5 repeated-frame copy gestures and v6.0.4 ruler/clip/mask behavior. v6.0.15 additionally installs the source-text mask for the WebKit glyph route, adds line-merged WebKit selection chrome, normalizes engine-owned typography mutations in task signatures, and refits glyphs atomically after font readiness. The historical v3–v5 subsystem notes are retained after this current architecture section. They are not instructions to re-enable the previous clone/canvas renderer.
+The selected v6.1.1 runtime continues the DOM-native v6 line. It layers theme-aware typing ink and theme-transition canvas choreography over the v6.0.16 renderer while keeping the viewport-edge ruler on a fixed paper/sepia palette, independent of the active website theme. The 3D/Platonic-solid artwork has been removed from the portfolio sample, not from the general mathematical engine canvas. Secondary dust/satellite/trail particles remain removed, offscreen suspend/resume is exact, and WebKit retains source-anchored glyph nodes. The current implementation builds on the v6.0.10 visible source-Range selection chrome and the v6.0.9 WebKit-specific, source-Range-anchored DOM-glyph fallback for browsers where CSS Custom Highlight exposes ranges but fails to paint some text structures. Chromium/Blink and desktop Firefox/Gecko retain the existing CSS Highlight path. Both paths preserve the site-default font typing → visible selection → authored font/bold/italic sequence, original text nodes and hyperlink stages. It also preserves v6.0.8 root-default typography/hyperlink diagnostics, v6.0.7 geometry retention, v6.0.5 repeated-frame copy gestures and v6.0.4 ruler/clip/mask behavior. v6.0.15 additionally installs the source-text mask for the WebKit glyph route, adds line-merged WebKit selection chrome, normalizes engine-owned typography mutations in task signatures, and refits glyphs atomically after font readiness. The historical v3–v5 subsystem notes are retained after this current architecture section; they are historical records, not instructions to re-enable the previous clone/canvas renderer.
 
 ## 1. The original website is the renderer
 
@@ -22,11 +22,11 @@ Explicit semantic hints are authoritative. An element explicitly tagged `data-cs
 
 ## 3. Native text reveal, typography and caret
 
-Text tasks always measure `Range` objects over the original text nodes. Chromium/Blink and desktop Firefox/Gecko use CSS Custom Highlight for the progressive white typing reveal. WebKit uses the `webkit-dom-glyph-fallback`: each committed grapheme is represented by a temporary `aria-hidden` span in the renderer overlay, positioned from its original measured Range rectangle and source baseline. This is not a cloned page tree or a copied text tree; original source text nodes remain the authoritative content and are restored at handoff.
+Text tasks always measure `Range` objects over the original text nodes. Chromium/Blink and desktop Firefox/Gecko use CSS Custom Highlight for progressive typing reveal with theme-aware default ink (`#111111` in light mode and `#FFFFFF` in dark mode). WebKit uses the `webkit-dom-glyph-fallback`: each committed grapheme is represented by a temporary `aria-hidden` span in the renderer overlay, positioned from its original measured Range rectangle and source baseline. This is not a cloned page tree or a copied text tree; original source text nodes remain the authoritative content and are restored at handoff.
 
 The WebKit route exists because Custom Highlight API feature presence does not guarantee successful paint for every nested inline/flex/anonymous text-box structure. Since the source text owner is transparent during construction, a missed WebKit highlight can otherwise make text disappear. The fallback bypasses that paint path rather than weakening the source mask.
 
-Both paths normalize the live source owner to the content-root default family, white, weight 400 and normal style during typing. Each authored style run is visibly selected before its original family/weight/italic/decoration/color is restored. Chromium/Firefox selection uses Custom Highlight; the WebKit path draws measured selection chrome as an effect/tool mark. Fallback glyph styles are updated after commit so the overlay does not remain in its neutral typing style.
+Both paths normalize the live source owner to the content-root default family, the theme-aware build ink (`#111111` in light mode or `#FFFFFF` in dark mode), weight 400 and normal style during typing. Each authored style run is visibly selected before its original family/weight/italic/decoration/color is restored. Chromium/Firefox selection uses Custom Highlight; the WebKit path draws measured selection chrome as an effect/tool mark. Fallback glyph styles are updated after commit so the overlay does not remain in its neutral typing style.
 
 The caret uses cached grapheme rectangles. It does not call `Range.getBoundingClientRect()` during every paint frame. The CSS Highlight path uses an inline Range caret; WebKit uses an absolutely positioned caret at the same measured source insertion boundary (`typingCaretRenderMode: 'absolute-source-anchor'`). Character cadence (spaces, punctuation, pauses, mistakes, Backspace, format selection and hyperlink apply) remains independent of agent travel/build speed.
 
@@ -73,6 +73,8 @@ The ruler is a temporary measuring instrument, not a permanent grid and not a se
 - No source-shell layout measurement is needed. `rulerShellMeasureCount` remains `0`; `rulerMode` is `viewport-edge-scales`.
 - `recentGuideTasks` is a bounded recent registry, not a per-frame scan/sort of the full task graph.
 
+
+**Theme invariance:** the viewport-edge ruler reads only from the immutable `RULER_PALETTE` (`fixed-paper-sepia`). Its panel, labels, ticks and target marks never branch on `activeThemeName` and never use the page palette. It remains visually identical in Mathematics and Magic modes.
 ## 9. Hot-path performance rules
 
 Do not force synchronous layout from render code. Source element boxes, grapheme rectangles, caret position, text-selection boxes, hyperlink hit areas and ruler anchors are captured during scan/geometry invalidation. Scrolling only translates cached document-space points into viewport coordinates.
@@ -182,7 +184,7 @@ Each Chromium scenario should run in its own process. Fixture passes are not a s
 
 ## 17. Repository and deployment status
 
-This v6.0.16 package was prepared locally from the archived v6.0.15 source. The remote GitHub `draft` branch could not be fetched or modified in this session. The package has not been committed or deployed to GitHub Pages.
+This v6.1.1 package was prepared locally from the archived v6.0.16 project and v6.1.0 engine. The remote GitHub `draft` branch has not been modified, committed or deployed from this session.
 
 ## 21. Exact offscreen suspend/resume and source-anchor retention (v6.0.13)
 
@@ -764,3 +766,18 @@ The current preset uses `speed: 3.0`, `agentSpeed: 2.8`, `typingSpeed: 4.2`, 42 
 The canvas now adds short-lived crop thirds and corner grips for media; transform handles for real bounded surfaces; short corner ticks rather than full synthetic boxes for borderless semantic wrappers; compact dimension brackets; vector/pen anchors; control activation rings; and one focused contextual text toolbar at a time. These operations are scoped to active visible tasks. Borderless semantic wrappers do not receive a large synthetic rectangle, and all marks disappear with the task. The existing canvas continues to draw tools and agents only; it never paints page content.
 
 The preferred integration asset is `js/dot-swarm-engine.js`, exposed as `window.DotSwarmEngine` with `window.DotSwarmEngineConfig`. The previous `js/everisteNoir-engine.js` file is a small compatibility loader, and the former global/config names remain aliases for existing integrations.
+
+
+## 28. v6.1.0 — Theme-aware typography and theme-transition canvas
+
+`buildTextColor: 'auto'` selects `#111111` for light mode and `#FFFFFF` for dark mode. The policy applies to the first build/typing color; authored color review and final source-owner styles remain governed by the existing semantic format-selection pipeline. Separate `lightBuildTextColor` and `darkBuildTextColor` config values can override the defaults. A valid explicit six-digit `buildTextColor` remains a fixed override.
+
+Theme detection observes common root theme attributes and classes, computed `color-scheme`, system preference and background luminance. Explicit integrations can dispatch `dot-swarm:themechange` or call `DotSwarmEngine.notifyThemeChange()`. `applyThemeState()` updates text color and active canvas palette as one presentation transaction. The MutationObserver filters theme attributes and theme-toggle copy/ARIA updates as presentation-only mutations, so the task graph does not refresh because a user changed modes. ResizeObserver still measures genuine geometry changes caused by theme-dependent dimensions.
+
+The canvas adds a short theme-change sequence with calibration rings, measurement ticks, a rotating wireframe octahedron, Tetractys points and constellation connections. Ambient geometry adds subtle compass arcs and Tetractys marks; active tools can paint text baseline guides, crop diagonals/center reticles and frame construction grids. These are editor/geometry marks only. The original source DOM remains the only page-content renderer.
+
+## 29. v6.1.1 — Fixed ruler instrument palette and portfolio simplification
+
+The viewport-edge ruler now reads only from the immutable `RULER_PALETTE` constant. Panel fill, edge stroke, scale numbers, major/minor tick marks, target notches and center point are independent of `activeThemeName` and the page `palette`. They remain paper/sepia in both Mathematics and Magic modes. `metrics.rulerColorMode` reports `fixed-paper-sepia`. This policy is scoped to the ruler; normal editing tools, selected text and the theme-transition geometry may still use the active palette.
+
+The bundled Éveriste homepage removes all `data-solid` SVGs, 3D vertex/edge arrays, rotation/projection routines, five-solid gallery markup and unused responsive/theme styles. A precise 2D Euclidean compass-and-straightedge construction replaces the hero object. It is a regular hexagon inscribed in a circle with an equilateral triangle joining alternate vertices. The Pythagorean Tetractys remains.

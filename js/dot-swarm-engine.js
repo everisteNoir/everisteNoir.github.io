@@ -1,5 +1,5 @@
 /*
- * DOT SWARM ENGINE — DOM-native in-place builder (v6.0.16)
+ * DOT SWARM ENGINE — DOM-native in-place builder (v6.1.1)
  *
  * Original implementation based on public descriptions and observed behavior
  * of self-building-page projects. No source code, cursor artwork, or assets are
@@ -43,7 +43,13 @@
     showAgentLabels: false,
     showTaskLabels: false,
     continuousIdle: true,
-    version: '6.0.16',
+    version: '6.1.1',
+    buildTextColor: 'auto',
+    lightBuildTextColor: '#111111',
+    darkBuildTextColor: '#FFFFFF',
+    themeTransitionDuration: 1180,
+    showThemeTransition: true,
+    showAmbientGeometry: true,
     showCanvasTools: true,
     // Follow the configured website content root's computed face unless explicitly overridden.
     typingFontFamily: 'site-default',
@@ -57,7 +63,7 @@
     buildViewportMargin: 0.035
   }, window.DotSwarmEngineConfig || window.EveristeNoirSwarmConfig || {});
 
-  // v6.0.16 is intentionally DOM-native: never paint a second copy of page content.
+  // v6.1.1 is intentionally DOM-native: never paint a second copy of page content.
   const SOURCE_DOM_MODE = true;
   const SOURCE_TEXT_HIGHLIGHT_SUPPORTED = typeof window.Highlight === 'function'
     && !!window.CSS?.highlights && typeof window.CSS.highlights.set === 'function';
@@ -151,6 +157,19 @@
     lastReportedPhase = next;
     emitEvent('phasechange', { previous, phase: next, reason });
   }
+  function ensureThemeColorStyle() {
+    if (!themeColorStyleElement?.isConnected) {
+      themeColorStyleElement = document.getElementById('dot-swarm-theme-colors');
+      if (!themeColorStyleElement) {
+        themeColorStyleElement = document.createElement('style');
+        themeColorStyleElement.id = 'dot-swarm-theme-colors';
+        document.head.append(themeColorStyleElement);
+      }
+    }
+    themeColorStyleElement.textContent = `:root{--dot-swarm-build-text-color:${getBuildTextColor()};}`;
+    return themeColorStyleElement;
+  }
+
   function ensureLayerVisibilityStyle() {
     if (layerVisibilityStyle?.isConnected) return layerVisibilityStyle;
     layerVisibilityStyle = document.getElementById('noir-swarm-layer-visibility');
@@ -173,8 +192,8 @@
         }
         ::highlight(everisteNoirSourceTyping) {
           background-color: transparent !important;
-          color: ${BUILD_TEXT_COLOR} !important;
-          -webkit-text-fill-color: ${BUILD_TEXT_COLOR} !important;
+          color: var(--dot-swarm-build-text-color, #111111) !important;
+          -webkit-text-fill-color: var(--dot-swarm-build-text-color, #111111) !important;
           text-shadow: none !important;
         }
         ::highlight(everisteNoirSourceFormatSelection) {
@@ -320,8 +339,8 @@
     owner.setAttribute('data-everiste-source-text-owner-id', id);
     setOwnerTypographyRule(record, 'typing');
     if (highlightRule?.style) {
-      highlightRule.style.setProperty('color', BUILD_TEXT_COLOR, 'important');
-      highlightRule.style.setProperty('-webkit-text-fill-color', BUILD_TEXT_COLOR, 'important');
+      highlightRule.style.setProperty('color', 'var(--dot-swarm-build-text-color, #111111)', 'important');
+      highlightRule.style.setProperty('-webkit-text-fill-color', 'var(--dot-swarm-build-text-color, #111111)', 'important');
       highlightRule.style.setProperty('text-decoration-color', 'transparent', 'important');
       highlightRule.style.setProperty('text-shadow', 'none', 'important');
     }
@@ -345,8 +364,8 @@
           index = sourceTextStyleSheet.cssRules.length;
           sourceTextStyleSheet.insertRule(`${selector}::highlight(everisteNoirSourceTyping){}`, index);
           record.rule = sourceTextStyleSheet.cssRules[index];
-          record.rule.style.setProperty('color', BUILD_TEXT_COLOR, 'important');
-          record.rule.style.setProperty('-webkit-text-fill-color', BUILD_TEXT_COLOR, 'important');
+          record.rule.style.setProperty('color', 'var(--dot-swarm-build-text-color, #111111)', 'important');
+          record.rule.style.setProperty('-webkit-text-fill-color', 'var(--dot-swarm-build-text-color, #111111)', 'important');
           record.rule.style.setProperty('text-decoration-color', 'transparent', 'important');
           record.rule.style.setProperty('text-shadow', 'none', 'important');
         } catch (_) { record.rule = null; }
@@ -829,7 +848,45 @@
   const cssVar = (name, fallback) => rootStyle.getPropertyValue(name).trim() || fallback;
   const swarmHint = (el) => el?.getAttribute?.('data-swarm') || '';
   const buildHint = (el) => el?.getAttribute?.('data-cs') || '';
-  const BUILD_TEXT_COLOR = (typeof config.buildTextColor === 'string' && /^#[0-9a-f]{6}$/i.test(config.buildTextColor)) ? config.buildTextColor : '#FFFFFF';
+  const BUILD_TEXT_COLOR_OVERRIDE = (typeof config.buildTextColor === 'string'
+    && /^#[0-9a-f]{6}$/i.test(config.buildTextColor)) ? config.buildTextColor : null;
+  const LIGHT_BUILD_TEXT_COLOR = /^#[0-9a-f]{6}$/i.test(String(config.lightBuildTextColor || ''))
+    ? config.lightBuildTextColor : '#111111';
+  const DARK_BUILD_TEXT_COLOR = /^#[0-9a-f]{6}$/i.test(String(config.darkBuildTextColor || ''))
+    ? config.darkBuildTextColor : '#FFFFFF';
+  function normalizeThemeName(value) {
+    const name = String(value || '').trim().toLowerCase();
+    if (name === 'dark' || name === 'night' || name === 'magic') return 'dark';
+    if (name === 'light' || name === 'day' || name === 'mathematics') return 'light';
+    return null;
+  }
+  function detectThemeName() {
+    const sources = [html, document.body, root].filter(Boolean);
+    for (const node of sources) {
+      const explicit = normalizeThemeName(node.getAttribute?.('data-theme')
+        || node.getAttribute?.('data-color-mode') || node.getAttribute?.('data-mode'));
+      if (explicit) return explicit;
+      const classes = typeof node.className === 'string' ? node.className : '';
+      if (/(?:^|\s)(?:dark|dark-mode|theme-dark)(?:\s|$)/i.test(classes)) return 'dark';
+      if (/(?:^|\s)(?:light|light-mode|theme-light)(?:\s|$)/i.test(classes)) return 'light';
+    }
+    const schemeTokens = String(getComputedStyle(html).colorScheme || '').toLowerCase().split(/\s+/).filter(Boolean);
+    if (schemeTokens.includes('dark') && schemeTokens.includes('light')) {
+      return window.matchMedia?.('(prefers-color-scheme: dark)')?.matches ? 'dark' : 'light';
+    }
+    if (schemeTokens.includes('dark')) return 'dark';
+    if (schemeTokens.includes('light')) return 'light';
+    for (const node of [root, document.body, html].filter(Boolean)) {
+      const background = parseCssColor(getComputedStyle(node).backgroundColor);
+      const luminance = colorLuminance(background);
+      if (background && background.a > .82 && luminance != null) return luminance < .38 ? 'dark' : 'light';
+    }
+    return 'light';
+  }
+  let activeThemeName = detectThemeName();
+  let activeBuildTextColor = BUILD_TEXT_COLOR_OVERRIDE
+    || (activeThemeName === 'dark' ? DARK_BUILD_TEXT_COLOR : LIGHT_BUILD_TEXT_COLOR);
+  const getBuildTextColor = () => activeBuildTextColor;
   let pageTypoAssigned = false;
   const TEXT_EMPHASIS_DISTANCE = clamp(Number(config.textEmphasisColorDistance) || .075, .025, .35);
   const palette = {
@@ -842,6 +899,19 @@
     selection: '#9b91cf',
     placeholder: '#292823'
   };
+
+  // The viewport-edge ruler is a persistent instrument, not a theme surface.
+  // Keep its paper/sepia palette identical in Mathematics and Magic modes so
+  // theme transitions never recolor the measurement scale or its labels.
+  const RULER_PALETTE = Object.freeze({
+    panel: 'rgba(236,232,221,.965)',
+    edge: 'rgba(158,142,111,.68)',
+    text: 'rgba(67,58,44,.92)',
+    majorTick: 'rgba(124,105,75,.92)',
+    minorTick: 'rgba(170,151,119,.78)',
+    marker: 'rgba(139,108,61,.94)',
+    markerFill: 'rgba(214,192,150,.98)'
+  });
 
   const FONT_HINTS = {
     serif: cssVar('--serif', '"Cormorant Garamond", Georgia, serif'),
@@ -887,6 +957,12 @@
   let dimensionCalloutPaintCount = 0;
   let penToolPaintCount = 0;
   let textToolbarPaintCount = 0;
+  let baselineGuidePaintCount = 0;
+  let constructionArcPaintCount = 0;
+  let frameGridPaintCount = 0;
+  let ambientGeometryFrameCount = 0;
+  let themeTransitionCount = 0;
+  let themeTransitionFrameCount = 0;
   let ctx = null;
   let overlayHost = null;
   let overlayShadow = null;
@@ -940,6 +1016,8 @@
   let finishSnapshotCtx = null;
   let rootVisibilityRule = null;
   let layerVisibilityStyle = null;
+  let themeColorStyleElement = null;
+  let themeTransition = null;
   let sourceDomStyleElement = null;
   let sourceDomStyleSheet = null;
   let sourceTaskRuleId = 0;
@@ -1032,6 +1110,8 @@
   const originalAriaBusy = root.getAttribute?.('aria-busy');
   let resizeObserver = null;
   let mutationObserver = null;
+  let themeObserver = null;
+  let systemThemeMedia = null;
   const fontPromises = new Map();
   let fontWarmupPromise = null;
   const glyphMetricCache = new Map();
@@ -1101,8 +1181,8 @@
       .noir-typing-caret { display:block !important; box-sizing:content-box !important;
         width:0 !important; min-width:0 !important; max-width:0 !important;
         height:.82em; padding:0 !important; margin:0 !important;
-        border:0 !important; border-left:1.5px solid #fff !important; border-radius:0 !important;
-        background:transparent !important; color:#fff !important; opacity:1;
+        border:0 !important; border-left:1.5px solid var(--dot-swarm-build-text-color, #111111) !important; border-radius:0 !important;
+        background:transparent !important; color:var(--dot-swarm-build-text-color, #111111) !important; opacity:1;
         line-height:1 !important; pointer-events:none !important;
         position:absolute !important; z-index:5 !important; box-shadow:none !important; transform:none !important; }
       .noir-typing-caret.is-blinking { animation:noir-word-caret-blink 1060ms steps(1,end) infinite !important; }
@@ -1302,8 +1382,8 @@
       ? requestedFamily : SITE_DEFAULT_FONT_FAMILY;
     const colorReview = reviewForPart(task, index);
     const color = formatted
-      ? (textPartRenderColor(task, index) || authored.color || BUILD_TEXT_COLOR)
-      : (textPartRenderColor(task, index) || BUILD_TEXT_COLOR);
+      ? (textPartRenderColor(task, index) || authored.color || getBuildTextColor())
+      : (textPartRenderColor(task, index) || getBuildTextColor());
     const formatSelected = !!(run?.selected && !run?.applied);
     const colorSelected = !!(colorReview?.active && colorReview.stage === 'selecting-text');
     return {
@@ -1413,7 +1493,7 @@
         fontSize: `${fontSize}px`, lineHeight: `${fontSize}px`, height: `${fontSize}px`,
         fontFamily: SITE_DEFAULT_FONT_FAMILY,
         fontWeight: '400', fontStyle: 'normal', fontVariant: 'normal',
-        color: BUILD_TEXT_COLOR, webkitTextFillColor: BUILD_TEXT_COLOR,
+        color: getBuildTextColor(), webkitTextFillColor: getBuildTextColor(),
         textDecoration: 'none', textShadow: 'none',
         letterSpacing: '0px', wordSpacing: '0px',
         whiteSpace: 'pre', textTransform: 'none', visibility: 'visible',
@@ -2484,6 +2564,120 @@
     return .2126 * channelLuminance(color.r) + .7152 * channelLuminance(color.g) + .0722 * channelLuminance(color.b);
   }
 
+  function refreshThemePalette() {
+    const current = getComputedStyle(root?.nodeType === Node.DOCUMENT_FRAGMENT_NODE ? root.host : (root || html));
+    const docStyle = getComputedStyle(html);
+    const read = (name, fallback) => current.getPropertyValue(name).trim()
+      || docStyle.getPropertyValue(name).trim() || fallback;
+    palette.paper = read('--paper', activeThemeName === 'dark' ? '#0b0c12' : '#f1efe7');
+    palette.ink = read('--ink', activeThemeName === 'dark' ? '#eeeaf3' : '#24251f');
+    palette.muted = read('--muted', activeThemeName === 'dark' ? '#858294' : '#85857b');
+    palette.line = read('--line', activeThemeName === 'dark' ? 'rgba(218,211,239,.2)' : 'rgba(48,49,43,.2)');
+    palette.accent = read('--accent', activeThemeName === 'dark' ? '#c3a8f1' : '#88734e');
+    palette.guide = activeThemeName === 'dark' ? '#c2a8f3' : '#9b754d';
+    palette.selection = activeThemeName === 'dark' ? '#bba5eb' : '#7b91ad';
+    palette.placeholder = activeThemeName === 'dark' ? '#1a1724' : '#e8e3d7';
+  }
+
+  function themeToggleOrigin() {
+    const selector = String(config.themeToggleSelector || '[data-theme-toggle], .theme-toggle, #theme-toggle');
+    let button = null;
+    try { button = document.querySelector(selector); } catch (_) {}
+    const rect = button?.getBoundingClientRect?.();
+    if (rect && rect.width && rect.height) return {
+      x: clamp(rect.left + rect.width / 2, 18, vw - 18),
+      y: clamp(rect.top + rect.height / 2, 24, vh - 24)
+    };
+    return { x: vw * .5, y: Math.min(vh * .34, 250) };
+  }
+
+  function applyThemeState(theme, metadata = {}) {
+    const nextTheme = normalizeThemeName(theme) || detectThemeName();
+    const nextColor = BUILD_TEXT_COLOR_OVERRIDE
+      || (nextTheme === 'dark' ? DARK_BUILD_TEXT_COLOR : LIGHT_BUILD_TEXT_COLOR);
+    if (nextTheme === activeThemeName && nextColor === activeBuildTextColor && !metadata.force) return false;
+    const previous = activeThemeName;
+    activeThemeName = nextTheme;
+    activeBuildTextColor = nextColor;
+    ensureThemeColorStyle();
+    refreshThemePalette();
+
+    // A theme switch is a palette transaction, not a page reconstruction.
+    // Remove temporary phrase decisions made against the old surface, then let
+    // unfinished text tasks prepare them again against the new computed colors.
+    for (const task of tasks) {
+      restoreTextColorOverride(task);
+      task.textColorApplied = false;
+      if (task.kind === 'text' && task.state !== 'done') {
+        task.colorReviewsPrepared = false;
+        task.colorReviews = [];
+        task.colorReview = null;
+        task.plainStyleCache = new WeakMap();
+      }
+    }
+    for (const record of sourceTextOwnerRecords.values()) {
+      if (record.rule?.style) {
+        record.rule.style.setProperty('color', 'var(--dot-swarm-build-text-color, #111111)', 'important');
+        record.rule.style.setProperty('-webkit-text-fill-color', 'var(--dot-swarm-build-text-color, #111111)', 'important');
+      }
+    }
+    const workerColors = activeThemeName === 'dark'
+      ? ['#c7adf4', '#9eb7ef', '#e0c8f6', '#9b91dc']
+      : ['#8a704a', '#6f8278', '#a06f52', '#737e91'];
+    workers.forEach((worker) => { worker.color = workerColors[worker.id % workerColors.length]; });
+
+    if (config.showThemeTransition !== false && canvas) {
+      const origin = metadata.origin && Number.isFinite(metadata.origin.x) && Number.isFinite(metadata.origin.y)
+        ? { x: clamp(metadata.origin.x, 0, vw), y: clamp(metadata.origin.y, 0, vh) }
+        : themeToggleOrigin();
+      themeTransition = {
+        from: previous, to: nextTheme, startedAt: now(),
+        duration: clamp(Number(config.themeTransitionDuration) || 1180, 520, 1900),
+        x: origin.x, y: origin.y, seed: (themeTransitionCount + 1) * .618
+      };
+      themeTransitionCount++;
+    }
+    requestRender();
+    emitEvent('themechange', {
+      previous, theme: nextTheme, buildTextColor: activeBuildTextColor,
+      source: metadata.source || 'observer', transition: !!themeTransition
+    });
+    return true;
+  }
+
+  function handleThemeEvent(event) {
+    const detail = event?.detail || {};
+    const next = normalizeThemeName(detail.theme) || detectThemeName();
+    const origin = detail.origin && Number.isFinite(detail.origin.x) && Number.isFinite(detail.origin.y)
+      ? detail.origin : null;
+    applyThemeState(next, { source: detail.source || 'custom-event', origin });
+  }
+
+  function onSystemThemeChange() {
+    const detected = detectThemeName();
+    if (detected !== activeThemeName) applyThemeState(detected, { source: 'system-color-scheme' });
+  }
+
+  function observeThemeChanges() {
+    if (themeObserver) themeObserver.disconnect();
+    themeObserver = new MutationObserver(() => {
+      const detected = detectThemeName();
+      if (detected !== activeThemeName) applyThemeState(detected, { source: 'theme-attribute' });
+    });
+    const targets = [...new Set([html, document.body, root].filter((node) => node instanceof Element))];
+    for (const target of targets) {
+      try {
+        themeObserver.observe(target, {
+          attributes: true,
+          attributeFilter: ['data-theme', 'data-color-mode', 'data-mode', 'class', 'style']
+        });
+      } catch (_) {}
+    }
+    window.addEventListener('dot-swarm:themechange', handleThemeEvent);
+    systemThemeMedia = window.matchMedia?.('(prefers-color-scheme: dark)') || null;
+    systemThemeMedia?.addEventListener?.('change', onSystemThemeChange);
+  }
+
   function textHierarchyProfile(el) {
     if (!el || el.nodeType !== Node.ELEMENT_NODE) {
       return { confidence: 0, isHeading: false, semantic: false, visualRatio: 1, lineCount: 0, signals: [] };
@@ -2662,7 +2856,7 @@
 
   function detectTextEmphasisTargets(task) {
     if (!task?.parts?.length || !task.el) return [];
-    const baseColor = task.style?.color || getComputedStyle(task.el).color || BUILD_TEXT_COLOR;
+    const baseColor = task.style?.color || getComputedStyle(task.el).color || getBuildTextColor();
     const forbidden = 'a,button,[role="link"],[role="button"],code,pre,[data-swarm-ignore],[data-cs-ignore]';
     const anchors = new Array(task.parts.length).fill(null);
     const explicitMatches = new Array(task.parts.length).fill(false);
@@ -2711,7 +2905,7 @@
       const rects = task.parts.slice(startIndex, endIndex).map((part) => part.rect || part.fallbackRect).filter(Boolean);
       targets.push({
         startIndex, endIndex, text: text.trim(), sourceColor, explicit,
-        forceAccent: explicit && colorDistance(sourceColor, BUILD_TEXT_COLOR) < .012,
+        forceAccent: explicit && colorDistance(sourceColor, getBuildTextColor()) < .012,
         background: textSurfaceColor(task), emphasisElement: anchor,
         rect: rects.length ? {
           x: Math.min(...rects.map((rect) => rect.x)),
@@ -2725,7 +2919,7 @@
   }
 
   function makeTextColorReview(task, target, targetIndex, targetCount) {
-    const baseColor = target.sourceColor || BUILD_TEXT_COLOR;
+    const baseColor = target.sourceColor || getBuildTextColor();
     const baseRgb = parseCssColor(baseColor);
     const background = target.background || textSurfaceColor(task);
     const paletteCandidates = getSharedTextPalette();
@@ -2762,7 +2956,7 @@
     }
     const winner = sorted[0] || original;
     const winnerIsClose = colorDistance(winner.color, baseColor) < .025;
-    const authoredAccent = colorDistance(baseColor, BUILD_TEXT_COLOR) >= TEXT_EMPHASIS_DISTANCE;
+    const authoredAccent = colorDistance(baseColor, getBuildTextColor()) >= TEXT_EMPHASIS_DISTANCE;
     const authoredAccentReadable = authoredAccent && original.contrast >= threshold;
     // Keep an author's existing accent when it already clears the contrast
     // threshold. Only explicitly marked white phrases should proactively seek
@@ -2781,7 +2975,7 @@
       baseColor: colorToCss(baseRgb) || baseColor,
       options: options.slice(0, 4), bestColor: chosen.color, bestLabel: chosen.label,
       bestIndex: Math.max(0, options.findIndex((entry) => colorDistance(entry.color, chosen.color) < .025)),
-      previewIndex: 0, previewColor: BUILD_TEXT_COLOR,
+      previewIndex: 0, previewColor: getBuildTextColor(),
       stage: 'prepared', active: false, selected: false, applied: false,
       appliedAt: 0, preserved: preserveOriginal,
       contrastBefore: Number(contrastRatio(baseColor, background).toFixed(2)),
@@ -2931,7 +3125,7 @@
     const review = reviewForPart(task, partIndex);
     if (review?.active && review.previewColor) return review.previewColor;
     if (review?.applied) return review.bestColor;
-    return BUILD_TEXT_COLOR;
+    return getBuildTextColor();
   }
 
   function textPartRenderStyle(task, partIndex) {
@@ -2942,11 +3136,11 @@
     if (!task.plainStyleCache) task.plainStyleCache = new WeakMap();
     let plain = task.plainStyleCache.get(original);
     if (!plain) {
-      plain = { ...original, weight: '400', fontStyle: 'normal', color: BUILD_TEXT_COLOR,
+      plain = { ...original, weight: '400', fontStyle: 'normal', color: getBuildTextColor(),
         textDecoration: 'none', textShadow: 'none', fontVariant: 'normal',
         fontVariantCaps: 'normal', fontVariationSettings: 'normal', fontFeatureSettings: 'normal' };
       task.plainStyleCache.set(original, plain);
-    }
+    } else plain.color = getBuildTextColor();
     return plain;
   }
 
@@ -3000,9 +3194,9 @@
       review.active = progress >= review.startProgress && progress < review.endProgress && q < .985;
       if (review.active) activeReview = review;
       if (q < .12) {
-        review.stage = 'selecting-text'; review.previewIndex = 0; review.previewColor = BUILD_TEXT_COLOR;
+        review.stage = 'selecting-text'; review.previewIndex = 0; review.previewColor = getBuildTextColor();
       } else if (q < .26) {
-        review.stage = 'opening-palette'; review.previewIndex = 0; review.previewColor = BUILD_TEXT_COLOR;
+        review.stage = 'opening-palette'; review.previewIndex = 0; review.previewColor = getBuildTextColor();
       } else if (q < .78) {
         review.stage = 'previewing-color';
         const step = clamp((q - .26) / .52);
@@ -4870,9 +5064,181 @@
     handoffMotes = [];
   }
 
+  const THEME_OCTAHEDRON_VERTICES = [
+    [1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]
+  ];
+  const THEME_OCTAHEDRON_EDGES = THEME_OCTAHEDRON_VERTICES.flatMap((a, i) =>
+    THEME_OCTAHEDRON_VERTICES.slice(i + 1).map((b, offset) => ({ a: i, b: i + offset + 1 }))
+      .filter(({ b }) => {
+        const other = THEME_OCTAHEDRON_VERTICES[b];
+        return Math.abs(a[0]*other[0] + a[1]*other[1] + a[2]*other[2]) < .001;
+      }));
+
+  function drawWireOctahedron(cx, cy, radius, rotation, stroke, alpha = 1) {
+    const sy = Math.sin(rotation), cyaw = Math.cos(rotation);
+    const sx = Math.sin(rotation * .71 + .4), cxp = Math.cos(rotation * .71 + .4);
+    const projected = THEME_OCTAHEDRON_VERTICES.map(([x,y,z]) => {
+      const rx = x * cyaw - z * sy;
+      const rz = x * sy + z * cyaw;
+      const ry = y * cxp - rz * sx;
+      const depth = y * sx + rz * cxp;
+      const perspective = 2.8 / (3.7 + depth * .45);
+      return { x: cx + rx * radius * perspective, y: cy + ry * radius * perspective, depth };
+    });
+    ctx.save();
+    const inheritedAlpha = ctx.globalAlpha;
+    const solidAlpha = inheritedAlpha * alpha;
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = .85;
+    ctx.globalAlpha = solidAlpha;
+    ctx.beginPath();
+    for (const edge of THEME_OCTAHEDRON_EDGES) {
+      const a = projected[edge.a], b = projected[edge.b];
+      ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+    }
+    ctx.stroke();
+    for (const point of projected) {
+      ctx.globalAlpha = solidAlpha * .92;
+      ctx.beginPath(); ctx.arc(point.x, point.y, 1.5, 0, Math.PI * 2); ctx.fillStyle = stroke; ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawTetractys(cx, cy, spacing, rotation, stroke, alpha = .2, reveal = 1) {
+    const points = [];
+    for (let row = 1; row <= 4; row++) {
+      for (let col = 0; col < row; col++) {
+        const px = (col - (row - 1) / 2) * spacing;
+        const py = (row - 1) * spacing * .66;
+        const x = px * Math.cos(rotation) - py * Math.sin(rotation);
+        const y = px * Math.sin(rotation) + py * Math.cos(rotation);
+        points.push({ x: cx + x, y: cy + y, row, col });
+      }
+    }
+    const visible = points.filter((point) => (point.row - 1) / 3 <= reveal + .001);
+    ctx.save();
+    ctx.strokeStyle = stroke; ctx.fillStyle = stroke; ctx.lineWidth = .7; ctx.globalAlpha *= alpha;
+    ctx.beginPath();
+    for (const point of visible) {
+      if (point.row >= 4) continue;
+      const lower = visible.filter((candidate) => candidate.row === point.row + 1
+        && (candidate.col === point.col || candidate.col === point.col + 1));
+      for (const candidate of lower) {
+        ctx.moveTo(point.x, point.y); ctx.lineTo(candidate.x, candidate.y);
+      }
+    }
+    ctx.stroke();
+    for (const point of visible) {
+      ctx.beginPath(); ctx.arc(point.x, point.y, point.row === 1 ? 1.9 : 1.25, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawAmbientGeometry(t) {
+    if (config.showAmbientGeometry === false) return;
+    const cx = ambientCenter.x - scrollX;
+    const cy = ambientCenter.y - scrollY;
+    if (cx < -70 || cx > vw + 70 || cy < -70 || cy > vh + 70) return;
+    const dark = activeThemeName === 'dark';
+    const stroke = dark ? 'rgba(194,168,244,.52)' : 'rgba(120,98,63,.42)';
+    const alpha = .16 + Math.sin(t * .00048) * .025;
+    const rotation = t * .00011;
+    ctx.save(); ctx.translate(0, 0); ctx.strokeStyle = stroke; ctx.lineWidth = .7;
+    ctx.globalAlpha *= alpha;
+    for (let index = 0; index < 3; index++) {
+      const radius = 17 + index * 8;
+      ctx.beginPath(); ctx.ellipse(cx, cy, radius * (1 + index * .08), radius * .74, rotation * (index % 2 ? -1 : 1), .18, Math.PI * 1.88); ctx.stroke();
+    }
+    ctx.beginPath(); ctx.moveTo(cx - 35, cy); ctx.lineTo(cx + 35, cy);
+    ctx.moveTo(cx, cy - 30); ctx.lineTo(cx, cy + 30); ctx.stroke();
+    ctx.restore();
+    drawTetractys(cx, cy - 5, 7.5, -rotation * 1.7, stroke, .24, 1);
+    ambientGeometryFrameCount++;
+  }
+
+  function drawThemeTransition(t) {
+    const transition = themeTransition;
+    if (!transition || config.showThemeTransition === false) return false;
+    const raw = (t - transition.startedAt) / transition.duration;
+    if (raw >= 1) { themeTransition = null; return false; }
+    const progress = clamp(raw);
+    const opening = smooth(clamp(progress / .16));
+    const closing = 1 - smooth(clamp((progress - .72) / .28));
+    const alpha = opening * closing;
+    const cx = transition.x, cy = transition.y;
+    const dark = transition.to === 'dark';
+    const stroke = dark ? 'rgba(193,165,244,.94)' : 'rgba(126,99,58,.92)';
+    const secondary = dark ? 'rgba(126,161,236,.62)' : 'rgba(154,128,88,.55)';
+    const maxRadius = Math.hypot(vw, vh) * .72;
+    const wave = maxRadius * easeOut(progress);
+
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+    ctx.lineWidth = .9;
+    ctx.strokeStyle = secondary;
+    ctx.beginPath(); ctx.arc(cx, cy, wave, 0, Math.PI * 2); ctx.stroke();
+    for (let index = 0; index < 3; index++) {
+      const ringProgress = clamp(progress * 1.45 - index * .19);
+      const radius = 12 + easeOut(ringProgress) * maxRadius * (.34 + index * .16);
+      ctx.globalAlpha *= .72;
+      ctx.beginPath(); ctx.arc(cx, cy, radius, -Math.PI * .18 + index * .34, Math.PI * 1.7 + index * .34); ctx.stroke();
+      ctx.globalAlpha /= .72;
+    }
+
+    // A rotating octahedron turns the toggle into a short mathematical
+    // transmutation rather than a generic color fade or full-page wipe.
+    const solidScale = 18 + Math.sin(progress * Math.PI) * 12;
+    drawWireOctahedron(cx, cy, solidScale, progress * Math.PI * 2.3, stroke, .95 * alpha);
+    const tetraReveal = clamp((progress - .12) / .64);
+    drawTetractys(cx, cy + 52 * (1 - easeOut(progress)), 5.8 + progress * 2.2,
+      -progress * .9, stroke, .48 * alpha, tetraReveal);
+
+    // Calibrated radial ticks and a short constellation burst.
+    const tickRadius = 34 + progress * Math.min(vw, vh) * .25;
+    ctx.strokeStyle = stroke; ctx.globalAlpha *= .66;
+    ctx.beginPath();
+    for (let index = 0; index < 24; index++) {
+      const angle = index / 24 * Math.PI * 2 + progress * .35;
+      const major = index % 3 === 0;
+      const inner = tickRadius - (major ? 7 : 3);
+      ctx.moveTo(cx + Math.cos(angle) * inner, cy + Math.sin(angle) * inner);
+      ctx.lineTo(cx + Math.cos(angle) * tickRadius, cy + Math.sin(angle) * tickRadius);
+    }
+    ctx.stroke();
+    ctx.globalAlpha /= .66;
+
+    const nodes = [];
+    for (let index = 0; index < 8; index++) {
+      const angle = index / 8 * Math.PI * 2 - progress * .6;
+      const radius = 10 + easeOut(progress) * (26 + (index % 3) * 13);
+      nodes.push({ x: cx + Math.cos(angle) * radius, y: cy + Math.sin(angle) * radius });
+    }
+    ctx.strokeStyle = secondary; ctx.globalAlpha *= .8; ctx.beginPath();
+    nodes.forEach((point, index) => {
+      const next = nodes[(index + 2) % nodes.length];
+      ctx.moveTo(point.x, point.y); ctx.lineTo(next.x, next.y);
+    });
+    ctx.stroke();
+    ctx.fillStyle = stroke;
+    for (const point of nodes) {
+      ctx.beginPath(); ctx.arc(point.x, point.y, 1.15 + (1 - progress) * .65, 0, Math.PI * 2); ctx.fill();
+    }
+
+    const label = dark ? 'MATHEMATICS  /  MAGIC' : 'MAGIC  /  MATHEMATICS';
+    ctx.globalAlpha *= .92;
+    ctx.fillStyle = stroke;
+    ctx.font = `500 7px ${cssVar('--mono', 'monospace')}`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(label, clamp(cx, 116, vw - 116), clamp(cy + 82, 24, vh - 18));
+    ctx.restore();
+    themeTransitionFrameCount++;
+    return true;
+  }
+
   function drawAmbientField(t, clear = true) {
     if (!ambientMode) return;
     if (clear) ctx.clearRect(0, 0, vw, vh);
+    drawAmbientGeometry(t);
     // Only the primary agent dots remain. No satellites, dust, inter-particle
     // links, trails, or orbit rings are painted in ambient mode.
     for (const worker of workers) {
@@ -4885,7 +5251,7 @@
       ctx.fillStyle = worker.color;
       ctx.globalAlpha = alpha;
       ctx.beginPath(); ctx.arc(x, y, 1.55, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#fff8ea'; ctx.globalAlpha = alpha * .58;
+      ctx.fillStyle = activeThemeName === 'dark' ? '#fffaff' : '#30271d'; ctx.globalAlpha = alpha * .58;
       ctx.beginPath(); ctx.arc(x, y, .62, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
@@ -5652,7 +6018,7 @@
     if (alpha <= .015) return;
     const plain = textPartRenderStyle(task, event.charIndex);
     const ghost = { ...part, text: event.value || part.text, style: plain };
-    drawGlyph(ghost, task.fontReady && task.fontApplied ? 'custom' : 'fallback', alpha, false, rect, BUILD_TEXT_COLOR, plain);
+    drawGlyph(ghost, task.fontReady && task.fontApplied ? 'custom' : 'fallback', alpha, false, rect, getBuildTextColor(), plain);
     const screen = worldToScreen(rect);
     if (inside(screen)) {
       ctx.save(); ctx.globalAlpha = alpha * .82; ctx.strokeStyle = '#c56f64'; ctx.lineWidth = .85;
@@ -6078,11 +6444,11 @@
 
     ctx.save();
     ctx.globalAlpha = .97 * p;
-    ctx.fillStyle = 'rgba(36,33,28,.985)';
+    ctx.fillStyle = RULER_PALETTE.panel;
     ctx.fillRect(horizontal.x, horizontal.y, horizontal.width, horizontal.height);
     ctx.fillRect(vertical.x, vertical.y, vertical.width, vertical.height);
     ctx.fillRect(vertical.x, horizontal.y, verticalWidth, horizontalHeight);
-    ctx.strokeStyle = 'rgba(204,188,160,.68)';
+    ctx.strokeStyle = RULER_PALETTE.edge;
     ctx.lineWidth = .75;
     ctx.beginPath();
     ctx.moveTo(0, horizontal.y + horizontalHeight - .5);
@@ -6096,14 +6462,14 @@
     const firstX = Math.floor(scrollX / minorStep) * minorStep;
     ctx.font = `500 ${smallViewport ? 6 : 6.4}px ${cssVar('--mono', 'monospace')}`;
     ctx.textBaseline = 'top';
-    ctx.fillStyle = 'rgba(244,235,217,.93)';
+    ctx.fillStyle = RULER_PALETTE.text;
     for (let worldX = firstX; worldX <= scrollX + vw; worldX += minorStep) {
       const x = worldX - scrollX;
       if (x < 0 || x > vw) continue;
       const major = Math.round(worldX / majorStep) * majorStep === worldX;
       const medium = !major && Math.round(worldX / (minorStep * 2)) * (minorStep * 2) === worldX;
       const tick = major ? 7 : medium ? 4.5 : 2.5;
-      ctx.strokeStyle = major ? 'rgba(248,239,220,.98)' : 'rgba(207,191,164,.78)';
+      ctx.strokeStyle = major ? RULER_PALETTE.majorTick : RULER_PALETTE.minorTick;
       ctx.beginPath(); ctx.moveTo(x, horizontal.y + horizontalHeight);
       ctx.lineTo(x, horizontal.y + horizontalHeight - tick * p); ctx.stroke();
       if (major && x > verticalWidth + 3 && x < vw - 24) ctx.fillText(String(worldX), x + 2, horizontal.y + 2);
@@ -6116,7 +6482,7 @@
       const major = Math.round(worldY / majorStep) * majorStep === worldY;
       const medium = !major && Math.round(worldY / (minorStep * 2)) * (minorStep * 2) === worldY;
       const tick = major ? 7 : medium ? 4.5 : 2.5;
-      ctx.strokeStyle = major ? 'rgba(248,239,220,.98)' : 'rgba(207,191,164,.78)';
+      ctx.strokeStyle = major ? RULER_PALETTE.majorTick : RULER_PALETTE.minorTick;
       ctx.beginPath(); ctx.moveTo(vertical.x + verticalWidth, y);
       ctx.lineTo(vertical.x + verticalWidth - tick * p, y); ctx.stroke();
       if (major && y > horizontalHeight + 8 && y < vh - 18) {
@@ -6133,7 +6499,7 @@
     if (targetPoint) {
       const notchX = clamp(targetPoint.x, 0, vw);
       const notchY = clamp(targetPoint.y, 0, vh);
-      ctx.strokeStyle = palette.guide;
+      ctx.strokeStyle = RULER_PALETTE.marker;
       ctx.lineWidth = 1;
       ctx.globalAlpha = .94 * p;
       ctx.beginPath();
@@ -6142,12 +6508,12 @@
       ctx.moveTo(vertical.x + verticalWidth, notchY);
       ctx.lineTo(vertical.x + verticalWidth - 6 * p, notchY);
       ctx.stroke();
-      ctx.strokeStyle = palette.guide;
+      ctx.strokeStyle = RULER_PALETTE.marker;
       ctx.beginPath();
       ctx.moveTo(notchX - 4, notchY); ctx.lineTo(notchX + 4, notchY);
       ctx.moveTo(notchX, notchY - 4); ctx.lineTo(notchX, notchY + 4);
       ctx.stroke();
-      ctx.fillStyle = '#fffaf0';
+      ctx.fillStyle = RULER_PALETTE.markerFill;
       ctx.beginPath(); ctx.arc(notchX, notchY, 1.2, 0, Math.PI * 2); ctx.fill();
     }
     ctx.restore();
@@ -6727,6 +7093,40 @@
     }
     ctx.restore();
   }
+  function drawTextBaselineGuides(task, bounds, t) {
+    if (!task?.parts?.length || bounds.w < 50 || bounds.h < 10) return;
+    const lines = [];
+    const tolerance = 3.2;
+    for (const part of task.parts) {
+      const rect = part.rect || part.fallbackRect;
+      if (!rect || rect.w <= 0 || rect.h <= 0) continue;
+      const centerY = rect.y + rect.h * .78;
+      let line = lines.find((item) => Math.abs(item.y - centerY) <= tolerance);
+      if (!line) { line = { y: centerY, left: rect.x, right: rect.x + rect.w, height: rect.h }; lines.push(line); }
+      else { line.left = Math.min(line.left, rect.x); line.right = Math.max(line.right, rect.x + rect.w); line.height = Math.max(line.height, rect.h); }
+    }
+    if (!lines.length) return;
+    lines.sort((a, b) => a.y - b.y);
+    ctx.save(); ctx.globalAlpha *= .28; ctx.strokeStyle = activeThemeName === 'dark' ? '#bba6e7' : '#8c7653';
+    ctx.lineWidth = .55; ctx.setLineDash([1.5, 3]); ctx.beginPath();
+    for (const line of lines.slice(0, 10)) {
+      const left = clamp(line.left - scrollX, 0, vw), right = clamp(line.right - scrollX, 0, vw);
+      const y = clamp(line.y - scrollY, 0, vh);
+      if (right <= left || y < 0 || y > vh) continue;
+      ctx.moveTo(left, y); ctx.lineTo(right, y);
+      ctx.moveTo(left, y - 2.5); ctx.lineTo(left, y + 2.5);
+      ctx.moveTo(right, y - 2.5); ctx.lineTo(right, y + 2.5);
+    }
+    ctx.stroke(); ctx.setLineDash([]);
+    if (lines.length > 1) {
+      const first = clamp(lines[0].y - scrollY, 0, vh);
+      const last = clamp(lines[Math.min(lines.length - 1, 9)].y - scrollY, 0, vh);
+      const x = clamp(bounds.x - 6, 5, vw - 5);
+      ctx.globalAlpha *= .8; ctx.beginPath(); ctx.moveTo(x, first); ctx.lineTo(x, last); ctx.stroke();
+    }
+    ctx.restore(); baselineGuidePaintCount++;
+  }
+
   function drawCanvasTaskTools(task, worker, t, allowTextToolbar = true) {
     if (config.showCanvasTools === false || !task || !worker) return;
     const r = worldToScreen(task.docRect);
@@ -6753,12 +7153,18 @@
       ctx.setLineDash([]);
       ctx.globalAlpha *= .62;
       ctx.beginPath();
+      ctx.moveTo(left, top); ctx.lineTo(left + width, top + height);
+      ctx.moveTo(left + width, top); ctx.lineTo(left, top + height);
       ctx.moveTo(left + width / 3, top); ctx.lineTo(left + width / 3, top + height);
       ctx.moveTo(left + width * 2 / 3, top); ctx.lineTo(left + width * 2 / 3, top + height);
       ctx.moveTo(left, top + height / 3); ctx.lineTo(left + width, top + height / 3);
       ctx.moveTo(left, top + height * 2 / 3); ctx.lineTo(left + width, top + height * 2 / 3);
       ctx.stroke();
       ctx.globalAlpha /= .62;
+      const centerX = left + width / 2, centerY = top + height / 2;
+      ctx.beginPath(); ctx.arc(centerX, centerY, Math.max(3, Math.min(width, height) * .08), 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(centerX - 5, centerY); ctx.lineTo(centerX + 5, centerY);
+      ctx.moveTo(centerX, centerY - 5); ctx.lineTo(centerX, centerY + 5); ctx.stroke();
       const grip = 4.2;
       for (const [x, y] of [[left,top],[left+width,top],[left+width,top+height],[left,top+height]]) {
         ctx.fillRect(x - grip/2, y - grip/2, grip, grip); ctx.strokeRect(x - grip/2, y - grip/2, grip, grip);
@@ -6777,6 +7183,15 @@
       if (hasFrame) {
         ctx.setLineDash([3, 3]); ctx.lineDashOffset = -t * .014;
         roundRectPath(x, y, w, h, 2); ctx.stroke(); ctx.setLineDash([]);
+        if (w > 150 && h > 90) {
+          ctx.save(); ctx.globalAlpha *= .34; ctx.setLineDash([1.5, 3]); ctx.beginPath();
+          for (let grid = 1; grid <= 3; grid++) {
+            const gx = x + w * grid / 4, gy = y + h * grid / 4;
+            ctx.moveTo(gx, y + 3); ctx.lineTo(gx, y + h - 3);
+            ctx.moveTo(x + 3, gy); ctx.lineTo(x + w - 3, gy);
+          }
+          ctx.stroke(); ctx.setLineDash([]); ctx.restore(); frameGridPaintCount++;
+        }
       }
       const handles = hasFrame ? [[x,y],[x+w,y],[x+w,y+h],[x,y+h]]
         : [[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
@@ -6809,6 +7224,12 @@
         ctx.beginPath(); ctx.moveTo(r.x, cy); ctx.lineTo(cx, r.y); ctx.lineTo(r.x+r.w, cy);
         ctx.lineTo(cx, r.y+r.h); ctx.closePath(); ctx.stroke();
         ctx.beginPath(); ctx.arc(cx, cy, 2.1, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+        const compassRadius = Math.max(5, Math.min(r.w, r.h) * .43);
+        ctx.save(); ctx.globalAlpha *= .42; ctx.setLineDash([1.5, 3]);
+        ctx.beginPath(); ctx.arc(cx, cy, compassRadius, -.18, Math.PI * 1.65); ctx.stroke();
+        ctx.beginPath(); ctx.arc(r.x + r.w * .25, r.y + r.h * .5, compassRadius * .48, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(r.x + r.w * .75, r.y + r.h * .5, compassRadius * .48, 0, Math.PI * 2); ctx.stroke();
+        ctx.setLineDash([]); ctx.restore(); constructionArcPaintCount++;
         penToolPaintCount++;
       }
       if (r.w > 120 && r.h > 28 && task.kind !== 'control'
@@ -6857,6 +7278,7 @@
       ctx.textBaseline = 'middle'; ctx.fillText(review, x + 6, y + 5.5);
       ctx.fillStyle = '#f1eee8'; ctx.font = `500 6.5px ${cssVar('--mono','monospace')}`;
       ctx.fillText(label, x + 6, y + 12.8);
+      drawTextBaselineGuides(task, r, t);
       textToolbarPaintCount++;
     }
     ctx.restore();
@@ -7120,7 +7542,7 @@
     if (destroyed || paused || !canvas) return;
     const idleInterval = 1000 / clamp(Number(config.idleFps) || 48, 24, 60);
     if ((ambientMode || (activeCount === 0 && scrollVelocity < 5 && !queueDirty && availableQueue.length === 0))
-      && lastIdlePaintAt && t - lastIdlePaintAt < idleInterval) {
+      && !themeTransition && lastIdlePaintAt && t - lastIdlePaintAt < idleInterval) {
       requestRender();
       return;
     }
@@ -7141,6 +7563,7 @@
       drawFinishSparks(t);
       for (const worker of workers) drawWorker(worker, t);
       drawEditorActions(t);
+      drawThemeTransition(t);
       if (t - finishStartedAt >= finishDuration) beginPageReveal(t);
       if (finishing || revealing) requestRender();
       lastFrameCost = now() - frameStarted; frameSamples++; frameTimeTotal += lastFrameCost;
@@ -7151,6 +7574,7 @@
       lastPaintAt = t;
       stepSimulation(dt, t, true);
       drawAmbientField(t);
+      drawThemeTransition(t);
       // Ambient motion is intentionally perpetual; scrolling is not required
       // to keep the living geometric field moving above the real DOM.
       lastIdlePaintAt = t;
@@ -7168,11 +7592,13 @@
     assignTasks(t);
     stepSimulation(dt, t, false);
     renderBlueprint(t);
+    drawThemeTransition(t);
     if (!initialViewportRecorded) exposeInitialViewport(t);
     if (allDone()) finalise(t);
     if (idleFrame) lastIdlePaintAt = t;
     if (!finished && config.continuousIdle !== false) requestRender();
     else if (!finished && (activeCount > 0 || availableQueue.length > 0 || queueDirty)) requestRender();
+    if (themeTransition) requestRender();
     lastFrameCost = now() - frameStarted; frameSamples++; frameTimeTotal += lastFrameCost;
   }
 
@@ -7527,6 +7953,9 @@
     }
     if (record.type === 'childList') {
       const changed = [...record.addedNodes, ...record.removedNodes];
+      const themeToggleSelector = String(config.themeToggleSelector || '[data-theme-toggle], .theme-toggle, #theme-toggle');
+      const isThemeToggle = !!element.closest?.(themeToggleSelector);
+      if (isThemeToggle && changed.length && changed.every((node) => node.nodeType === Node.TEXT_NODE)) return false;
       return changed.some((node) => {
         if (node.nodeType === Node.TEXT_NODE) return !!node.nodeValue?.trim();
         if (node.nodeType !== Node.ELEMENT_NODE) return false;
@@ -7536,6 +7965,19 @@
     if (record.type === 'attributes') {
       const name = record.attributeName;
       if (name && (name.startsWith('data-everiste-source-') || name.startsWith('data-everiste-swarm-'))) return false;
+      // Theme attributes are presentation state, not new page content. The
+      // dedicated theme observer updates build colors and canvas effects;
+      // ResizeObserver still handles any real geometry change caused by CSS.
+      if (['data-theme', 'data-color-mode', 'data-mode'].includes(name)) return false;
+      if (element === html && name === 'data-theme-switching') return false;
+      const themeToggleSelector = String(config.themeToggleSelector || '[data-theme-toggle], .theme-toggle, #theme-toggle');
+      if (element.closest?.(themeToggleSelector) && ['aria-label', 'aria-pressed', 'title'].includes(name)) return false;
+      if (name === 'style' && (element === html || element === document.body)) {
+        const withoutColorScheme = (value) => String(value || '')
+          .replace(/(?:^|;)\s*color-scheme\s*:[^;]*(?=;|$)/gi, '')
+          .replace(/^\s*;|;\s*$/g, '').replace(/\s+/g, '').toLowerCase();
+        if (withoutColorScheme(record.oldValue) === withoutColorScheme(element.getAttribute('style'))) return false;
+      }
       // The engine toggles only this marker on <html> to coordinate optional
       // host-page hiding. That marker is not a content mutation and must not
       // trigger a full blueprint rebuild when the page is revealed.
@@ -7656,6 +8098,8 @@
       // Snapshot the live layout without moving the visitor's viewport. Lazy
       // media is refreshed when the browser actually loads it or it approaches
       // the viewport; initialization never scrolls the page programmatically.
+      ensureThemeColorStyle();
+      refreshThemePalette();
       ensureCanvas();
       watchFontStylesheets();
       setBuildingState(true);
@@ -7730,6 +8174,7 @@
           scheduleRefresh();
         }
       });
+      observeThemeChanges();
       observeOpenRoots();
       // Observe global theme classes too, but never re-observe a target that is
       // already watched with subtree/childList options: MutationObserver.observe()
@@ -7742,7 +8187,7 @@
         } catch (_) {}
       }
       engineApi = {
-        get version() { return '6.0.16'; },
+        get version() { return '6.1.1'; },
         get state() { return phaseName(); },
         get progress() { return tasks.length ? completed / tasks.length : 1; },
         get taskCount() { return tasks.length; },
@@ -7776,19 +8221,23 @@
         get fontAppliedCount() { return tasks.filter((task) => task.kind === 'text' && task.fontApplied).length; },
         get fontWrapFitCount() { return fontWrapFitCount; },
         get textColorReviewCount() { return textColorReviewCount; },
-        get textColorPolicy() { return 'white-base-semantic-phrases-only'; },
+        get textColorPolicy() { return 'theme-adaptive-base-semantic-phrases-only'; },
+        get theme() { return activeThemeName; },
+        get buildTextColor() { return getBuildTextColor(); },
+        get themeTransitionActive() { return !!themeTransition; },
         get emphasizedPhraseCount() { return tasks.reduce((sum, task) => sum + (task.colorReviews?.length || 0), 0); },
         get textColorAppliedCount() { return textColorAppliedCount; },
         get textColorPreservedCount() { return textColorPreservedCount; },
         get failedAssetCount() { return tasks.filter((task) => task.kind === 'media' && task.mediaFailed).length; },
         get finishDuration() { return finishDuration; },
-        get metrics() { return Object.freeze({ frames: frameSamples, revealDuration, revealing, revealProgress: revealing ? clamp((now() - revealStartedAt) / revealDuration) : (finished ? 1 : 0), averageFrameMs: frameSamples ? Number((frameTimeTotal / frameSamples).toFixed(2)) : 0, lastFrameCostMs: Number(lastFrameCost.toFixed(2)), taskStarts, taskCompletions, taskCount: tasks.length, completed, activeCount, pendingCount: tasks.filter((task) => task.state === 'pending').length, suspendedTaskCount: tasks.filter((task) => task.suspendedProgress != null).length, taskSuspendCount: tasks.reduce((sum, task) => sum + (task.suspendCount || 0), 0), taskResumeCount: tasks.reduce((sum, task) => sum + (task.resumeCount || 0), 0), dustParticleCount: 0, diffuseGlowCount: 0, refreshCount, discoveredBands: discoveredBands.size, lastRefreshMs: Number(lastRefreshMs.toFixed(2)), ignoredMutationCount, coalescedMutationCount, nestedScrollCount, geometryMeasureCount, textColorReviewCount, textColorAppliedCount, textColorPreservedCount, typoTaskCount: tasks.filter((task) => (task.typoCount || 0) > 0).length, typingMirrorCount: tasks.filter((task) => !!task.typingMirror).length, sourceDomTypingCount: tasks.filter((task) => task.kind === 'text' && SOURCE_DOM_MODE && (task.sourceVisibleCount || 0) > 0).length, hyperlinkTaskCount: tasks.filter((task) => task.hyperlinkTargets?.length).length, hyperlinkCount: tasks.reduce((sum, task) => sum + (task.hyperlinkTargets?.length || 0), 0), pageTypoAssigned, formatRunCount: tasks.reduce((sum, task) => sum + (task.formatRuns?.length || 0), 0), formatAppliedCount: tasks.reduce((sum, task) => sum + (task.formatAppliedCount || 0), 0), initialViewportExposedAt, initialViewportTaskCount, initialViewportBuildDurationMs: Number(initialViewportBuildDurationMs.toFixed(1)), handoffWorkerDeltaPx: Number(handoffWorkerDeltaPx.toFixed(4)), handoffMoteDeltaPx: Number(handoffMoteDeltaPx.toFixed(4)), activeWorkerBudget: desiredWorkerCount(), pageHeight: document.documentElement.scrollHeight, pageBands: tasks.reduce((bands, task) => (bands.add(task.pageBand), bands), new Set()).size, sourceCanvasContentPaintCount: legacyCanvasContentPaintCount, renderMode: SOURCE_DOM_MODE ? (ambientMode ? 'ambient-agents-only' : 'source-dom-in-place') : (ambientMode ? 'ambient-source-dom' : (incrementalBuildMode ? 'live-overlay' : (finishing ? 'snapshot-settle' : 'blueprint'))), sourceDomMode: SOURCE_DOM_MODE, typingFontMode: String(config.typingFontFamily || 'site-default'), typingDefaultFontFamily: SITE_DEFAULT_FONT_FAMILY, sourceFormatSelectionCount: sourceFormatHighlight?.size || 0, sourceFormattedOwnerCount: tasks.reduce((sum, task) => sum + (task.sourceFormattedOwnerCount || 0), 0), sourceTypographyCommittedCount: tasks.filter(task => task.sourceTypographyCommitted).length, sourceTextHighlightSupported: SOURCE_TEXT_HIGHLIGHT_SUPPORTED, sourceTextTaskCount: sourceTextTasks.size, sourceTextOwnerStyleCount: sourceTextOwnerRecords.size, sourceElementMaskCount: sourceTaskRules.size, sourceStaleRuleCount: Math.max(0, (sourceDomStyleSheet?.cssRules?.length || 0) - sourceTaskRules.size), sourceCaretCount: sourceTextTasks.size ? [...sourceTextTasks].filter((task) => (USE_WEBKIT_GLYPH_FALLBACK ? task.typingMirror?.caret?.isConnected : task.sourceCaret?.isConnected)).length : 0, typingCompatibilityMode: USE_WEBKIT_GLYPH_FALLBACK ? (IS_WEBKIT_ENGINE ? 'webkit-dom-glyph-fallback' : 'dom-glyph-fallback') : 'css-custom-highlight', sourceRuleCount: sourceDomStyleSheet?.cssRules?.length || 0, finishSnapshotValid: SOURCE_DOM_MODE ? false : finishSnapshotValid, livePageExposed, handoffMode: SOURCE_DOM_MODE ? 'source-dom-in-place' : 'direct-source-dom', morphTransitionCount: 0, copyRenderCount: 0, copyToolPaintCount, sourceFormatSelectionPaintCount, canvasToolPaintCount, cropGridPaintCount, dimensionCalloutPaintCount, penToolPaintCount, textToolbarPaintCount, duplicateFrameCount: tasks.filter((task) => !!task.groupMaster && task.kind === 'frame').length, rulerVisible, rulerProgress: Number(rulerProgress.toFixed(3)), rulerGeometry: rulerGeometry ? { horizontal: { ...rulerGeometry.horizontal }, vertical: { ...rulerGeometry.vertical }, target: { ...rulerGeometry.target }, anchor: { ...rulerGeometry.anchor }, projectionSegments: 0, fullViewportEdges: !!rulerGeometry.fullViewportEdges } : null, rulerShellMeasureCount, rulerMode: 'viewport-edge-scales', indexedElements: taskIndex.size, indexedDiscoveryNodes, visibleCandidateCount, paintBandCount: paintBands.size, supervisorCount: supervisors.length, activeSupervisorCount: supervisors.filter((sup) => sup.activeCount > 0).length, supervisorDepth: supervisors.reduce((depth, sup) => Math.max(depth, sup.depth), 0), maxTasks: MAX_TASKS }); },
-        get config() { return Object.freeze({ ...config, maxTasks: MAX_TASKS, maxDiscoveryNodes: MAX_DISCOVERY_NODES, speed: speedMultiplier, agentSpeed: AGENT_SPEED_MULTIPLIER, agentVisual: 'crisp-dots', buildTextColor: BUILD_TEXT_COLOR, textColorPolicy: 'white-base-semantic-phrases-only', agentCount: workers.length, buildPolicy: 'visible-viewport-only', initialViewportExposedAt, initialViewportTaskCount }); },
+        get metrics() { return Object.freeze({ frames: frameSamples, revealDuration, revealing, revealProgress: revealing ? clamp((now() - revealStartedAt) / revealDuration) : (finished ? 1 : 0), averageFrameMs: frameSamples ? Number((frameTimeTotal / frameSamples).toFixed(2)) : 0, lastFrameCostMs: Number(lastFrameCost.toFixed(2)), taskStarts, taskCompletions, taskCount: tasks.length, completed, activeCount, pendingCount: tasks.filter((task) => task.state === 'pending').length, suspendedTaskCount: tasks.filter((task) => task.suspendedProgress != null).length, taskSuspendCount: tasks.reduce((sum, task) => sum + (task.suspendCount || 0), 0), taskResumeCount: tasks.reduce((sum, task) => sum + (task.resumeCount || 0), 0), dustParticleCount: 0, diffuseGlowCount: 0, refreshCount, discoveredBands: discoveredBands.size, lastRefreshMs: Number(lastRefreshMs.toFixed(2)), ignoredMutationCount, coalescedMutationCount, nestedScrollCount, geometryMeasureCount, textColorReviewCount, textColorAppliedCount, textColorPreservedCount, typoTaskCount: tasks.filter((task) => (task.typoCount || 0) > 0).length, typingMirrorCount: tasks.filter((task) => !!task.typingMirror).length, sourceDomTypingCount: tasks.filter((task) => task.kind === 'text' && SOURCE_DOM_MODE && (task.sourceVisibleCount || 0) > 0).length, hyperlinkTaskCount: tasks.filter((task) => task.hyperlinkTargets?.length).length, hyperlinkCount: tasks.reduce((sum, task) => sum + (task.hyperlinkTargets?.length || 0), 0), pageTypoAssigned, formatRunCount: tasks.reduce((sum, task) => sum + (task.formatRuns?.length || 0), 0), formatAppliedCount: tasks.reduce((sum, task) => sum + (task.formatAppliedCount || 0), 0), initialViewportExposedAt, initialViewportTaskCount, initialViewportBuildDurationMs: Number(initialViewportBuildDurationMs.toFixed(1)), handoffWorkerDeltaPx: Number(handoffWorkerDeltaPx.toFixed(4)), handoffMoteDeltaPx: Number(handoffMoteDeltaPx.toFixed(4)), activeWorkerBudget: desiredWorkerCount(), pageHeight: document.documentElement.scrollHeight, pageBands: tasks.reduce((bands, task) => (bands.add(task.pageBand), bands), new Set()).size, sourceCanvasContentPaintCount: legacyCanvasContentPaintCount, renderMode: SOURCE_DOM_MODE ? (ambientMode ? 'ambient-agents-only' : 'source-dom-in-place') : (ambientMode ? 'ambient-source-dom' : (incrementalBuildMode ? 'live-overlay' : (finishing ? 'snapshot-settle' : 'blueprint'))), sourceDomMode: SOURCE_DOM_MODE, typingFontMode: String(config.typingFontFamily || 'site-default'), typingDefaultFontFamily: SITE_DEFAULT_FONT_FAMILY, sourceFormatSelectionCount: sourceFormatHighlight?.size || 0, sourceFormattedOwnerCount: tasks.reduce((sum, task) => sum + (task.sourceFormattedOwnerCount || 0), 0), sourceTypographyCommittedCount: tasks.filter(task => task.sourceTypographyCommitted).length, sourceTextHighlightSupported: SOURCE_TEXT_HIGHLIGHT_SUPPORTED, sourceTextTaskCount: sourceTextTasks.size, sourceTextOwnerStyleCount: sourceTextOwnerRecords.size, sourceElementMaskCount: sourceTaskRules.size, sourceStaleRuleCount: Math.max(0, (sourceDomStyleSheet?.cssRules?.length || 0) - sourceTaskRules.size), sourceCaretCount: sourceTextTasks.size ? [...sourceTextTasks].filter((task) => (USE_WEBKIT_GLYPH_FALLBACK ? task.typingMirror?.caret?.isConnected : task.sourceCaret?.isConnected)).length : 0, typingCompatibilityMode: USE_WEBKIT_GLYPH_FALLBACK ? (IS_WEBKIT_ENGINE ? 'webkit-dom-glyph-fallback' : 'dom-glyph-fallback') : 'css-custom-highlight', sourceRuleCount: sourceDomStyleSheet?.cssRules?.length || 0, finishSnapshotValid: SOURCE_DOM_MODE ? false : finishSnapshotValid, livePageExposed, handoffMode: SOURCE_DOM_MODE ? 'source-dom-in-place' : 'direct-source-dom', morphTransitionCount: 0, copyRenderCount: 0, copyToolPaintCount, sourceFormatSelectionPaintCount, canvasToolPaintCount, cropGridPaintCount, dimensionCalloutPaintCount, penToolPaintCount, textToolbarPaintCount, baselineGuidePaintCount, constructionArcPaintCount, frameGridPaintCount, ambientGeometryFrameCount, themeTransitionCount, themeTransitionFrameCount, themeTransitionActive: !!themeTransition, theme: activeThemeName, buildTextColor: getBuildTextColor(), duplicateFrameCount: tasks.filter((task) => !!task.groupMaster && task.kind === 'frame').length, rulerVisible, rulerProgress: Number(rulerProgress.toFixed(3)), rulerGeometry: rulerGeometry ? { horizontal: { ...rulerGeometry.horizontal }, vertical: { ...rulerGeometry.vertical }, target: { ...rulerGeometry.target }, anchor: { ...rulerGeometry.anchor }, projectionSegments: 0, fullViewportEdges: !!rulerGeometry.fullViewportEdges } : null, rulerShellMeasureCount, rulerMode: 'viewport-edge-scales', rulerColorMode: 'fixed-paper-sepia', indexedElements: taskIndex.size, indexedDiscoveryNodes, visibleCandidateCount, paintBandCount: paintBands.size, supervisorCount: supervisors.length, activeSupervisorCount: supervisors.filter((sup) => sup.activeCount > 0).length, supervisorDepth: supervisors.reduce((depth, sup) => Math.max(depth, sup.depth), 0), maxTasks: MAX_TASKS }); },
+        get config() { return Object.freeze({ ...config, maxTasks: MAX_TASKS, maxDiscoveryNodes: MAX_DISCOVERY_NODES, speed: speedMultiplier, agentSpeed: AGENT_SPEED_MULTIPLIER, agentVisual: 'crisp-dots', buildTextColor: getBuildTextColor(), textColorPolicy: 'theme-adaptive-base-semantic-phrases-only', theme: activeThemeName, agentCount: workers.length, buildPolicy: 'visible-viewport-only', initialViewportExposedAt, initialViewportTaskCount }); },
         on(name, listener) { if (typeof listener !== 'function') return engineApi; const set = eventHandlers.get(name) || new Set(); set.add(listener); eventHandlers.set(name, set); return engineApi; },
         off(name, listener) { const set = eventHandlers.get(name); if (set) { set.delete(listener); if (!set.size) eventHandlers.delete(name); } return engineApi; },
         pause() { if (destroyed || paused) return engineApi; paused = true; if (raf) cancelAnimationFrame(raf); raf = 0; syncPhase('api-pause'); return engineApi; },
         resume() { if (!destroyed && paused) { paused = false; lastFrame = now(); syncPhase('api-resume'); requestRender(); } return engineApi; },
         refresh() { scheduleRefresh(); return engineApi; },
+        notifyThemeChange(theme, metadata = {}) { applyThemeState(theme, { ...metadata, source: metadata.source || 'api' }); return engineApi; },
         add(element, mode) {
           const nodes = typeof element === 'string' ? document.querySelectorAll(element) : [element];
           for (const node of nodes) if (node instanceof Element && mode) node.setAttribute('data-cs', mode);
@@ -7801,7 +8250,9 @@
           if (raf) cancelAnimationFrame(raf);
           if (mutationTimer) clearTimeout(mutationTimer);
           if (finishRevealTimer) clearTimeout(finishRevealTimer);
-          mutationObserver?.disconnect(); resizeObserver?.disconnect(); assetObserver?.disconnect();
+          mutationObserver?.disconnect(); themeObserver?.disconnect(); resizeObserver?.disconnect(); assetObserver?.disconnect();
+          window.removeEventListener('dot-swarm:themechange', handleThemeEvent);
+          systemThemeMedia?.removeEventListener?.('change', onSystemThemeChange);
           window.removeEventListener('scroll', onScroll);
           window.removeEventListener('pointermove', onPointerMove);
           document.removeEventListener('scroll', onNestedScroll, true);
@@ -7814,6 +8265,7 @@
           for (const task of tasks) clearTaskLayerHidden(task);
           document.querySelectorAll('[data-everiste-swarm-layer-hidden],[data-everiste-swarm-frame-hidden]').forEach((el) => { el.removeAttribute('data-everiste-swarm-layer-hidden'); el.removeAttribute('data-everiste-swarm-frame-hidden'); });
           layerVisibilityStyle?.remove(); layerVisibilityStyle = null;
+          themeColorStyleElement?.remove(); themeColorStyleElement = null;
           sourceDomStyleElement?.remove(); sourceDomStyleElement = null; sourceDomStyleSheet = null; sourceTaskRules.clear();
           sourceTextStyleElement?.remove(); sourceTextStyleElement = null; sourceTextStyleSheet = null; sourceTextOwnerRecords.clear();
           if (sourceTypingHighlight && window.CSS?.highlights) CSS.highlights.delete('everisteNoirSourceTyping');

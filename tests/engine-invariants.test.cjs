@@ -6,8 +6,8 @@ const source = fs.readFileSync(path.join(root, 'js', 'dot-swarm-engine.js'), 'ut
 const index = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const runner = fs.readFileSync(path.join(__dirname, 'run-playwright-regressions.py'), 'utf8');
 
-assert.match(source, /version: '6\.0\.16'/);
-assert.match(source, /get version\(\) \{ return '6\.0\.16'; \}/);
+assert.match(source, /version: '6\.1\.1'/);
+assert.match(source, /get version\(\) \{ return '6\.1\.1'; \}/);
 assert.match(source, /const SOURCE_DOM_MODE = true/);
 assert.match(source, /buildPolicy: 'visible-viewport-only'/);
 assert.match(source, /function ensureSourceTaskRule\(task, mode = 'clip-path'\)/);
@@ -27,7 +27,7 @@ assert.match(source, /noir-typing-selection-rect/);
 assert.match(runner, /sourceMaskColor/);
 assert.match(source, /new window\.Highlight\(\)/);
 assert.match(source, /sourceTypingHighlight\.add\(range\)/);
-assert.match(source, /highlightRule\.style\.setProperty\('color', BUILD_TEXT_COLOR/);
+assert.match(source, /highlightRule\.style\.setProperty\('color', 'var\(--dot-swarm-build-text-color, #111111\)'/);
 assert.match(source, /setOwnerTypographyRule\(ownerRule, 'typing'\)/);
 assert.match(source, /const typographyRoot = root\?\.nodeType === Node\.DOCUMENT_FRAGMENT_NODE \? root\.host : root/);
 assert.match(source, /task\.linkReview \? \{ targetIndex: task\.linkReview\.targetIndex/);
@@ -109,7 +109,7 @@ const hyperlinkStart = source.indexOf('function drawHyperlinkAction(');
 const hyperlinkEnd = source.indexOf('function collectHyperlinkTargets(', hyperlinkStart);
 assert.doesNotMatch(source.slice(hyperlinkStart, hyperlinkEnd), /getBoundingClientRect/);
 
-assert.match(index, /version: '6\.0\.16'/);
+assert.match(index, /version: '6\.1\.1'/);
 assert.match(index, /classList\.add\('swarm-dom-boot'\)/);
 assert.match(index, /swarm-dom-boot \.site-shell > \*/);
 assert.doesNotMatch(index, /classList\.add\('swarm-building'\)/);
@@ -126,7 +126,7 @@ assert.match(runner, /metricsRulerMode/);
 assert.match(runner, /clippedTask/);
 assert.match(runner, /sourceMaskMode.*mask-image/);
 
-assert.match(source, /get version\(\) \{ return '6\.0\.16'; \}/);
+assert.match(source, /get version\(\) \{ return '6\.1\.1'; \}/);
 assert.match(source, /window\.DotSwarmEngine = engineApi/);
 assert.match(source, /window\.DotSwarmEngineConfig \|\| window\.EveristeNoirSwarmConfig/);
 assert.match(source, /function drawCanvasTaskTools\(/);
@@ -145,7 +145,7 @@ assert.match(source, /Math\.max\(8, Math\.round\(\(min \+ random\(\) \* \(max - 
 assert.match(source, /showCanvasTools: true/);
 console.log('PASS Dot Swarm Engine uses rapid typing phases and short editor transactions');
 console.log('PASS additional canvas-only crop, dimension, pen, transform, control and text tools are active-task scoped');
-console.log('PASS v6.0.16 is a source-DOM-native renderer, not a canvas page replica');
+console.log('PASS v6.1.1 is a source-DOM-native renderer, not a canvas page replica');
 console.log('PASS repeated sibling frames use a measured, canvas-only copy-tool gesture and reveal the original target in place');
 console.log('PASS authored clip-path is composed with a separate mask-image reveal without replacing the source clip');
 console.log('PASS viewport-edge ruler anchors are cached outside the frame loop');
@@ -189,7 +189,7 @@ assert.match(source, /position: 'absolute', display: 'inline-block'/);
 assert.match(runner, /safari-typing/);
 console.log('PASS WebKit uses source-anchored DOM glyph fallback when Custom Highlight may fail to paint');
 console.log('PASS UA routing includes iOS WebKit browsers and leaves Blink/desktop Gecko on their existing path');
-console.log('PASS v6.0.16 types in the site default font, then selects and applies authored font/bold/italic styles on the original DOM');
+console.log('PASS v6.1.1 types in the site default font, then selects and applies authored font/bold/italic styles on the original DOM');
 
 assert.match(source, /if \(d > 2\.5 && !SOURCE_DOM_MODE/);
 assert.match(source, /SOURCE_DOM_MODE \? '' : cs\.gridTemplateRows/);
@@ -241,7 +241,7 @@ const workerDrawEnd = source.indexOf('function drawGuides(', workerDrawStart);
 assert.doesNotMatch(source.slice(workerDrawStart, workerDrawEnd), /satellite|trail|orbitPhase.*for|history/);
 assert.match(source, /No satellites, dust, inter-particle/);
 
-console.log('PASS v6.0.16 measures DOM reflow without restarting completed layers after authored typography commits');
+console.log('PASS v6.1.1 measures DOM reflow without restarting completed layers after authored typography commits');
 
 assert.match(source, /scrollProjectionMode: \(task\.sticky \|\| task\.scrollAncestors\?\.length\)/);
 assert.match(source, /const dx = mirror\.baseScrollX - scrollX/);
@@ -255,7 +255,7 @@ assert.match(source, /if \(!declaredFaces\.length\) return true/);
 assert.match(source, /node\.textContent = requestedText;\s*applyTypingGlyphStyle\(task, index, node, entry\)/);
 assert.match(source, /entry\.needsGeometryFit = true/);
 assert.match(source, /fontVariationSettings: formatted \? \(authored\.fontVariationSettings/);
-console.log('PASS v6.0.16 installs the source text mask for both highlight and WebKit DOM-glyph paths');
-console.log('PASS v6.0.16 paints WebKit format selection as merged line rectangles beneath source-anchored glyphs');
-console.log('PASS v6.0.16 hands off atomically: source DOM stays masked until the glyph renderer is removed');
-console.log('PASS v6.0.16 waits for actual font readiness and measures each current glyph after text/style commit');
+console.log('PASS v6.1.1 installs the source text mask for both highlight and WebKit DOM-glyph paths');
+console.log('PASS v6.1.1 paints WebKit format selection as merged line rectangles beneath source-anchored glyphs');
+console.log('PASS v6.1.1 hands off atomically: source DOM stays masked until the glyph renderer is removed');
+console.log('PASS v6.1.1 waits for actual font readiness and measures each current glyph after text/style commit');

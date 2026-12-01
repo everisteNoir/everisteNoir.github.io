@@ -1,4 +1,4 @@
-# Dot Swarm Engine v6.0.16
+# Dot Swarm Engine v6.1.1
 
 A standalone swarm-driven page-construction engine for static websites and GitHub Pages. Unlike snapshot-based rebuilders, v6 renders the **original website in place**: the scanned DOM, text nodes, media elements and authored CSS remain the page. Agents progressively reveal those same objects; the canvas only renders the primary agent dots, compact active-tool marks, edge rulers and temporary selection/copy marks; secondary dust, satellite particles and trails are removed.
 
@@ -7,10 +7,10 @@ A standalone swarm-driven page-construction engine for static websites and GitHu
 - **No replacement page:** no cloned page tree, canvas screenshot, copied media or final clone-to-source morph. WebKit uses only temporary source-anchored glyph spans, not a cloned text tree.
 - **Source-native surfaces:** original elements reveal through per-element CSS masks; original text nodes remain authoritative: Chromium/Firefox reveal through `Range` and CSS Custom Highlight; WebKit uses a temporary source-anchored DOM-glyph fallback when highlight painting is unreliable.
 - **Authored clip preservation:** an existing `clip-path` remains intact. When the source element has no authored `mask-image`, the engine composes an independent progressive mask with that clip. If the page already owns a mask or the browser cannot safely compose one, the engine keeps the source visible instead of hiding it and making it appear atomically later.
-- **Editor-like typography:** type first in the computed site-default font as white, regular/upright text; then visibly select each authored run and apply its actual font family, bold, italic and other recorded style to the original DOM owner. Source font sizes and text nodes remain original.
+- **Editor-like typography:** type first in the computed site-default font using a theme-aware base color (black in light mode, white in dark mode), regular/upright; then visibly select each authored run and apply its actual font family, bold, italic and other recorded style to the original DOM owner. Source font sizes and text nodes remain original.
 - **Viewport-first scheduling:** restored scroll position is preserved; visible tasks with ready dependencies are prioritized; an unfinished task leaving the viewport is suspended at its exact progress/frontier and resumes from that same point when it returns. Existing WebKit glyph nodes and source anchors are retained.
 - **WebKit scroll stability:** ordinary document scrolling moves the entire glyph/caret wrapper with one compositor `translate3d()` operation. Individual glyph `left/top` coordinates stay pinned to the captured source ranges; only sticky/nested scrollers use live Range remeasurement.
-- **On-demand rulers:** a full-width top scale and full-height left scale slide in from the viewport edges only while measurement/alignment work exists, then retract after the snap-history interval. No long crosshair projections or worker-to-handle leader lines are drawn.
+- **On-demand rulers:** a full-width top scale and full-height left scale slide in from the viewport edges only while measurement/alignment work exists, then retract after the snap-history interval. The ruler uses the same paper/sepia palette in Mathematics and Magic modes. Their panel, labels, ticks and target markers keep the same fixed paper/sepia colors in light and dark themes. No long crosshair projections or worker-to-handle leader lines are drawn.
 - **Lower render cost:** caret, selection, hyperlink and ruler-target geometry is cached outside the frame loop; recent guide history is bounded; worker state is compact and no particle-trail/dust field is simulated.
 
 ## Package layout
@@ -18,17 +18,21 @@ A standalone swarm-driven page-construction engine for static websites and GitHu
 ```text
 README.md                   Integration guide and current release overview
 PROJECT.md                  Project index and non-negotiable rules
-CHANGELOG.md                Complete history from v3.1 through v6.0.16
+CHANGELOG.md                Complete history from v3.1 through v6.1.1
 ENGINE-NOTES.md              Current architecture and historical notes
 TEST-REPORT.md               Consolidated verification history
-index.html                   Sample integration page
+SHA256SUMS.txt               Integrity hashes for the packaged files
+index.html                   Éveriste portfolio integration page
 css/style.css                Sample page styles
 js/main.js                   Sample page interactions
-js/dot-swarm-engine.js     v6.0.16 engine
-js/everisteNoir-engine.js  Backward-compatible loader for the previous asset path
+js/dot-swarm-engine.js     v6.1.1 engine
+js/dot-swarm-engine.js  Backward-compatible loader for the previous asset path
 previews/                    Source-DOM, typography, copy-tool and ruler captures
-tests/                       Node invariants and Chromium regression fixtures
+tests/                       Historical invariants, v6.1.1 release invariants and Chromium regression fixtures
+examples/                    Versioned portfolio integration snapshot
 ```
+
+The root `index.html` is the current Éveriste portfolio. Its CSS and theme-toggle logic are inline so the page remains a single-file integration; the engine itself stays in `js/dot-swarm-engine.js`. `css/style.css` and `js/main.js` are retained from the previous engine sample package for reference and are not loaded by the current root page.
 
 ## Integrate with an existing site
 
@@ -49,7 +53,13 @@ For a clean first paint, add the `swarm-dom-boot` class to the `<html>` element 
     const compact = window.matchMedia('(max-width: 700px)').matches;
     window.DotSwarmEngineConfig = {
       root: '[data-site-shell], main, body',
-      version: '6.0.16',
+      version: '6.1.1',
+      buildTextColor: 'auto',
+      lightBuildTextColor: '#111111',
+      darkBuildTextColor: '#FFFFFF',
+      themeTransitionDuration: 1180,
+      showThemeTransition: true,
+      showAmbientGeometry: true,
       typingFontFamily: 'site-default',
       buildPolicy: 'visible-viewport-only',
       buildViewportMargin: 0.035,
@@ -99,6 +109,30 @@ The build is intentionally brisker than the earlier 6.0 line. The typewriter use
 Canvas remains a transparent tool overlay, not a page renderer. `showCanvasTools: true` enables short-lived crop thirds and corner grips, transform handles on bounded source elements, dimension brackets, vector/pen anchors, control activation rings and one focused contextual text toolbar at a time. Borderless semantic wrappers use only small corner ticks, not a synthetic full-size frame. The source DOM remains the only page content surface. These effects are bounded to active visible tasks and do not reintroduce dust, satellites or trails. Diagnostics include `canvasToolPaintCount`, `cropGridPaintCount`, `dimensionCalloutPaintCount`, `penToolPaintCount` and `textToolbarPaintCount`.
 
 `window.DotSwarmEngine` and `window.DotSwarmEngineConfig` are the preferred public names. `window.EveristeNoirSwarm` and its config remain as compatibility aliases.
+
+## Theme-aware typography and Mathematics / Magic transition (v6.1.0)
+
+`buildTextColor: 'auto'` is the default in v6.1.0 and later. New build/typing text uses `#111111` in light mode and `#FFFFFF` in dark mode, with independent `lightBuildTextColor` and `darkBuildTextColor` overrides. An explicit six-digit `buildTextColor` remains a fixed override for older integrations. The engine recognizes common `data-theme`, `data-color-mode` and `data-mode` attributes, theme classes, computed `color-scheme`, system preference and background luminance.
+
+For a theme toggle, update the root presentation first and then dispatch the event below. Theme switching is a palette transaction; it does not rescan or rebuild the source task graph:
+
+```js
+document.documentElement.dataset.theme = 'dark';
+document.documentElement.style.colorScheme = 'dark';
+window.dispatchEvent(new CustomEvent('dot-swarm:themechange', {
+  detail: { theme: 'dark', source: 'theme-toggle' }
+}));
+```
+
+The public `DotSwarmEngine.notifyThemeChange(theme, metadata)` API is also available after initialization. The canvas runs a compact theme-transition construction (calibration rings, rotating wireframe, Tetractys and constellation connections) while the page remains the original source DOM.
+
+## Fixed-color ruler and polyhedron-free portfolio update (v6.1.1)
+
+The restored `CHANGELOG.md` retains the complete historical release sequence from v3.1 through v6.0.16, with v6.1.0 and v6.1.1 appended rather than replacing earlier entries. `ENGINE-NOTES.md` preserves the accumulated architecture and historical implementation notes, while `PROJECT.md` records the current release invariants and source/deployment state. These documents remain part of the distributable project.
+
+The viewport-edge rulers now use a dedicated invariant paper/sepia palette. Panel, border, number labels, major/minor ticks and target notches use the same colors in light and dark modes; they do not borrow the website's active theme palette. This keeps the ruler visually recognizable as one persistent instrument while the surrounding page changes between Mathematics and Magic modes. `metrics.rulerColorMode` reports `fixed-paper-sepia`.
+
+The bundled Éveriste `index.html` removes the faulty 3D/Platonic-solid illustrations and their runtime projection code. The hero uses a mathematically exact two-dimensional compass-and-straightedge regular-hexagon construction instead; the Pythagorean Tetractys remains. The navigation and page flow are simplified to About, Interests and Selected Work, with DDpdf as the only featured project.
 
 ## Offscreen suspend / exact resume (v6.0.14)
 
@@ -187,6 +221,7 @@ Requirements: Node.js, Python 3, Playwright and Chromium. The `safari-typing` ca
 ```bash
 node --check js/dot-swarm-engine.js
 node tests/engine-invariants.test.cjs
+node tests/v6.1.1-release-invariants.test.cjs
 python -m py_compile tests/run-playwright-regressions.py
 python tests/run-playwright-regressions.py --only source-dom
 python tests/run-playwright-regressions.py --only source-elements
@@ -232,7 +267,7 @@ CSS Custom Highlight is used by Blink/Gecko for native text Range reveal. WebKit
 
 The v5.9.0–v5.9.1 entries are an archived exploratory branch. The v5.8.8–v5.8.9 records describe the selected v5.8 maintenance path. v6.0.0 introduced source-DOM-native rendering; v6.0.1–v6.0.3 hardened text style, caret/selection geometry and the render loop; v6.0.4 composes reveal masks with authored clipping and uses viewport-edge scales for alignment; v6.0.5 adds a canvas-only master-to-target copy gesture for repeated sibling frames while revealing the original target DOM in place. v6.0.6 adds the site-default typing and native authored-format selection pass. v6.0.7 removes resolved geometry from DOM-native content signatures, so font-induced grid reflow is remeasured without replaying completed source tasks. v6.0.8 resolves the default typeface from the configured content root (including a ShadowRoot host) and exposes/verifies the complete hyperlink editor action through the committed `link-attached` stage. v6.0.9 bypasses WebKit Custom Highlight painting for typing and uses source-Range-anchored glyph spans. v6.0.10 adds the missing WebKit selection rectangles beneath those glyphs and verifies that selected format runs visibly paint before authored font/bold/italic commit. v6.0.14 removes secondary dust, satellites, trails and diffuse glow sprites; adds exact offscreen task suspension/resumption; and projects the WebKit glyph layer through one compositor wrapper transform during ordinary document scrolling. v6.0.16 fixes source-text masking on the WebKit glyph path, paints line-merged selection rectangles beneath the glyphs, normalizes engine-authored typography signatures to prevent false task resets, and commits custom-font shaping only after the existing glyph is refitted to its source Range. Progress and text frontier freeze while hidden, the existing WebKit glyph node is retained, and work resumes at the saved position without restarting.
 
-This package is a local v6.0.16 source release. It has **not** been committed to the remote `draft` branch or deployed to GitHub Pages.
+This v6.1.1 project archive is a locally prepared source release. It has **not** been committed to the remote `draft` branch or deployed to GitHub Pages.
 
 
 ## Mid-task continuation and simplified agent appearance (v6.0.14)

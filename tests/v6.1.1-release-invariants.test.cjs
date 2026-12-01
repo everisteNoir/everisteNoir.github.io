@@ -15,7 +15,10 @@ const report = read('TEST-REPORT.md');
 assert.match(engine, /version: '6\.1\.1'/);
 assert.match(engine, /get version\(\) \{ return '6\.1\.1'; \}/);
 assert.match(engine, /const RULER_PALETTE = Object\.freeze\(/);
-assert.match(engine, /rulerColorMode: 'fixed-paper-sepia'/);
+assert.match(engine, /rulerColorMode: 'fixed-dark-instrument'/);
+assert.match(engine, /panel: 'rgba\(36,33,28,\.985\)'/);
+assert.match(engine, /text: 'rgba\(244,235,217,\.93\)'/);
+assert.match(engine, /marker: '#c56f64'/);
 
 const rulerStart = engine.indexOf('function drawGuides(t = now())');
 const rulerEnd = engine.indexOf('function drawHud()', rulerStart);
@@ -56,7 +59,7 @@ assert.match(changelog, /## v6\.1\.1/);
 assert.match(notes, /## 29\. v6\.1\.1/);
 assert.match(project, /Documentation preservation/);
 assert.match(project, /RULER_PALETTE/);
-assert.match(report, /fixed-paper-sepia/);
+assert.match(report, /fixed-dark-instrument/);
 
 console.log('PASS: v6.1.1 engine API and fixed ruler palette');
 console.log('PASS: ruler drawing has no active-theme/page-palette color dependency');

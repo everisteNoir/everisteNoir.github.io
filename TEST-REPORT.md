@@ -1377,7 +1377,7 @@ Safari-UA runs select the WebKit branch inside Chromium and are not native Safar
 - Engine source and public API report version `6.1.1`.
 - `RULER_PALETTE` is immutable and defines panel, edge, label, major/minor tick, notch and marker colors.
 - `drawViewportEdgeRulers()` reads only `RULER_PALETTE` for ruler color; it does not read `activeThemeName` or the page palette.
-- `metrics.rulerColorMode` reports `fixed-paper-sepia`.
+- `metrics.rulerColorMode` reports `fixed-dark-instrument`.
 - Portfolio removes all Platonic-solid markup, `data-solid` hooks, vertex/edge coordinate arrays and 3D projection code; the hero construction is a 2D regular hexagon and inscribed equilateral triangle.
 - The Pythagorean Tetractys, DDpdf-only selected work, English copy, anonymous presentation and GitHub-only public link remain.
 - The complete v3.1–v6.0.16 documentation history is retained and v6.1.0/v6.1.1 entries are appended in all project documents.
@@ -1409,9 +1409,26 @@ The portfolio toggle check blocks external network resources and injects the exa
 ### Release acceptance checks
 
 - Engine reports version `6.1.1`; the viewport-edge ruler reads exclusively from immutable `RULER_PALETTE`.
-- The ruler uses a fixed paper/sepia palette in both themes and reports `rulerColorMode: fixed-paper-sepia`.
+- The ruler uses the fixed dark v6.0.x graphite palette in both themes and reports `rulerColorMode: fixed-dark-instrument`.
 - Theme changes can still update typing ink, page palette and canvas transition choreography; the ruler is excluded from theme palette changes.
 - Portfolio markup contains no Platonic-solid gallery, polyhedron vertex/edge arrays, 3D projection or hero polyhedron. It retains the 2D compass construction, Tetractys and DDpdf as the only featured project.
 - Full project documentation is restored: README, complete historical CHANGELOG, ENGINE-NOTES, PROJECT and TEST-REPORT. Earlier release history is retained, with v6.1.0 and v6.1.1 appended.
 
 Browser-specific results are recorded only after the corresponding v6.1.1 scenario is executed against this exact package.
+
+
+## v6.1.1 ruler palette correction — dark v6.0.x instrument
+
+- Restores the original v6.0.x dark graphite panel (`rgba(36,33,28,.985)`).
+- Restores warm ivory ruler edge, numeric labels and major/minor ticks, plus the original muted-red target notch and ivory center marker.
+- The palette remains fixed across Mathematics/Magic theme changes; only the website text and theme-transition effects respond to theme state.
+- `metrics.rulerColorMode` reports `fixed-dark-instrument`.
+- No ruler geometry, timing, task scheduling, DOM rendering, portfolio structure or other canvas effects were changed by this correction.
+
+### Re-run of `python tests/run-playwright-regressions.py --only ruler`
+
+- PASS — ruler becomes visible during measurement (`rulerVisible=true`, progress `0.986`) with the expected 1100×23 top scale and 23×820 left scale.
+- PASS — both scales retract after the snap-history interval while five offscreen tasks remain pending.
+- PASS — ruler re-enters after scrolling to remaining work; source root identity remains unchanged.
+- PASS — `copyRenderCount=0`, `sourceCanvasContentPaintCount=0`, `morphTransitionCount=0`, `rulerShellMeasureCount=0`; no browser errors.
+- Static palette assertions verify the exact dark v6.0.x graphite panel, ivory labels/ticks and muted-red marker values.

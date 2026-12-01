@@ -9,12 +9,14 @@ Historical release entries from `v3.1` through `v5.9.1` are preserved. The selec
 
 ## v6.1.1 — Invariant ruler palette and portfolio geometry cleanup
 
-- Gives the viewport-edge ruler a dedicated, theme-independent paper/sepia palette. Its rail, edge, numeric labels, major/minor ticks, target notches and center marker retain the same colors in both light and dark website modes.
-- Adds `metrics.rulerColorMode: 'fixed-paper-sepia'` so integrations can verify the fixed palette policy.
+- Restores the viewport-edge ruler to the dark graphite palette used by v6.0.x. Its rail remains `rgba(36,33,28,.985)` with warm ivory labels/ticks and the original muted red target marker in both light and dark website modes.
+- Adds `metrics.rulerColorMode: 'fixed-dark-instrument'` so integrations can verify the fixed palette policy.
 - Removes the faulty 3D/Platonic-solid hero illustration, the five-solids gallery, the vertex/edge projection code and their unused responsive/theme CSS from the bundled Éveriste portfolio.
 - Replaces the hero artwork with a static, mathematically exact 2D compass-and-straightedge construction of a regular hexagon and its inscribed equilateral triangle. The Pythagorean Tetractys remains as a separate historical motif.
 - Simplifies page navigation and section numbering after removing the solids section. DDpdf remains the sole featured project; privacy and English-only presentation are preserved.
 - Restores the complete project documentation set and appends v6.1.1 notes without removing the v3.1–v6.0.16 history.
+
+Ruler palette correction within v6.1.1: the final release keeps the dark v6.0.x graphite instrument colors; the earlier paper/sepia attempt is superseded.
 
 ## v6.1.0 — Theme-aware typography and canvas Mathematics / Magic transition
 

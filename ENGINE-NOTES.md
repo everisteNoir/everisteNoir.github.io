@@ -1,8 +1,8 @@
-# EveristeNoir Swarm Engine — ENGINE NOTES
+# Dot Swarm Engine — ENGINE NOTES
 
-**Selected runtime:** `v6.0.15` · **Architecture:** source-DOM-native in-place reveal · **Implementation:** standalone browser JavaScript
+**Selected runtime:** `v6.0.16` · **Architecture:** source-DOM-native in-place reveal · **Implementation:** standalone browser JavaScript
 
-The v6.0.13 baseline removed secondary dust/satellite/trail particles and adds exact offscreen suspend/resume while retaining WebKit source-anchored glyph nodes. It builds on the v6.0.10 visible source-Range selection chrome and the v6.0.9 WebKit-specific, source-Range-anchored DOM-glyph fallback for browsers where CSS Custom Highlight exposes ranges but fails to paint some text structures. Chromium/Blink and desktop Firefox/Gecko retain the existing CSS Highlight path. Both paths preserve the site-default font typing → visible selection → authored font/bold/italic sequence, original text nodes and hyperlink stages. It preserves v6.0.8 root-default typography/hyperlink diagnostics, v6.0.7 geometry retention, v6.0.5 repeated-frame copy gestures and v6.0.4 ruler/clip/mask behavior. v6.0.15 additionally installs the source-text mask for the WebKit glyph route, adds line-merged WebKit selection chrome, normalizes engine-owned typography mutations in task signatures, and refits glyphs atomically after font readiness. The historical v3–v5 subsystem notes are retained after this current architecture section. They are not instructions to re-enable the previous clone/canvas renderer.
+The selected v6.0.16 runtime continues the DOM-native v6 line: secondary dust/satellite/trail particles remain removed, offscreen suspend/resume is exact, and WebKit retains source-anchored glyph nodes. It builds on the v6.0.10 visible source-Range selection chrome and the v6.0.9 WebKit-specific, source-Range-anchored DOM-glyph fallback for browsers where CSS Custom Highlight exposes ranges but fails to paint some text structures. Chromium/Blink and desktop Firefox/Gecko retain the existing CSS Highlight path. Both paths preserve the site-default font typing → visible selection → authored font/bold/italic sequence, original text nodes and hyperlink stages. It preserves v6.0.8 root-default typography/hyperlink diagnostics, v6.0.7 geometry retention, v6.0.5 repeated-frame copy gestures and v6.0.4 ruler/clip/mask behavior. v6.0.15 additionally installs the source-text mask for the WebKit glyph route, adds line-merged WebKit selection chrome, normalizes engine-owned typography mutations in task signatures, and refits glyphs atomically after font readiness. The historical v3–v5 subsystem notes are retained after this current architecture section. They are not instructions to re-enable the previous clone/canvas renderer.
 
 ## 1. The original website is the renderer
 
@@ -50,16 +50,16 @@ The supplied `swarm-site` archive was inspected as a compiled production bundle.
 
 | Setting | Desktop | Compact viewport |
 |---|---:|---:|
-| Base workers | 6 | 4 |
-| Adaptive maximum | 8 | 5 |
-| Detailed dots | 8 | 5 |
-| Build speed | 2.3 | 2.3 |
-| Agent speed | 2.4 | 2.4 |
-| Typing speed | 2.5 | 2.5 |
-| Worker frame budget | 8.5 ms | 7.5 ms |
-| Idle cadence | 36 fps | 36 fps |
+| Base workers | 8 | 5 |
+| Adaptive maximum | 10 | 6 |
+| Detailed dots | 10 | 6 |
+| Build speed | 3.0 | 3.0 |
+| Agent speed | 2.8 | 2.8 |
+| Typing speed | 4.2 | 4.2 |
+| Worker frame budget | 9.5 ms | 8 ms |
+| Idle cadence | 42 fps | 42 fps |
 
-The pool starts at 6/4; the maximum remains 8/5. A 5/3 starting pool reduced the initial throughput too much, so it was not retained. Typing still uses its own character schedule.
+The pool starts at 8/5 with adaptive ceilings of 10/6. Typing cadence remains independent from agent travel and surface reveal speed; the editor phases are shortened without removing selection, formatting or hyperlink actions.
 
 ## 8. On-demand viewport-edge ruler
 
@@ -182,7 +182,7 @@ Each Chromium scenario should run in its own process. Fixture passes are not a s
 
 ## 17. Repository and deployment status
 
-This v6.0.15 package was built locally from the source available in this session and the supplied `swarm-site` reference archive. The user's GitHub `draft` branch could not be fetched or modified here. The package has not been committed or deployed to GitHub Pages.
+This v6.0.16 package was prepared locally from the archived v6.0.15 source. The remote GitHub `draft` branch could not be fetched or modified in this session. The package has not been committed or deployed to GitHub Pages.
 
 ## 21. Exact offscreen suspend/resume and source-anchor retention (v6.0.13)
 
@@ -746,3 +746,21 @@ The font transaction waits for `FontFaceSet` readiness, applies the complete fac
 ### Verification boundary
 
 The v6.0.15 Safari fixtures select the AppleWebKit path via Safari user-agent routing inside Chromium, including production portfolio CSS. They verify source masking, selection geometry, font fit, task continuation and DOM identity. They are not a native Safari/WebKit rasterization test; acceptance on the target Safari version/device remains necessary.
+
+
+## v6.0.16 — Rapid choreography and canvas tool language
+
+The 6.0.15 DOM-native engine remains the baseline. The new preset accelerates geometry by raising the build multiplier and agent traversal pace, adds worker concurrency, and reduces key/punctuation delays. The former long post-type hold is replaced by a 130 ms settle and a 260 ms blink cycle; formatting, semantic color review and link attachment now run in compact transactions. This makes the visible result progress quickly without removing the typing caret or the selection/apply actions.
+
+The transparent canvas now draws additional editor tool marks for active visible tasks: crop rule-of-thirds grids and handles for media, temporary transform bounds and dimensions for frames, pen anchors/tangents for lines and vector shapes, activation rings for controls, and a small text action ribbon for formatting/color/link stages. These are not content copies and never replace the original DOM renderer. No dust, satellite field, particle trails or diffuse glow are reintroduced.
+
+The preferred integration names are `DotSwarmEngine` and `DotSwarmEngineConfig`; the former `EveristeNoirSwarm` API/config are preserved as aliases so older integrations continue to work.
+
+
+## 27. v6.0.16 rapid build cadence and canvas tool choreography
+
+The current preset uses `speed: 3.0`, `agentSpeed: 2.8`, `typingSpeed: 4.2`, 42 fps ambient motion, 8 desktop / 5 compact base workers and 10 / 6 adaptive ceilings. The faster typing path shortens key intervals, punctuation waits, caret settle/blink, formatting selection, semantic color review and hyperlink attachment. It does not remove the source-Range caret or the select/apply stages.
+
+The canvas now adds short-lived crop thirds and corner grips for media; transform handles for real bounded surfaces; short corner ticks rather than full synthetic boxes for borderless semantic wrappers; compact dimension brackets; vector/pen anchors; control activation rings; and one focused contextual text toolbar at a time. These operations are scoped to active visible tasks. Borderless semantic wrappers do not receive a large synthetic rectangle, and all marks disappear with the task. The existing canvas continues to draw tools and agents only; it never paints page content.
+
+The preferred integration asset is `js/dot-swarm-engine.js`, exposed as `window.DotSwarmEngine` with `window.DotSwarmEngineConfig`. The previous `js/everisteNoir-engine.js` file is a small compatibility loader, and the former global/config names remain aliases for existing integrations.

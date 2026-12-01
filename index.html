@@ -9,33 +9,37 @@
   <script>
 
     const swarmCompactViewport = window.matchMedia('(max-width: 700px)').matches;
-    window.EveristeNoirSwarmConfig = {
+    window.DotSwarmEngineConfig = {
+      engineName: 'Dot Swarm Engine',
       root: '[data-site-shell], main, body',
       buildTextColor: '#FFFFFF',
-      version: '6.0.15',
-      speed: 2.3,
-      agentSpeed: 2.4,
-      typingSpeed: 2.5,
-      workers: swarmCompactViewport ? 4 : 6,
-      maxWorkers: swarmCompactViewport ? 5 : 8,
+      version: '6.0.16',
+      speed: 3.0,
+      agentSpeed: 2.8,
+      typingSpeed: 4.2,
+      workers: swarmCompactViewport ? 5 : 8,
+      maxWorkers: swarmCompactViewport ? 6 : 10,
       typingFontFamily: 'site-default',
-      agentDots: swarmCompactViewport ? 5 : 8,
-      agentCursors: swarmCompactViewport ? 5 : 8, // backward-compatible alias
+      agentDots: swarmCompactViewport ? 6 : 10,
+      agentCursors: swarmCompactViewport ? 6 : 10, // backward-compatible alias
       typingFitPadding: 6,
       buildPolicy: 'visible-viewport-only',
       buildViewportMargin: 0.035,
       maxTasks: 5000,
       maxDiscoveryNodes: 60000,
-      workerBudgetMs: swarmCompactViewport ? 7.5 : 8.5,
-      idleFps: 36,
+      workerBudgetMs: swarmCompactViewport ? 8 : 9.5,
+      idleFps: 42,
       handoffMode: 'source-dom-in-place',
       maxAccentPhrasesPerTask: 3,
       showHud: false,
       showInspector: false,
       showLiveStatus: false,
       showGuides: true, // Edge rulers appear only during active measurement/alignment work.
-      continuousIdle: true
+      continuousIdle: true,
+      showCanvasTools: true
     };
+    // Legacy namespace remains available for older integrations.
+    window.EveristeNoirSwarmConfig = window.DotSwarmEngineConfig;
     // Cloak only the shell's direct content during the first DOM scan. The
     // engine installs per-element source masks, then removes this marker; it
     // never swaps in a canvas page or hides the root for a later handoff.
@@ -56,7 +60,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400;1,500&family=IBM+Plex+Mono:wght@400;500&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
-  <script src="js/everisteNoir-engine.js" defer></script>
+  <script src="js/dot-swarm-engine.js" defer></script>
   <script src="js/main.js" defer></script>
 </head>
 <body>

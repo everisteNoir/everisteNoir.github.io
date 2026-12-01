@@ -1,10 +1,19 @@
-# EveristeNoir Swarm Engine — Complete Changelog (v3.1 – v6.0.10)
+# Dot Swarm Engine — Complete Changelog (v3.1 – v6.0.16)
 
 ---
 
-Historical release entries from `v3.1` through `v5.9.1` are preserved. The selected v5.8 maintenance line is retained as a historical branch; the current distributable is the v6.0.10 DOM-native line.
+Historical release entries from `v3.1` through `v5.9.1` are preserved. The selected v5.8 maintenance line is retained as a historical branch; the current distributable is the v6.0.16 DOM-native line.
 
 ---
+
+
+## v6.0.16 — Dot Swarm Engine: rapid build and richer canvas tools
+
+- Renames the public engine identity to **Dot Swarm Engine** and introduces `DotSwarmEngine` / `DotSwarmEngineConfig`; legacy `EveristeNoirSwarm` names remain as compatibility aliases.
+- Increases default build and agent pace, increases the base/adaptive worker pool, and raises the idle animation cadence while retaining adaptive frame-budget control.
+- Reworks the typewriter from long deliberate delays to rapid grapheme insertion with compact space/punctuation pauses. The caret settle/blink, formatting, semantic color and hyperlink actions are shortened into a tighter editing sequence.
+- Adds visible canvas-only crop grids, transform handles, dimension brackets, pen/path anchors, control activation rings and a contextual text toolbar. These marks are attached to active visible tasks and never paint a second page.
+- Preserves DOM-native page rendering, source-anchored WebKit glyph fallback, measured typography commits, viewport-first scheduling and exact offscreen resume. Dust, satellites and trails remain removed.
 
 ## v3.1 — reliability and extensibility update
 

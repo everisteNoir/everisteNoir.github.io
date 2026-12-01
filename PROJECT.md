@@ -1,13 +1,13 @@
-# EveristeNoir Swarm Engine — Project Index
+# Dot Swarm Engine — Project Index
 
-**Selected package:** `v6.0.15`
+**Selected package:** `v6.0.16`
 
 Project documentation is split into four maintained files:
 
 - [`README.md`](README.md) — project overview, integration instructions, production configuration and test commands.
-- [`CHANGELOG.md`](CHANGELOG.md) — full release history from v3.1 through v6.0.15, including the experimental v5.9.x line and the selected v6 DOM-native line.
+- [`CHANGELOG.md`](CHANGELOG.md) — full release history from v3.1 through v6.0.16, including the experimental v5.9.x line and the selected v6 DOM-native line.
 - [`ENGINE-NOTES.md`](ENGINE-NOTES.md) — current source-DOM architecture, renderer boundary, scheduler, ruler, performance rules and historical notes.
-- [`TEST-REPORT.md`](TEST-REPORT.md) — consolidated historical verification and v6.0.15 regression evidence, including dynamic DOM discovery and pause/resume/destroy lifecycle.
+- [`TEST-REPORT.md`](TEST-REPORT.md) — consolidated historical verification and v6.0.16 regression evidence, including dynamic DOM discovery and pause/resume/destroy lifecycle.
 
 ## Non-negotiable project rules
 
@@ -28,7 +28,7 @@ All project source, comments, tests, diagnostics and documentation are written i
 
 ## Release and deployment status
 
-The v6.0.15 package is a locally verified package built in this working session. The GitHub `draft` branch has not been fetched, modified, committed or deployed here. Integrate and compare against the live branch before publishing.
+The v6.0.16 package is a locally prepared source release. The remote GitHub `draft` branch has not been modified, committed or deployed from this session.
 
 
 ## v6.0.12 acceptance invariants
@@ -68,3 +68,13 @@ A glyph is never measured before its current text and complete font descriptor a
 - Engine-authored mask and typography mutations are normalized in task signatures; they must not trigger a false blueprint refresh or reset text progress. Genuine author content/layout mutations remain observable.
 - Offscreen tasks freeze exact progress and text/caret frontiers. WebKit preserves the existing glyph node; Blink/Gecko preserve their source Range frontier. Returning resumes from the saved checkpoint.
 - The five existing Markdown documents are maintained in place; no additional `.md` files are part of this release.
+
+
+## v6.0.16 acceptance invariants
+
+- Keep the source DOM as the only page-content renderer; the canvas may draw tool marks only.
+- Keep visible-viewport scheduling and exact offscreen suspend/resume.
+- Accelerate keystrokes and shorten post-typing/editor phases without separating the caret from its source text frontier.
+- Keep the WebKit source-anchored glyph fallback and atomic font readiness/fit transaction.
+- Canvas additions must be short-lived, active-task scoped and limited to crop, vector, transform, dimension and text-tool marks; no dust, satellites, trails or large page-copy panels.
+- Prefer `DotSwarmEngine` / `DotSwarmEngineConfig`; retain the old EveristeNoir API names as aliases.

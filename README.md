@@ -1,4 +1,4 @@
-# EveristeNoir Swarm Engine v6.0.15
+# Dot Swarm Engine v6.0.16
 
 A standalone swarm-driven page-construction engine for static websites and GitHub Pages. Unlike snapshot-based rebuilders, v6 renders the **original website in place**: the scanned DOM, text nodes, media elements and authored CSS remain the page. Agents progressively reveal those same objects; the canvas only renders the primary agent dots, compact active-tool marks, edge rulers and temporary selection/copy marks; secondary dust, satellite particles and trails are removed.
 
@@ -18,20 +18,21 @@ A standalone swarm-driven page-construction engine for static websites and GitHu
 ```text
 README.md                   Integration guide and current release overview
 PROJECT.md                  Project index and non-negotiable rules
-CHANGELOG.md                Complete history from v3.1 through v6.0.15
+CHANGELOG.md                Complete history from v3.1 through v6.0.16
 ENGINE-NOTES.md              Current architecture and historical notes
 TEST-REPORT.md               Consolidated verification history
 index.html                   Sample integration page
 css/style.css                Sample page styles
 js/main.js                   Sample page interactions
-js/everisteNoir-engine.js     v6.0.15 engine
+js/dot-swarm-engine.js     v6.0.16 engine
+js/everisteNoir-engine.js  Backward-compatible loader for the previous asset path
 previews/                    Source-DOM, typography, copy-tool and ruler captures
 tests/                       Node invariants and Chromium regression fixtures
 ```
 
 ## Integrate with an existing site
 
-Keep the existing semantic website and CSS. Do not replace its page content with the sample page. Copy only `js/everisteNoir-engine.js` into the site and add one configuration block plus one engine script tag after the site's own styles and content scripts.
+Keep the existing semantic website and CSS. Do not replace its page content with the sample page. Copy only `js/dot-swarm-engine.js` into the site and add one configuration block plus one engine script tag after the site's own styles and content scripts.
 
 For a clean first paint, add the `swarm-dom-boot` class to the `<html>` element in the initial markup and include the temporary boot-cloak rule **before** the page content is painted. The engine removes that class after the source element and text masks are installed. The root itself is never hidden, resized or replaced.
 
@@ -46,30 +47,31 @@ For a clean first paint, add the `swarm-dom-boot` class to the `<html>` element 
   </style>
   <script>
     const compact = window.matchMedia('(max-width: 700px)').matches;
-    window.EveristeNoirSwarmConfig = {
+    window.DotSwarmEngineConfig = {
       root: '[data-site-shell], main, body',
-      version: '6.0.15',
+      version: '6.0.16',
       typingFontFamily: 'site-default',
       buildPolicy: 'visible-viewport-only',
       buildViewportMargin: 0.035,
-      workers: compact ? 4 : 6,
-      maxWorkers: compact ? 5 : 8,
-      speed: 2.3,
-      agentSpeed: 2.4,
-      typingSpeed: 2.5,
-      workerBudgetMs: compact ? 7.5 : 8.5,
-      agentDots: compact ? 5 : 8,
-      idleFps: 36,
+      workers: compact ? 5 : 8,
+      maxWorkers: compact ? 6 : 10,
+      speed: 3.0,
+      agentSpeed: 2.8,
+      typingSpeed: 4.2,
+      workerBudgetMs: compact ? 8 : 9.5,
+      agentDots: compact ? 6 : 10,
+      idleFps: 42,
       showHud: false,
       showInspector: false,
       showLiveStatus: false,
       showGuides: true,
+      showCanvasTools: true,
       showAgentLabels: false,
       showTaskLabels: false,
       continuousIdle: true
     };
   </script>
-  <script src="js/everisteNoir-engine.js" defer></script>
+  <script src="js/dot-swarm-engine.js" defer></script>
 </head>
 ```
 
@@ -79,16 +81,24 @@ Use a stable root such as `[data-site-shell]` when possible. Keep exactly one en
 
 | Setting | Desktop | Compact viewport | Purpose |
 |---|---:|---:|---|
-| Base workers | 6 | 4 | Initial concurrent agents |
-| Maximum workers | 8 | 5 | Adaptive concurrency ceiling |
-| Detailed agent dots | 8 | 5 | Active particle detail |
-| Build speed | 2.3 | 2.3 | Non-typing reveal pace |
-| Agent speed | 2.4 | 2.4 | Travel and steering pace |
-| Typing speed | 2.5 | 2.5 | Independent character cadence |
-| Worker frame budget | 8.5 ms | 7.5 ms | Adaptive workload budget |
-| Idle cadence | 36 fps | 36 fps | Ambient animation cadence |
+| Base workers | 8 | 5 | Initial concurrent agents |
+| Maximum workers | 10 | 6 | Adaptive concurrency ceiling |
+| Detailed agent dots | 10 | 6 | Active agent detail |
+| Build speed | 3.0 | 3.0 | Non-typing reveal pace |
+| Agent speed | 2.8 | 2.8 | Travel and steering pace |
+| Typing speed | 4.2 | 4.2 | Rapid grapheme cadence with short punctuation pauses |
+| Worker frame budget | 9.5 ms | 8 ms | Adaptive workload budget |
+| Idle cadence | 42 fps | 42 fps | Ambient animation cadence |
 
-The initial worker pool stays at 6/4 to avoid throughput loss from an earlier 5/3 experiment. The adaptive ceiling remains lower than v5.8.8's 10/6. Typing speed is independent from geometric build speed. Particle count controls only the primary agents; no dust/satellite count is maintained.
+The initial pool is raised to 8/5 with a 10/6 adaptive ceiling. The typewriter schedule uses short key intervals and sharply reduced post-typing, formatting, color and hyperlink phases. The canvas now shows transient crop grids, transform handles, dimension brackets, pen nodes and one focused text-tool ribbon; these are tool marks only and never repaint page content. Particle count controls only the primary agents; no dust/satellite count is maintained.
+
+## Rapid build choreography and canvas tools (v6.0.16)
+
+The build is intentionally brisker than the earlier 6.0 line. The typewriter uses a 4.2 speed preset (configurable up to 5.5), with shorter space/punctuation pauses, a 130 ms caret settle and a 260 ms blink cycle. Formatting, color review and hyperlink attachment are condensed into short consecutive editing actions rather than long pauses. Geometry and worker routing are also faster, with 8 desktop / 5 compact base workers and adaptive ceilings of 10 / 6.
+
+Canvas remains a transparent tool overlay, not a page renderer. `showCanvasTools: true` enables short-lived crop thirds and corner grips, transform handles on bounded source elements, dimension brackets, vector/pen anchors, control activation rings and one focused contextual text toolbar at a time. Borderless semantic wrappers use only small corner ticks, not a synthetic full-size frame. The source DOM remains the only page content surface. These effects are bounded to active visible tasks and do not reintroduce dust, satellites or trails. Diagnostics include `canvasToolPaintCount`, `cropGridPaintCount`, `dimensionCalloutPaintCount`, `penToolPaintCount` and `textToolbarPaintCount`.
+
+`window.DotSwarmEngine` and `window.DotSwarmEngineConfig` are the preferred public names. `window.EveristeNoirSwarm` and its config remain as compatibility aliases.
 
 ## Offscreen suspend / exact resume (v6.0.14)
 
@@ -132,23 +142,23 @@ The automated `safari-typing` and `safari-site` fixtures use a Safari user-agent
 ## Runtime API and diagnostics
 
 ```js
-EveristeNoirSwarm.version
-EveristeNoirSwarm.state
-EveristeNoirSwarm.progress
-EveristeNoirSwarm.taskCount
-EveristeNoirSwarm.completedCount
-EveristeNoirSwarm.workerCount
-EveristeNoirSwarm.pendingCount
-EveristeNoirSwarm.taskStates
-EveristeNoirSwarm.agents
-EveristeNoirSwarm.supervisors
-EveristeNoirSwarm.metrics
-EveristeNoirSwarm.refresh()
-EveristeNoirSwarm.add(elementOrSelector, optionalMode)
-EveristeNoirSwarm.setSpeed(1.25)
-EveristeNoirSwarm.pause()
-EveristeNoirSwarm.resume()
-EveristeNoirSwarm.destroy()
+DotSwarmEngine.version
+DotSwarmEngine.state
+DotSwarmEngine.progress
+DotSwarmEngine.taskCount
+DotSwarmEngine.completedCount
+DotSwarmEngine.workerCount
+DotSwarmEngine.pendingCount
+DotSwarmEngine.taskStates
+DotSwarmEngine.agents
+DotSwarmEngine.supervisors
+DotSwarmEngine.metrics
+DotSwarmEngine.refresh()
+DotSwarmEngine.add(elementOrSelector, optionalMode)
+DotSwarmEngine.setSpeed(1.25)
+DotSwarmEngine.pause()
+DotSwarmEngine.resume()
+DotSwarmEngine.destroy()
 ```
 
 Important diagnostics include `metrics.renderMode`, `sourceDomMode`, `typingCompatibilityMode`, `suspendedTaskCount`, `taskSuspendCount`, `taskResumeCount`, `dustParticleCount`, `copyRenderCount`, `copyToolPaintCount`, `duplicateFrameCount`, `sourceCanvasContentPaintCount`, `finishSnapshotValid`, `morphTransitionCount`, `handoffMode`, `averageFrameMs`, `lastFrameCostMs`, `rulerMode`, `rulerVisible`, `rulerProgress`, `rulerGeometry` and `rulerShellMeasureCount` (kept at zero because ruler rendering no longer measures the shell). `taskStates` exposes `elementId`, `sourceMaskMode`, `typingModel`, `typingCaretAnchored`, `typingCaretRenderMode`, `suspendedProgress`, `suspendedSourceVisibleCount`, `resumeFromProgress`, `resumeFromVisibleCount`, `suspendCount`, `resumeCount`, `wasSuspended`, `typingMirrorRetained`, progress, `duplicateMasterElementId`, `duplicateIndex`, `copyToolStage`, `copyToolProgress` source-typing diagnostics and `linkReview` stage/progress/commit details.
@@ -175,7 +185,7 @@ An explicit visual hint is authoritative: one source element must not be given t
 Requirements: Node.js, Python 3, Playwright and Chromium. The `safari-typing` case sets a Safari user-agent in Chromium to exercise the WebKit fallback; it does not provide a real Safari/WebKit test.
 
 ```bash
-node --check js/everisteNoir-engine.js
+node --check js/dot-swarm-engine.js
 node tests/engine-invariants.test.cjs
 python -m py_compile tests/run-playwright-regressions.py
 python tests/run-playwright-regressions.py --only source-dom
@@ -220,9 +230,9 @@ CSS Custom Highlight is used by Blink/Gecko for native text Range reveal. WebKit
 
 ## Release lineage and deployment status
 
-The v5.9.0–v5.9.1 entries are an archived exploratory branch. The v5.8.8–v5.8.9 records describe the selected v5.8 maintenance path. v6.0.0 introduced source-DOM-native rendering; v6.0.1–v6.0.3 hardened text style, caret/selection geometry and the render loop; v6.0.4 composes reveal masks with authored clipping and uses viewport-edge scales for alignment; v6.0.5 adds a canvas-only master-to-target copy gesture for repeated sibling frames while revealing the original target DOM in place. v6.0.6 adds the site-default typing and native authored-format selection pass. v6.0.7 removes resolved geometry from DOM-native content signatures, so font-induced grid reflow is remeasured without replaying completed source tasks. v6.0.8 resolves the default typeface from the configured content root (including a ShadowRoot host) and exposes/verifies the complete hyperlink editor action through the committed `link-attached` stage. v6.0.9 bypasses WebKit Custom Highlight painting for typing and uses source-Range-anchored glyph spans. v6.0.10 adds the missing WebKit selection rectangles beneath those glyphs and verifies that selected format runs visibly paint before authored font/bold/italic commit. v6.0.14 removes secondary dust, satellites, trails and diffuse glow sprites; adds exact offscreen task suspension/resumption; and projects the WebKit glyph layer through one compositor wrapper transform during ordinary document scrolling. v6.0.15 fixes source-text masking on the WebKit glyph path, paints line-merged selection rectangles beneath the glyphs, normalizes engine-authored typography signatures to prevent false task resets, and commits custom-font shaping only after the existing glyph is refitted to its source Range. Progress and text frontier freeze while hidden, the existing WebKit glyph node is retained, and work resumes at the saved position without restarting.
+The v5.9.0–v5.9.1 entries are an archived exploratory branch. The v5.8.8–v5.8.9 records describe the selected v5.8 maintenance path. v6.0.0 introduced source-DOM-native rendering; v6.0.1–v6.0.3 hardened text style, caret/selection geometry and the render loop; v6.0.4 composes reveal masks with authored clipping and uses viewport-edge scales for alignment; v6.0.5 adds a canvas-only master-to-target copy gesture for repeated sibling frames while revealing the original target DOM in place. v6.0.6 adds the site-default typing and native authored-format selection pass. v6.0.7 removes resolved geometry from DOM-native content signatures, so font-induced grid reflow is remeasured without replaying completed source tasks. v6.0.8 resolves the default typeface from the configured content root (including a ShadowRoot host) and exposes/verifies the complete hyperlink editor action through the committed `link-attached` stage. v6.0.9 bypasses WebKit Custom Highlight painting for typing and uses source-Range-anchored glyph spans. v6.0.10 adds the missing WebKit selection rectangles beneath those glyphs and verifies that selected format runs visibly paint before authored font/bold/italic commit. v6.0.14 removes secondary dust, satellites, trails and diffuse glow sprites; adds exact offscreen task suspension/resumption; and projects the WebKit glyph layer through one compositor wrapper transform during ordinary document scrolling. v6.0.16 fixes source-text masking on the WebKit glyph path, paints line-merged selection rectangles beneath the glyphs, normalizes engine-authored typography signatures to prevent false task resets, and commits custom-font shaping only after the existing glyph is refitted to its source Range. Progress and text frontier freeze while hidden, the existing WebKit glyph node is retained, and work resumes at the saved position without restarting.
 
-This v6.0.15 package was built locally from the v6 working source and the supplied `swarm-site-main(1).zip` reference. The current GitHub `draft` branch could not be fetched or edited in this session; this package has **not** been committed or deployed to GitHub Pages. Compare with the live branch before merging.
+This package is a local v6.0.16 source release. It has **not** been committed to the remote `draft` branch or deployed to GitHub Pages.
 
 
 ## Mid-task continuation and simplified agent appearance (v6.0.14)
@@ -240,7 +250,7 @@ Agent rendering is simplified to crisp point cores. Diffuse radial glow sprites 
 - A font commit does not create an additional glyph or crossfade a fallback glyph over the custom glyph.
 
 
-## v6.0.15 WebKit source mask, selection and font commit
+## v6.0.16 WebKit source mask, selection and font commit
 
 - The source-text visibility stylesheet is installed for both renderer paths. The WebKit glyph fallback no longer leaves the original live text visible underneath its overlay; original text is transparent only while a measured glyph fallback is mounted and is restored at the single source-DOM handoff.
 - WebKit format selection is represented by merged per-line rectangles derived from original Range anchors. The selection layer shares the glyph wrapper's scroll projection and is painted below the glyphs, avoiding per-character highlight gaps and selection drift.

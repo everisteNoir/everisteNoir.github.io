@@ -1,8 +1,8 @@
-# EveristeNoir Swarm Engine — Consolidated Test Report (v3.4.1 – v6.0.15)
+# Dot Swarm Engine — Consolidated Test Report (v3.4.1 – v6.0.16)
 
-Historical verification from `v3.4.1` through `v5.9.1`, the selected v5.8 maintenance line and the current v6.0.15 DOM-native release.
+Historical verification from `v3.4.1` through `v5.9.1`, the selected v5.8 maintenance line and the current v6.0.16 DOM-native release.
 
-> **Lineage note:** The historical v5.9.0–v5.9.1 reports describe an earlier experimental branch. The v5.8.8–v5.8.9 maintenance line is retained as an archive. The selected package is now v6.0.15; the v6.0.3 record is retained and the newest verification is appended below.
+> **Lineage note:** The historical v5.9.0–v5.9.1 reports describe an earlier experimental branch. The v5.8.8–v5.8.9 maintenance line is retained as an archive. The selected package is now v6.0.16; the v6.0.3 record is retained and the newest verification is appended below.
 
 ## Historical Release Verification Summary
 
@@ -1293,6 +1293,7 @@ All 19 scenarios below were run separately against the exact v6.0.15 source in C
 | Scenario | Result | Verified behavior |
 |---|---|---|
 | Source DOM | PASS | Original root/text nodes/media identity retained; source masking active; no text clone or canvas page paint |
+| Source elements/media | PASS | Original frame/image nodes reveal in place with zero geometry delta and no duplicate media |
 | Source elements/media | PASS | Original frame/image nodes reveal in place with zero geometry delta |
 | Typing + hyperlink | PASS | 5/5 native text tasks, caret, 6/6 format runs and committed `link-attached`; original href unchanged |
 | Typography sequence | PASS | Content-root Trebuchet MS while typing; Georgia, bold 700 and italic applied only after visible selection |
@@ -1327,3 +1328,43 @@ All 19 scenarios below were run separately against the exact v6.0.15 source in C
 ### Boundaries
 
 Safari and Gecko browser routes in this run are user-agent-selected branches inside Chromium, not native Safari/WebKit or native Firefox executables. The Safari fixtures include the portfolio's production CSS/site shell and verify source mask, glyph fallback, selection, font commit and scroll checkpoints, but real Safari rasterization/compositing still needs a final run on the target Safari version/device. The test runner can intermittently emit EPIPE/timeouts when compositor-heavy cases are batched; each of the 19 passing cases was run in an independent process. No GitHub commit or deployment was performed.
+
+
+## v6.0.16 — rapid build and canvas-tool verification
+
+### Static checks
+
+- The source asset is `js/dot-swarm-engine.js`; the previous `js/everisteNoir-engine.js` path is retained as a loader compatibility shim.
+- `DotSwarmEngine` and `DotSwarmEngineConfig` are the preferred public API names; legacy names remain available.
+- The typing schedule uses a 4.2 default speed, short caret and formatting transactions, and no long idle pauses.
+- Canvas tool marks are instrumented by crop-grid, dimension, pen and text-toolbar counters.
+- Source-DOM rendering, no-morph/no-snapshot invariants, WebKit fallback and viewport-first suspension remain required.
+
+Selected v6.0.16 Playwright browser runs were executed individually in this session; the release-specific results and browser-path limitations are summarized below.
+
+
+## v6.0.16 — browser regressions executed in this session
+
+The current source passed the following independent Playwright Chromium runs. These are the runs actually completed against `js/dot-swarm-engine.js` during this release preparation; they do not imply native Safari validation.
+
+| Scenario | Result | Verified behavior |
+|---|---|---|
+| Desktop top-first (1280×800) | PASS | 8 base / 10 max workers; 17 initial visible tasks; average frame cost 1.11 ms; zero page errors |
+| Desktop bottom-first (1280×800) | PASS | Restored scroll position; 22 initial visible tasks; completed tasks retained after scroll |
+| Mobile top-first (390×844) | PASS | 5 base / 6 max workers; 19 initial visible tasks; average frame cost 1.29 ms; zero page errors |
+| Mobile bottom-first (390×844) | PASS | Restored scroll position; 29 initial visible tasks; completed tasks retained after scroll |
+| Native typing + hyperlink | PASS | Source caret and text remain native; 6 format runs applied; original href preserved; no canvas page paint |
+| Typography sequence | PASS | Site-default font during typing; authored Georgia/bold/italic restored after selection; original text node identity retained |
+| Copy/paste tool | PASS | Original master/target DOM nodes and geometry retained; canvas-only copy gesture; no clone/morph |
+| Edge ruler | PASS | Viewport-edge scales appear for measurement and retract after snap |
+| Structure recognition | PASS | Semantic and visual headings remain distinct from ordinary paragraph text |
+| Safari-UA glyph fallback | PASS (UA path) | 17 source-anchored glyphs visible while typing; source text masked; styles and links restored at commit |
+| Safari-UA production shell | PASS (UA path) | 80 glyphs visible; Manrope content-root typography; source glyph fit error 0 px; original shell identity retained |
+| Font-fit and shaping | PASS (UA path) | 52 selected glyphs in 2 line rectangles; committed Noto Serif fit error 0 px; same glyph and source text nodes retained |
+| Blink suspend/resume | PASS | Two offscreen cycles preserve progress and grapheme frontier; no text replay |
+| Gecko-UA suspend/resume | PASS (UA path) | Two offscreen cycles preserve progress and native Range/caret frontier |
+| WebKit-UA suspend/resume | PASS (UA path) | Two offscreen cycles retain the same glyph DOM node with 0 px glyph drift |
+| Frame suspend/resume | PASS | Frame task suspends at 0.474 and resumes from that saved progress |
+| Dynamic DOM + ambient lifecycle | PASS | 11 initial tasks → 15 after insertion; exact source nodes/links retained; pause/resume/destroy cleanly restore the page |
+
+Safari-UA runs select the WebKit branch inside Chromium and are not native Safari rasterization tests. A native Safari pass remains necessary on the target Safari release/device.

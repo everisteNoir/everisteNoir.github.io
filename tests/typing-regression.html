@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>EveristeNoir v5.8.6 — inline typing regression</title>
+<title>EveristeNoir v5.8.7 — inline typing regression</title>
 <style>
   :root{color-scheme:dark;background:#11110f;color:#fff;font:16px/1.5 Arial,sans-serif}
   body{margin:0;padding:40px 5vw;background:#11110f}
@@ -13,10 +13,11 @@
   p{font:400 18px/1.6 Arial,sans-serif;max-width:700px;margin:12px 0}
   strong{font-weight:700} em{font-style:italic;color:#b6a58a}
   .small{max-width:300px;font-size:14px}
+  .micro-label{font-size:6px;letter-spacing:.02em}
   html.swarm-building{background:#11110f} html.swarm-building main{visibility:hidden!important}
 </style>
 <script>
-window.EveristeNoirSwarmConfig={root:'main',buildTextColor:'#FFFFFF',workers:4,maxWorkers:8,speed:1.58,agentSpeed:1.72,typingSpeed:2.35,agentCursors:8,typingInitialFontSize:18,typingFontGrowMs:520,typingFitPadding:6,showHud:true,showGuides:true,glowIntensity:.18};
+window.EveristeNoirSwarmConfig={root:'main',buildTextColor:'#FFFFFF',workers:10,maxWorkers:18,speed:1.75,agentSpeed:1.88,typingSpeed:2.5,agentDots:12,agentCursors:12,typingFitPadding:6,showHud:true,showGuides:true,glowIntensity:.18};
 </script>
 <script src="../js/everisteNoir-engine.js" defer></script>
 </head>
@@ -26,7 +27,7 @@ window.EveristeNoirSwarmConfig={root:'main',buildTextColor:'#FFFFFF',workers:4,m
 <h1>A quiet pursuit<br>of <em>structure.</em></h1>
 <div class="structure-title" data-layer="structure-test-heading">Structure</div>
 <p data-layer="normal-prose">This long paragraph is intentionally verbose enough to show the Word-like typing cadence. The text should be drawn character by character from left to right, with the caret attached to the live insertion boundary.</p>
-<p class="small" data-swarm-typo="true">Short label. A tiny text box can hesitate, mistype a letter, delete it, and correct itself.</p>
+<p class="small" data-swarm-typo="true">Short label. A tiny text box can hesitate, mistype a letter, delete it, and correct itself. <span class="micro-label">Six pixel source text.</span></p>
 <p><strong>Bold formatting</strong> and <em>italic formatting</em> should be typed first as upright white text, selected afterward, and formatted in a separate pass. Read the <a href="https://example.com/number-theory">number theory notes</a> for a link-conversion action.</p>
 </section>
 </main>

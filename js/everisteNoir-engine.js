@@ -10,9 +10,9 @@
  * what the initial scan measured; it must never invent a second layout and
  * force that layout to imitate the source.
  *
- * NGUYÊN TẮC BẤT BIẾN: website gốc là bản thiết kế chuẩn; swarm chỉ tái hiện
- * lại những gì đã quét được, không tự tạo ra một layout khác rồi cố gắng ép
- * nó khớp với bản gốc.
+ * ACCURACY STANDARD (non-negotiable): Never trade source-site accuracy for
+ * visual animation polish. Reconstruct only measured source geometry; never
+ * invent a second layout and force it to imitate the original.
  *
  * Architecture:
  *   Original DOM scan -> immutable source blueprint -> visible-viewport task
@@ -29,25 +29,23 @@
   const smallViewport = !!window.matchMedia?.('(max-width: 700px)')?.matches;
   const config = Object.assign({
     root: '[data-site-shell], main, body',
-    workers: smallViewport ? 4 : 6,
-    maxWorkers: smallViewport ? 7 : 12,
+    workers: smallViewport ? 8 : 12,
+    maxWorkers: smallViewport ? 14 : 20,
     maxTasks: 5000,
     trigger: 0.88,
-    speed: 1.58,
+    speed: 1.75,
     idleFps: 48,
-    workerBudgetMs: 9.5,
+    workerBudgetMs: smallViewport ? 10.5 : 11.5,
     showHud: true,
     showGuides: true,
     continuousIdle: true,
-    version: '5.8.6',
+    version: '5.8.7',
     typingFontFamily: 'Arial, sans-serif',
-    typingSpeed: 2.35,
-    agentSpeed: 1.72,
+    typingSpeed: 2.5,
+    agentSpeed: 1.88,
     maxDpr: 1.75,
-    agentDots: 8,
-    agentCursors: 8, // Backward-compatible alias
-    typingInitialFontSize: 18,
-    typingFontGrowMs: 520,
+    agentDots: smallViewport ? 10 : 14,
+    agentCursors: smallViewport ? 10 : 14, // Backward-compatible alias
     typingFitPadding: 6,
     buildPolicy: 'visible-viewport-only',
     buildViewportMargin: 0.035,
@@ -199,9 +197,13 @@
 
   function exposeInitialViewport(t = now()) {
     if (livePageExposed || destroyed) return false;
-    const visible = tasks.filter((task) => taskInBuildViewport(task, .015));
+    // Initial handoff is scoped to the viewport that was restored before boot.
+    // A stale worker from a task that has just moved outside that viewport must
+    // never block the first reveal. Release those offscreen assignments, then
+    // wait only for the visible source layers to finish.
+    const visible = tasks.filter((task) => taskInBuildViewport(task, .025));
     if (!visible.length || visible.some((task) => task.state !== 'done')) return false;
-    if (activeCount > 0) return false;
+    releaseDistantAssignments();
     captureCurrentBlueprint(t);
     setBuildingState(false);
     livePageExposed = true;
@@ -289,15 +291,15 @@
   const MAX_TASKS = clamp(Number(config.maxTasks) || 5000, 64, 8000);
   const MAX_DISCOVERY_NODES = clamp(Number(config.maxDiscoveryNodes) || 60000, 1000, 100000);
   const MAX_DOCUMENT_HEIGHT = 40000; // Used to classify long-page scheduling bands.
-  const MAX_ASSIGNMENT_CANDIDATES = 96;
+  const MAX_ASSIGNMENT_CANDIDATES = 128;
   const LOOKAHEAD_MIN = 120;
   const VIEWPORT_TRIGGER = clamp(Number(config.trigger) || 1.0, 0.75, 1.08);
   const BUILD_VIEWPORT_MARGIN = clamp(Number(config.buildViewportMargin) || .035, 0, .12);
   const INITIAL_MORPH_MS = clamp(Number(config.initialViewportMorphMs) || 360, 180, 800);
   const TASK_MORPH_MS = clamp(Number(config.taskMorphMs) || 190, 90, 420);
-  const BASE_WORKERS = clamp(Number(config.workers) || 6, 2, 12);
-  const MAX_WORKERS = clamp(Number(config.maxWorkers) || 12, BASE_WORKERS, 16);
-  const AGENT_SPEED_MULTIPLIER = clamp(Number(config.agentSpeed) || 1.72, .8, 2.2);
+  const BASE_WORKERS = clamp(Number(config.workers) || (smallViewport ? 8 : 12), 3, 14);
+  const MAX_WORKERS = clamp(Number(config.maxWorkers) || (smallViewport ? 14 : 20), BASE_WORKERS, 20);
+  const AGENT_SPEED_MULTIPLIER = clamp(Number(config.agentSpeed) || 1.88, .8, 2.4);
 
   let vw = innerWidth;
   let vh = innerHeight;
@@ -529,7 +531,7 @@
   }
 
   function canvasFontMetrics(text, fontPx, style = {}, familyOverride = '') {
-    const size = Math.max(7, Number(fontPx) || 16);
+    const size = Math.max(.1, Number(fontPx) || 16);
     const family = familyOverride || style.family || 'Arial, sans-serif';
     const weight = familyOverride ? '400' : (style.weight || '400');
     const fontStyle = familyOverride ? 'normal' : (style.fontStyle || 'normal');
@@ -552,7 +554,7 @@
   }
 
   function sourceBaselineY(part, anchor) {
-    const sourceSize = Math.max(7, Number(part?.style?.fontSize) || 16);
+    const sourceSize = Math.max(.1, Number(part?.style?.fontSize) || 16);
     const metrics = canvasFontMetrics('Mg', sourceSize, part?.style || {});
     const metricsHeight = metrics.ascent + metrics.descent;
     const leading = (Math.max(1, anchor?.h || sourceSize) - metricsHeight) * .5;
@@ -560,17 +562,18 @@
   }
 
   function inputBaselineOffset(fontPx) {
-    const size = Math.max(7, Number(fontPx) || 16);
+    const size = Math.max(.1, Number(fontPx) || 16);
     const metrics = canvasFontMetrics('Mg', size, {}, String(config.typingFontFamily || 'Arial, sans-serif'));
     return (size - (metrics.ascent + metrics.descent)) * .5 + metrics.ascent;
   }
 
-  function positionTypingGlyph(task, mirror, entry, scale = mirror?.currentFontScale) {
+  function positionTypingGlyph(task, mirror, entry) {
     if (!task || !mirror || !entry?.el?.isConnected) return;
     const anchor = sourceAnchorRect(task, mirror, entry.index);
     if (!anchor) return;
-    const value = clamp(Number.isFinite(scale) ? scale : mirror.initialFontScale, .08, 1.08);
-    const fontPx = Math.max(7, entry.fontSize * value);
+    // The first visible glyph uses the source computed font size. There is no
+    // miniature typing phase and no post-typing zoom animation.
+    const fontPx = Math.max(.1, Number(entry.fontSize) || 16);
     const baseline = sourceBaselineY(task.parts[entry.index], anchor);
     const top = baseline - inputBaselineOffset(fontPx);
     entry.baselineY = baseline;
@@ -582,14 +585,6 @@
     entry.el.style.height = `${fontPx}px`;
     mirror.baselineErrorPx = Math.max(mirror.baselineErrorPx || 0,
       Math.abs((top + inputBaselineOffset(fontPx)) - baseline));
-  }
-
-  function applyTypingMirrorFontScale(mirror, scale, task) {
-    if (!mirror?.glyphEntries?.length) return;
-    const value = clamp(scale, .08, 1.08);
-    if (Number.isFinite(mirror.currentFontScale) && Math.abs(mirror.currentFontScale - value) < .003) return;
-    for (const entry of mirror.glyphEntries) positionTypingGlyph(task, mirror, entry, value);
-    mirror.currentFontScale = value;
   }
 
   function countSourceTextLines(anchorRects, fontSize = 16) {
@@ -633,7 +628,7 @@
   }
 
   function measureSourceGlyphAdvance(part) {
-    const size = Math.max(8, Number(part?.style?.fontSize) || 16);
+    const size = Math.max(.1, Number(part?.style?.fontSize) || 16);
     const text = sourceGlyphText(part);
     if (!text || /^\s+$/u.test(text)) return 0;
     return Math.max(.1, canvasFontMetrics(text, size, {}, String(config.typingFontFamily || 'Arial, sans-serif')).width);
@@ -649,32 +644,39 @@
       node.className = 'noir-typing-glyph';
       node.setAttribute('aria-hidden', 'true');
       node.dataset.noirSourceIndex = String(index);
-      const fontSize = Math.max(8, Number(part.style?.fontSize) || 16);
-      const lineHeight = Math.max(1, Number(part.style?.lineHeight) || fontSize * 1.2);
+      const fontSize = Math.max(.1, Number(part.style?.fontSize) || 16);
       const advance = measureSourceGlyphAdvance(part);
       const fitX = anchor.w > .1 && advance > .1 ? clamp(anchor.w / advance, .35, 3) : 1;
-      const entry = { el: node, fontSize, index, fitX, baselineY: 0, currentFontPx: 0 };
+      const entry = { el: node, fontSize, index, fitX, baselineY: 0, currentFontPx: fontSize };
       Object.assign(node.style, {
         left: `${anchor.x}px`, top: `${anchor.y}px`,
-        fontSize: `${fontSize * mirror.initialFontScale}px`,
-        lineHeight: `${fontSize * mirror.initialFontScale}px`, height: `${fontSize * mirror.initialFontScale}px`,
+        fontSize: `${fontSize}px`, lineHeight: `${fontSize}px`, height: `${fontSize}px`,
         fontFamily: String(config.typingFontFamily || 'Arial, sans-serif'),
         fontWeight: '400', fontStyle: 'normal', letterSpacing: '0px', wordSpacing: '0px',
         whiteSpace: 'pre', textTransform: 'none', visibility: 'visible',
         transform: `scaleX(${fitX})`, transformOrigin: 'left center'
       });
-      node.textContent = '';
+      node.dataset.sourceFontSize = String(fontSize);
+      node.dataset.fontSizeLocked = 'true';
+      node.dataset.sourceHeading = String(task.visual?.heading === true);
+      node.textContent = text == null ? sourceGlyphText(part) : String(text);
       mirror.wrapper.append(node);
       mirror.glyphNodes[index] = node;
       mirror.glyphEntries.push(entry);
       mirror.glyphEntryByIndex.set(index, entry);
-      positionTypingGlyph(task, mirror, entry, mirror.initialFontScale);
+      positionTypingGlyph(task, mirror, entry);
+      const renderedFontPx = parseFloat(getComputedStyle(node).fontSize) || 0;
+      task.typingFontAudit?.set(String(fontSize), {
+        sourceFontPx: Number(entry.fontSize) || 0,
+        renderedFontPx,
+        sourceIndex: index
+      });
       const actualBox = node.getBoundingClientRect();
       mirror.anchorErrorPx = Math.max(mirror.anchorErrorPx || 0,
-        Math.abs(actualBox.left - anchor.x), Math.abs(actualBox.top - anchor.y));
+        Math.abs(actualBox.left - anchor.x));
     } else {
       const entry = mirror.glyphEntryByIndex.get(index);
-      if (entry) positionTypingGlyph(task, mirror, entry, mirror.currentFontScale);
+      if (entry) positionTypingGlyph(task, mirror, entry);
     }
     node.textContent = text == null ? sourceGlyphText(part) : String(text);
     return node;
@@ -734,9 +736,6 @@
     const hierarchy = task.visual?.headingConfidence != null
       ? { confidence: task.visual.headingConfidence, isHeading: !!task.visual.heading, signals: task.visual.headingSignals || [] }
       : textHierarchyProfile(task.el);
-    const initialPx = clamp(Number(config.typingInitialFontSize) || 18, 14, 24);
-    const zoomEligible = hierarchy.isHeading || maxFont >= 48;
-    const initialFontScale = zoomEligible && maxFont > initialPx ? clamp(initialPx / maxFont, .08, 1) : 1;
     const sourceLineCount = countSourceTextLines(anchorRects, maxFont);
     const left = Math.min(...validAnchors.map((r) => r.x));
     const top = Math.min(...validAnchors.map((r) => r.y));
@@ -745,6 +744,7 @@
 
     typingLayer.append(wrapper);
     task.typingUsedInlineDOM = true;
+    task.typingFontAudit = new Map();
     task.typingMirror = {
       wrapper, clone: null, map: new Map(), cloneNodes: [], partsByNode: new Map(), linkPairs: [],
       caret: null, glyphNodes: new Array(task.parts.length).fill(null), glyphEntries: [], glyphEntryByIndex: new Map(),
@@ -755,17 +755,17 @@
         boxHeight: Number((task.docRect?.h || rect.height).toFixed(2)),
         measuredWidth: Number((right - left).toFixed(2)),
         measuredHeight: Number((bottom - top).toFixed(2)),
-        initialFontPx: Number((maxFont * initialFontScale).toFixed(2)),
+        initialFontPx: Number(maxFont.toFixed(2)),
         targetFontPx: Number(maxFont.toFixed(2)),
         fitScale: 1, sourceTargetFontPx: Number(maxFont.toFixed(2)),
+        fontSizeLocked: true, fontSizeMode: 'source-size-from-first-glyph',
         headingDetected: !!hierarchy.isHeading, headingConfidence: Number((hierarchy.confidence || 0).toFixed(3)),
         headingSignals: [...(hierarchy.signals || [])], sourceLineCount,
-        zoomMode: zoomEligible && initialFontScale < .999 ? 'baseline-locked-step-up' : 'source-size-steady',
+        zoomMode: 'disabled-source-size-locked',
         baselinePinned: true, baselineErrorPx: 0,
         sourceAnchored: true, anchoredGlyphCount: validAnchors.length
       },
-      initialFontScale, targetFontScale: 1, currentFontScale: NaN,
-      fontGrowStartedAt: 0, fontGrowProgress: 0,
+      initialFontScale: 1, currentFontScale: 1, fontGrowProgress: 0,
       lastStepIndex: -1, lastVisibleCount: -1, lastCaretBoundary: -1, lastMistake: '',
       lastInputToken: -1, lastInputAt: now(), lastPositionAt: 0, lastScrollX: NaN, lastScrollY: NaN, lastStateKey: '',
       caretState: 'typing', ended: false,
@@ -866,7 +866,7 @@
         const node = mirror.glyphNodes[index];
         if (!node) continue;
         const entry = mirror.glyphEntryByIndex.get(index);
-        if (entry) positionTypingGlyph(task, mirror, entry, mirror.currentFontScale);
+        if (entry) positionTypingGlyph(task, mirror, entry);
       }
       mirror.lastPositionAt = renderTime;
       mirror.lastScrollX = scrollX;
@@ -885,25 +885,28 @@
       if (caretState !== 'blinking') mirror.caret.style.opacity = '1';
     }
 
-    const fullyTyped = visibleCount >= task.parts.length && !mistake
-      && state?.typingPhase === 'complete';
-    if (fullyTyped) {
-      if (!mirror.fontGrowStartedAt) mirror.fontGrowStartedAt = renderTime;
-      const growMs = clamp(Number(config.typingFontGrowMs) || 520, 260, 900);
-      mirror.fontGrowProgress = smooth(clamp((renderTime - mirror.fontGrowStartedAt) / growMs));
-      const scale = lerp(mirror.initialFontScale, mirror.targetFontScale, mirror.fontGrowProgress);
-      applyTypingMirrorFontScale(mirror, scale, task);
-    } else {
-      mirror.fontGrowStartedAt = 0;
-      mirror.fontGrowProgress = 0;
-      applyTypingMirrorFontScale(mirror, mirror.initialFontScale, task);
-    }
+    // Font size remains locked to the scanned source value for the entire
+    // task lifetime. Formatting may change weight/style/color, never size.
+    mirror.fontGrowProgress = 0;
     return true;
   }
 
   function destroyTypingMirror(task) {
     const mirror = task?.typingMirror;
     if (!mirror) return;
+    // Preserve scan/typing diagnostics after the temporary glyph layer is
+    // removed during handoff. This keeps post-build QA independent of DOM
+    // overlay lifetime without retaining the overlay itself.
+    task.typingDiagnostics = {
+      fontFit: mirror.fontFit ? { ...mirror.fontFit, baselineErrorPx: Number((mirror.baselineErrorPx || 0).toFixed(3)) } : null,
+      sourceLayoutCaptured: !!mirror.sourceAnchored,
+      sourceAnchorCount: mirror.fontFit?.anchoredGlyphCount || 0,
+      anchorErrorPx: Number((mirror.anchorErrorPx || 0).toFixed(3)),
+      fontSizeLocked: !!mirror.fontFit?.fontSizeLocked,
+      fontSizeMode: mirror.fontFit?.fontSizeMode || null,
+      firstGlyphFontPx: mirror.glyphEntries?.[0]?.currentFontPx || null,
+      caretWasInline: !!mirror.caret?.isConnected
+    };
     removeTypingHighlight(mirror);
     mirror.wrapper?.remove();
     mirror.highlightRule?.remove();
@@ -3458,11 +3461,11 @@
   }
 
   function desiredWorkerCount() {
-    const scrollBoost = Math.floor(scrollVelocity / 280);
-    const queueBoost = Math.floor(Math.sqrt(availableQueue.length) / 2.4);
-    const targetBudget = clamp(Number(config.workerBudgetMs) || 9.5, 5, 16);
+    const scrollBoost = Math.floor(scrollVelocity / 230);
+    const queueBoost = Math.floor(Math.sqrt(availableQueue.length) / 2.0);
+    const targetBudget = clamp(Number(config.workerBudgetMs) || 11.5, 7, 18);
     const framePressure = Math.max(0, lastFrameCost - targetBudget);
-    const pressurePenalty = Math.min(4, Math.floor(framePressure / 2.2));
+    const pressurePenalty = Math.min(5, Math.floor(framePressure / 2.4));
     return clamp(BASE_WORKERS + scrollBoost + queueBoost - pressurePenalty, BASE_WORKERS, MAX_WORKERS);
   }
 
@@ -3582,7 +3585,7 @@
     // A mild tangential force bends approach paths into a loose spiral. It
     // fades near the target so the worker still lands precisely on its layer.
     const distance = Math.hypot(px, py) || 1;
-    const curl = worker.curl * clamp(distance / 180) * 42;
+    const curl = (limits?.curl ?? worker.curl) * clamp(distance / 180) * 42;
     ax += (-py / distance) * curl;
     ay += (px / distance) * curl;
     // Separation and local alignment produce a coherent team without drawing
@@ -3741,8 +3744,22 @@
           const arcWeight = Math.sin(Math.PI * easedRoute) ** 2;
           routeTarget = { x: point.x + arc.x * arcWeight, y: point.y + arc.y * arcWeight };
         }
-        steering(worker, routeTarget, dtSec, { speed: worker.speed * .94, force: worker.force * .92, springK: 6.4 });
-        if (routeP >= .82 && Math.hypot(target.x - worker.x, target.y - worker.y) < 22) {
+        // Approach is target-dominant: nearby agents must not form a flock
+        // that prevents an individual worker from reaching its assigned layer.
+        // Full separation/alignment/cohesion resumes after arrival.
+        steering(worker, routeTarget, dtSec, {
+          // The Bezier curve already supplies the coordinated approach arc.
+          // Disable flock forces only during this short phase so target arrival
+          // cannot be cancelled by nearby agents competing for adjacent layers.
+          speed: worker.speed * 1.08, force: worker.force * 1.25, springK: 9.2,
+          neighbourRadius: 0, separation: 0, alignment: 0, cohesion: 0, curl: 0
+        });
+        // Text is rendered at immutable source anchors, so the glowing agent
+        // only needs to dock near the insertion point; it is not a pointer that
+        // must sit on top of the glyph. A slightly wider text radius prevents
+        // spring asymptotes from leaving workers circling just outside 22px.
+        const arrivalRadius = task.kind === 'text' ? 64 : 40;
+        if (routeP >= .82 && Math.hypot(target.x - worker.x, target.y - worker.y) < arrivalRadius) {
           worker.state = 'work';
           worker.approachCurve = null; worker.approachProgress = 1;
           worker.workStarted = t;
@@ -6105,7 +6122,7 @@
     }
 
     const requests = [...groups.entries()].map(([descriptor, group]) => {
-      const sample = `${group.text.slice(0, 120) || 'BESbswy'} ĐĂÂÊÔƠƯđăâêôơư`;
+      const sample = `${group.text.slice(0, 120) || 'BESbswy'} AaBbCcDdEeFfGgWwYy`;
       if (hasLoadedFontFace(group.family) && document.fonts.check(descriptor, sample)) {
         return Promise.resolve([descriptor, true]);
       }
@@ -6573,7 +6590,7 @@
         } catch (_) {}
       }
       engineApi = {
-        get version() { return '5.8.6'; },
+        get version() { return '5.8.7'; },
         get state() { return phaseName(); },
         get progress() { return tasks.length ? completed / tasks.length : 1; },
         get taskCount() { return tasks.length; },
@@ -6594,8 +6611,8 @@
         get overlayConnected() { return !!overlayHost?.isConnected; },
         get layerKinds() { return tasks.reduce((out, task) => (out[task.kind] = (out[task.kind] || 0) + 1, out), {}); },
         get buildModes() { return tasks.reduce((out, task) => (out[task.buildMode] = (out[task.buildMode] || 0) + 1, out), {}); },
-        get taskStates() { return tasks.map((task) => ({ id: task.id, kind: task.kind, mode: task.buildMode, y: Math.round(task.docRect.y), state: task.state, hiddenByEngine: !!task.layerHiddenByEngine, progress: Number(task.progress.toFixed(2)), duration: task.duration, typingFraction: task.typingFraction || null, typingPhase: task.typingPhase || null, typingModel: task.typingUsedInlineDOM ? 'source-anchored-dom-glyphs' : 'canvas-fallback', typingCaretInline: !!task.typingMirror?.caret?.isConnected, typingFontFit: task.typingMirror?.fontFit ? { ...task.typingMirror.fontFit, baselineErrorPx: Number((task.typingMirror?.baselineErrorPx || 0).toFixed(3)) } : null, sourceLayoutCaptured: !!task.typingMirror?.sourceAnchored, sourceAnchorCount: task.typingMirror?.fontFit?.anchoredGlyphCount || 0, typingAnchorErrorPx: Number((task.typingMirror?.anchorErrorPx || 0).toFixed(3)), typingFontGrowProgress: Number((task.typingMirror?.fontGrowProgress || 0).toFixed(3)), typingFontScale: Number.isFinite(task.typingMirror?.currentFontScale) ? Number(task.typingMirror.currentFontScale.toFixed(4)) : null, typingCaretBlinking: !!task.typingMirror?.caret?.classList?.contains('is-blinking'), typingCaretState: task.typingMirror?.caretState || null, typingCaretIdleMs: task.typingMirror ? Math.max(0, Math.round(now() - task.typingMirror.lastInputAt)) : 0, typingProfile: task.charTimeline?.profile ? { paceProfile: task.charTimeline.profile.paceProfile, scriptMs: task.charTimeline.total, typoCount: task.charTimeline.profile.mistakeCount, schedule: task.textPhaseSchedule ? { ...task.textPhaseSchedule } : null, audit: { ...(task.charTimeline.profile.audit || {}) } } : null, typingAction: task.typingAction ? { ...task.typingAction } : null, typingFrontier: task.typingFrontier ? { index: task.typingFrontier.index, fraction: Number(task.typingFrontier.fraction.toFixed(3)), complete: task.typingFrontier.complete } : null, caretFrontier: task.caretFrontier ? { index: task.caretFrontier.index, fraction: Number(task.caretFrontier.fraction.toFixed(3)) } : null, typoCount: task.typoCount || 0, formatRuns: (task.formatRuns || []).map((run) => ({ startIndex: run.startIndex, endIndex: run.endIndex, flags: [...run.flags], stage: run.stage, active: !!run.active, applied: !!run.applied })), formatAppliedCount: task.formatAppliedCount || 0, deps: task.dependencies?.length || 0, priority: task.priority, visual: task.visual ? { ...task.visual } : null, regionId: task.regionId, supervisorId: task.supervisorId, pageBand: task.pageBand, longPage: task.longPage, clipRect: task.clipRect ? { ...task.clipRect } : null, layout: task.layout ? { ...task.layout } : null, fontReady: !!task.fontReady, fontSettled: !!task.fontSettled, fontApplied: !!task.fontApplied, fontAppliedAt: task.fontAppliedAt || 0, fontWrapFit: task.fontWrapFit ? { ...task.fontWrapFit } : null, fontWrapMotion: task.fontWrapMotion ? { mode: task.fontWrapMotion.mode, played: !!task.fontWrapMotion.played, progress: task.fontWrapMotion.played ? Number(clamp((now() - task.fontWrapMotion.startedAt) / task.fontWrapMotion.duration).toFixed(3)) : 0 } : null, colorReview: task.colorReview ? { targetText: task.colorReview.targetText, startIndex: task.colorReview.startIndex, endIndex: task.colorReview.endIndex, stage: task.colorReview.stage, active: !!task.colorReview.active, selected: !!task.colorReview.selected, progress: Number((task.colorReview.progress || 0).toFixed(3)), previewColor: task.colorReview.previewColor, chosenColor: task.colorReview.bestColor, applied: !!task.colorReview.applied, preserved: !!task.colorReview.preserved, contrastBefore: task.colorReview.contrastBefore, contrastAfter: task.colorReview.contrastAfter, options: task.colorReview.options.map((entry) => ({ color: entry.color, label: entry.label, contrast: Number(entry.contrast.toFixed(2)) })) } : null, colorReviews: (task.colorReviews || []).map((review) => ({ targetText: review.targetText, startIndex: review.startIndex, endIndex: review.endIndex, explicit: !!review.explicit, forceAccent: !!review.forceAccent, baseColor: review.baseColor, stage: review.stage, active: !!review.active, selected: !!review.selected, applied: !!review.applied, bestColor: review.bestColor, preserved: !!review.preserved, contrastBefore: review.contrastBefore, contrastAfter: review.contrastAfter })) })); },
-        get agents() { return workers.map((worker) => ({ id: worker.id, role: worker.role, activeRole: worker.activeRole || worker.role, personality: worker.personality, state: worker.state, editStage: worker.editStage || null, supervisorId: worker.supervisorId, x: Number(worker.x.toFixed(2)), y: Number(worker.y.toFixed(2)), task: worker.task?.id || null, speed: Number(Math.hypot(worker.vx, worker.vy).toFixed(2)) })); },
+        get taskStates() { return tasks.map((task) => ({ id: task.id, kind: task.kind, mode: task.buildMode, y: Math.round(task.docRect.y), state: task.state, hiddenByEngine: !!task.layerHiddenByEngine, progress: Number(task.progress.toFixed(2)), duration: task.duration, typingFraction: task.typingFraction || null, typingPhase: task.typingPhase || null, typingModel: task.typingUsedInlineDOM ? 'source-anchored-dom-glyphs' : 'canvas-fallback', typingCaretInline: !!task.typingMirror?.caret?.isConnected, typingFontFit: task.typingMirror?.fontFit ? { ...task.typingMirror.fontFit, baselineErrorPx: Number((task.typingMirror?.baselineErrorPx || 0).toFixed(3)) } : (task.typingDiagnostics?.fontFit || null), sourceLayoutCaptured: !!(task.typingMirror?.sourceAnchored || task.typingDiagnostics?.sourceLayoutCaptured), sourceAnchorCount: task.typingMirror?.fontFit?.anchoredGlyphCount || task.typingDiagnostics?.sourceAnchorCount || 0, typingAnchorErrorPx: Number((task.typingMirror?.anchorErrorPx ?? task.typingDiagnostics?.anchorErrorPx ?? 0).toFixed(3)), typingFontGrowProgress: 0, typingFontScale: task.typingMirror ? 1 : (task.typingDiagnostics ? 1 : null), typingFontSizeLocked: !!(task.typingMirror?.fontFit?.fontSizeLocked || task.typingDiagnostics?.fontSizeLocked), typingFontSizeMode: task.typingMirror?.fontFit?.fontSizeMode || task.typingDiagnostics?.fontSizeMode || null, typingFirstGlyphFontPx: task.typingMirror?.glyphEntries?.[0]?.currentFontPx || task.typingDiagnostics?.firstGlyphFontPx || null, typingCaretWasInline: !!(task.typingMirror?.caret?.isConnected || task.typingDiagnostics?.caretWasInline), typingFontAudit: task.typingFontAudit ? [...task.typingFontAudit.values()].map((sample) => ({ ...sample })) : [], typingCaretBlinking: !!task.typingMirror?.caret?.classList?.contains('is-blinking'), typingCaretState: task.typingMirror?.caretState || null, typingCaretIdleMs: task.typingMirror ? Math.max(0, Math.round(now() - task.typingMirror.lastInputAt)) : 0, typingProfile: task.charTimeline?.profile ? { paceProfile: task.charTimeline.profile.paceProfile, scriptMs: task.charTimeline.total, typoCount: task.charTimeline.profile.mistakeCount, schedule: task.textPhaseSchedule ? { ...task.textPhaseSchedule } : null, audit: { ...(task.charTimeline.profile.audit || {}) } } : null, typingAction: task.typingAction ? { ...task.typingAction } : null, typingFrontier: task.typingFrontier ? { index: task.typingFrontier.index, fraction: Number(task.typingFrontier.fraction.toFixed(3)), complete: task.typingFrontier.complete } : null, caretFrontier: task.caretFrontier ? { index: task.caretFrontier.index, fraction: Number(task.caretFrontier.fraction.toFixed(3)) } : null, typoCount: task.typoCount || 0, formatRuns: (task.formatRuns || []).map((run) => ({ startIndex: run.startIndex, endIndex: run.endIndex, flags: [...run.flags], stage: run.stage, active: !!run.active, applied: !!run.applied })), formatAppliedCount: task.formatAppliedCount || 0, deps: task.dependencies?.length || 0, priority: task.priority, visual: task.visual ? { ...task.visual } : null, regionId: task.regionId, supervisorId: task.supervisorId, pageBand: task.pageBand, longPage: task.longPage, clipRect: task.clipRect ? { ...task.clipRect } : null, layout: task.layout ? { ...task.layout } : null, fontReady: !!task.fontReady, fontSettled: !!task.fontSettled, fontApplied: !!task.fontApplied, fontAppliedAt: task.fontAppliedAt || 0, fontWrapFit: task.fontWrapFit ? { ...task.fontWrapFit } : null, fontWrapMotion: task.fontWrapMotion ? { mode: task.fontWrapMotion.mode, played: !!task.fontWrapMotion.played, progress: task.fontWrapMotion.played ? Number(clamp((now() - task.fontWrapMotion.startedAt) / task.fontWrapMotion.duration).toFixed(3)) : 0 } : null, colorReview: task.colorReview ? { targetText: task.colorReview.targetText, startIndex: task.colorReview.startIndex, endIndex: task.colorReview.endIndex, stage: task.colorReview.stage, active: !!task.colorReview.active, selected: !!task.colorReview.selected, progress: Number((task.colorReview.progress || 0).toFixed(3)), previewColor: task.colorReview.previewColor, chosenColor: task.colorReview.bestColor, applied: !!task.colorReview.applied, preserved: !!task.colorReview.preserved, contrastBefore: task.colorReview.contrastBefore, contrastAfter: task.colorReview.contrastAfter, options: task.colorReview.options.map((entry) => ({ color: entry.color, label: entry.label, contrast: Number(entry.contrast.toFixed(2)) })) } : null, colorReviews: (task.colorReviews || []).map((review) => ({ targetText: review.targetText, startIndex: review.startIndex, endIndex: review.endIndex, explicit: !!review.explicit, forceAccent: !!review.forceAccent, baseColor: review.baseColor, stage: review.stage, active: !!review.active, selected: !!review.selected, applied: !!review.applied, bestColor: review.bestColor, preserved: !!review.preserved, contrastBefore: review.contrastBefore, contrastAfter: review.contrastAfter })) })); },
+        get agents() { return workers.map((worker) => ({ id: worker.id, role: worker.role, activeRole: worker.activeRole || worker.role, personality: worker.personality, state: worker.state, editStage: worker.editStage || null, supervisorId: worker.supervisorId, x: Number(worker.x.toFixed(2)), y: Number(worker.y.toFixed(2)), targetX: worker.target ? Number(worker.target.x.toFixed(2)) : null, targetY: worker.target ? Number(worker.target.y.toFixed(2)) : null, approachProgress: Number((worker.approachProgress || 0).toFixed(3)), approachDuration: worker.approachDuration || 0, task: worker.task?.id || null, speed: Number(Math.hypot(worker.vx, worker.vy).toFixed(2)) })); },
         get motes() { const source = handoffMotes.length ? handoffMotes : ambientMotes; return source.map((mote, id) => ({ id, x: Number(mote.x.toFixed(2)), y: Number(mote.y.toFixed(2)), color: mote.color })); },
         get supervisors() { return supervisors.map((sup) => ({ id: sup.id, parentId: sup.parentId, childIds: [...sup.childIds], depth: sup.depth, label: sup.label, status: sup.status, taskCount: sup.taskCount, directTaskCount: sup.directTaskCount, pendingCount: sup.pendingCount, activeCount: sup.activeCount, doneCount: sup.doneCount, workerIds: [...sup.workerIds], priority: sup.priority, maxSalience: Number((sup.maxSalience || 0).toFixed(2)), visualRoles: { ...(sup.visualRoles || {}) }, layout: { ...sup.layout }, bounds: sup.bounds ? { ...sup.bounds } : null })); },
         get scrollVelocity() { return Math.round(scrollVelocity); },

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>EveristeNoir v5.8.6 — viewport-first regression</title>
+  <title>EveristeNoir v5.8.7 — viewport-first regression</title>
   <style>
     :root { color-scheme: dark; background:#11110f; color:#fff; font:16px/1.6 Manrope,Arial,sans-serif; }
     * { box-sizing:border-box; }
@@ -25,12 +25,12 @@
     window.EveristeNoirSwarmConfig = {
       root: '[data-site-shell], main, body',
       buildTextColor: '#FFFFFF',
-      speed: 1.45,
-      agentSpeed: 1.72,
-      typingSpeed: 2.35,
-      agentCursors: 8, typingInitialFontSize: 18, typingFontGrowMs: 520, typingFitPadding: 6,
-      workers: 5,
-      maxWorkers: 8,
+      speed: 1.75,
+      agentSpeed: 1.88,
+      typingSpeed: 2.5,
+      agentCursors: 10, typingFitPadding: 6,
+      workers: 8,
+      maxWorkers: 14,
       maxTasks: 2000,
       showHud: true,
       showGuides: true,
@@ -42,7 +42,7 @@
   <script src="../js/everisteNoir-engine.js" defer></script>
 </head>
 <body>
-  <div class="test-bar" id="status">v5.8.6 · loading engine…</div>
+  <div class="test-bar" id="status">v5.8.7 · loading engine…</div>
   <main class="site-shell" data-site-shell>
     <section id="top">
       <span class="index">00 / INTRODUCTION</span>
@@ -79,7 +79,7 @@
     const status = document.getElementById('status');
     const report = () => {
       const e = window.EveristeNoirSwarm;
-      if (!e) { status.textContent = 'v5.8.6 · waiting for engine'; return; }
+      if (!e) { status.textContent = 'v5.8.7 · waiting for engine'; return; }
       const m = e.metrics;
       status.textContent = `v${e.version} · ${e.state} · y=${Math.round(scrollY)} · done=${m.completed}/${m.taskCount} · active=${m.activeCount} · pending=${m.pendingCount} · refresh=${m.refreshCount}`;
     };

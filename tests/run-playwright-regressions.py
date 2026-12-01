@@ -1,4 +1,4 @@
-"""Portable Chromium regression runner for EveristeNoir Swarm Engine v5.8.6.
+"""Portable Chromium regression runner for EveristeNoir Swarm Engine v5.8.7.
 
 Requirements:
   pip install playwright
@@ -77,11 +77,19 @@ def viewport_test(playwright, width: int, height: int, start: str) -> dict:
       y: scrollY,
       pageHeight: document.documentElement.scrollHeight,
       metrics: EveristeNoirSwarm.metrics,
+      workerConfig: {base: EveristeNoirSwarm.config.workers, max: EveristeNoirSwarm.config.maxWorkers, dots: EveristeNoirSwarm.config.agentDots},
+      workerCount: EveristeNoirSwarm.workerCount,
       tasks: EveristeNoirSwarm.taskStates.map(t => ({id:t.id,y:t.y,state:t.state,hidden:t.hiddenByEngine}))
     })''')
-    assert initial['version'] == '5.8.6'
+    assert initial['version'] == '5.8.7'
     assert initial['metrics']['initialViewportTaskCount'] > 0
     assert initial['metrics']['refreshCount'] == 0
+    expected_base = 8 if width < 700 else 12
+    expected_max = 14 if width < 700 else 20
+    assert initial['workerConfig']['base'] == expected_base, initial
+    assert initial['workerConfig']['max'] == expected_max, initial
+    assert initial['workerCount'] >= expected_base, initial
+    assert initial['workerCount'] <= expected_max, initial
     assert any(t['hidden'] and t['state'] == 'pending' for t in initial['tasks']), 'offscreen tasks should remain masked'
     if start == 'bottom':
         assert initial_scroll > initial['pageHeight'] * .45, 'bottom-first position was not restored before boot'
@@ -112,6 +120,8 @@ def viewport_test(playwright, width: int, height: int, start: str) -> dict:
       'viewport': f'{width}x{height}', 'start': start,
       'initialScrollY': initial_scroll,
       'initialViewportTasks': initial['metrics']['initialViewportTaskCount'],
+      'workerConfig': initial['workerConfig'],
+      'workersInitialized': initial['workerCount'],
       'initialCompleted': initial['metrics']['completed'],
       'initialPendingHidden': sum(1 for t in initial['tasks'] if t['hidden'] and t['state'] == 'pending'),
       'refreshAfterScroll': after_scroll['metrics']['refreshCount'],
@@ -136,17 +146,32 @@ def typing_test(playwright) -> dict:
     page.add_script_tag(content=ENGINE)
     page.wait_for_function('!!window.EveristeNoirSwarm', timeout=10000)
     page.wait_for_timeout(2300)
+    page.wait_for_function('''() => {
+      const host = document.querySelector('.noir-swarm-overlay-host');
+      const glyph = host?.shadowRoot?.querySelector('.noir-typing-glyph[data-font-size-locked="true"]');
+      return !!glyph && glyph.textContent.length > 0; // The first typed glyph must exist before measuring it.
+    }''', timeout=15000)
+    page.wait_for_function('''() => {
+      // The heading overlay may already have been handed back to the source
+      // page by the time the 6px micro-label is typed. Use persistent audit
+      // samples rather than requiring both temporary glyph nodes to coexist.
+      const audit = EveristeNoirSwarm.taskStates.flatMap(task => task.typingFontAudit || []);
+      return audit.some(sample => sample.sourceFontPx >= 40)
+        && audit.some(sample => Math.abs(sample.sourceFontPx - 6) < .01);
+    }''', timeout=30000)
     result = page.evaluate('''() => {
-      const active = EveristeNoirSwarm.taskStates.filter(t => t.kind === 'text' && t.state === 'active');
+      const allText = EveristeNoirSwarm.taskStates.filter(t => t.kind === 'text');
+      const active = allText.filter(t => t.state === 'active');
+      const fontAudit = allText.flatMap(t => t.typingFontAudit || []);
       const host = document.querySelector('.noir-swarm-overlay-host');
       const caretNodes = host?.shadowRoot?.querySelectorAll('.noir-typing-caret') || [];
       const profiles = active.map(t => t.typingProfile).filter(Boolean);
       return {
         activeTextTasks: active.length,
         inlineTypingTasks: active.filter(t => t.typingModel === 'source-anchored-dom-glyphs').length,
-        sourceAnchoredTasks: active.filter(t => t.sourceLayoutCaptured && t.sourceAnchorCount > 0).length,
-        maxAnchorErrorPx: Math.max(0, ...active.map(t => t.typingAnchorErrorPx || 0)),
-        inlineCaretTasks: active.filter(t => t.typingCaretInline).length,
+        sourceAnchoredTasks: allText.filter(t => t.sourceLayoutCaptured && t.sourceAnchorCount > 0).length,
+        maxAnchorErrorPx: Math.max(0, ...allText.map(t => t.typingAnchorErrorPx || 0)),
+        inlineCaretTasks: allText.filter(t => t.typingCaretInline || t.typingCaretWasInline).length,
         detachedCaretTasks: active.filter(t => t.typingCaretInline && t.caretFrontier && t.typingFrontier &&
           Math.abs(t.caretFrontier.index - t.typingFrontier.index) > 1).length,
         typoTasks: EveristeNoirSwarm.metrics.typoTaskCount,
@@ -156,8 +181,15 @@ def typing_test(playwright) -> dict:
         hyperlinkTasks: EveristeNoirSwarm.metrics.hyperlinkTaskCount,
         inlineCaretDomNodes: caretNodes.length,
         typingSpeedProfiles: profiles.map(p => p.audit?.typingSpeed || null),
-        headingFontFit: active.filter(t => t.typingFontFit).map(t => t.typingFontFit),
-        headingConfidenceSignals: active.filter(t => t.typingFontFit?.headingDetected).flatMap(t => t.typingFontFit.headingSignals || []),
+      configuredWorkers: EveristeNoirSwarm.config.workers,
+      configuredMaxWorkers: EveristeNoirSwarm.config.maxWorkers,
+      configuredAgentDots: EveristeNoirSwarm.config.agentDots,
+      sourceSizeLockedTasks: allText.filter(t => t.typingFontSizeLocked && t.typingFontSizeMode === 'source-size-from-first-glyph').length,
+      firstGlyphFontSizes: fontAudit.slice(0, 32).map(n => ({actual: n.renderedFontPx, source: n.sourceFontPx})),
+      headingGlyphFontSizes: fontAudit.filter(n => n.sourceFontPx >= 40).map(n => ({actual: n.renderedFontPx, source: n.sourceFontPx})),
+      microGlyphFontSizes: fontAudit.filter(n => Math.abs(n.sourceFontPx - 6) < .01).map(n => ({actual: n.renderedFontPx, source: n.sourceFontPx})),
+        headingFontFit: allText.filter(t => t.typingFontFit).map(t => t.typingFontFit),
+        headingConfidenceSignals: allText.filter(t => t.typingFontFit?.headingDetected).flatMap(t => t.typingFontFit.headingSignals || []),
         structureHeadingDetected: EveristeNoirSwarm.taskStates.find(t => t.id === 'structure-test-heading')?.visual?.heading === true,
         normalProseDetectedAsHeading: EveristeNoirSwarm.taskStates.find(t => t.id === 'normal-prose')?.visual?.heading === true,
         configuredAgentSpeed: EveristeNoirSwarm.config.agentSpeed,
@@ -170,14 +202,22 @@ def typing_test(playwright) -> dict:
     assert result['inlineCaretTasks'] > 0, result
     assert result['detachedCaretTasks'] == 0, result
     assert result['inlineCaretDomNodes'] > 0, result
+    assert result['sourceSizeLockedTasks'] > 0, result
+    assert result['firstGlyphFontSizes'] and all(abs(g['actual'] - g['source']) < .01 for g in result['firstGlyphFontSizes']), result
+    assert result['headingGlyphFontSizes'] and all(abs(g['actual'] - g['source']) < .01 for g in result['headingGlyphFontSizes']), result
+    assert result['microGlyphFontSizes'] and all(abs(g['actual'] - 6) < .01 and abs(g['source'] - 6) < .01 for g in result['microGlyphFontSizes']), result
     assert result['headingFontFit'], result
     assert sum(1 for fit in result['headingFontFit'] if fit['headingDetected']) >= 1, result
     assert 'semantic-heading' in result['headingConfidenceSignals'], result
     assert all(fit['headingSignals'] for fit in result['headingFontFit'] if fit['headingDetected']), result
-    assert all(fit['initialFontPx'] <= 18.1 and fit['fitScale'] <= 1 for fit in result['headingFontFit']), result
+    assert all(abs(fit['initialFontPx'] - fit['targetFontPx']) < .01 and fit['fontSizeLocked']
+               and fit['fontSizeMode'] == 'source-size-from-first-glyph'
+               and fit['zoomMode'] == 'disabled-source-size-locked' for fit in result['headingFontFit']), result
     assert all(speed and speed >= 2.3 for speed in result['typingSpeedProfiles']), result
-    assert result['configuredAgentSpeed'] >= 1.7, result
-    assert result['configuredBuildSpeed'] >= 1.55, result
+    assert result['configuredWorkers'] >= 10 and result['configuredMaxWorkers'] >= 18, result
+    assert result['configuredAgentDots'] >= 12, result
+    assert result['configuredAgentSpeed'] >= 1.85, result
+    assert result['configuredBuildSpeed'] >= 1.7, result
     assert result['typoTasks'] > 0, result
     assert result['hyperlinkCount'] > 0 and result['hyperlinkTasks'] > 0, result
     # Wait for the complete text-task schedule (including typing, idle/blink,
@@ -245,7 +285,7 @@ def structure_recognition_test(playwright) -> dict:
     return {'textTaskCount': len(result), 'semanticHeadings': len(semantic), 'namedStructureHeadings': len(named), 'ordinaryParagraphs': len(paragraph), 'tasks': result, 'errors': errors}
 
 
-parser = argparse.ArgumentParser(description='Run one or all v5.8.6 Chromium regressions.')
+parser = argparse.ArgumentParser(description='Run one or all v5.8.7 Chromium regressions.')
 parser.add_argument('--only', choices=['desktop-top', 'desktop-bottom', 'mobile-top', 'mobile-bottom', 'typing', 'structure', 'all'], default='desktop-bottom')
 args = parser.parse_args()
 
@@ -267,7 +307,7 @@ with sync_playwright() as playwright:
       'structure': ['structureRecognition'],
       'all': list(cases)
     }[args.only]
-    report = {'engine': '5.8.6'}
+    report = {'engine': '5.8.7'}
     for name in selected:
       print(f'Running {name}…', flush=True)
       report[name] = cases[name]()

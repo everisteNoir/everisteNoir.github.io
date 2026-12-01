@@ -1,8 +1,8 @@
-# EveristeNoir Swarm Engine — Complete Changelog (v3.1 – v5.9.1 plus selected v5.8 maintenance line)
+# EveristeNoir Swarm Engine — Complete Changelog (v3.1 – v6.0.5)
 
 ---
 
-Complete release history preserved from the user-authored `v3.1` through `v5.9.1` documents. The selected v5.8.8–v5.8.9 maintenance branch is appended below.
+Historical release entries from `v3.1` through `v5.9.1` are preserved. The selected v5.8 maintenance line is retained as a historical branch; the current distributable is the v6.0.5 DOM-native line.
 
 ---
 
@@ -445,7 +445,7 @@ Complete release history preserved from the user-authored `v3.1` through `v5.9.1
 
 ## Release-lineage note — selected v5.8 maintenance branch
 
-The historical v5.9.0 and v5.9.1 entries above record an exploratory branch. The current distributable package deliberately resumes the v5.8 line from the later selected v5.8.8 baseline. v5.8.9 is the shipping package described by the current README and ENGINE NOTES. This is a branch-selection decision, not a renumbering of the earlier v5.9 experiments.
+The historical v5.9.0 and v5.9.1 entries above record an exploratory branch. The selected v5.8.8–v5.8.9 maintenance line is preserved as a separate branch of work. The current distributable is v6.0.5, which replaces the earlier canvas/clone reconstruction pipeline with in-place progressive reveal of the original DOM. This is a branch-selection decision, not a renumbering of earlier experiments.
 
 ## v5.8.8 — reduced worker pressure and removal of progress chrome
 
@@ -465,3 +465,77 @@ The historical v5.9.0 and v5.9.1 entries above record an exploratory branch. The
 - Removed full-task guide scans and the per-assignment worker-array slice allocation. Preserved all DOM measurements, source anchors, task dependencies, hierarchy, exact glyph sizes, semantic emphasis and offscreen masking.
 - Added direct-handoff / ruler lifecycle regression coverage.
 
+
+
+---
+
+## Architecture correction — what v5.8.9 did and did not solve
+
+The v5.8.9 entry above accurately records removal of its final snapshot crossfade and the visible per-task fade. It did **not** yet establish a fully source-DOM-native reconstruction pipeline. The earlier runtime still hid the site shell during boot and used canvas/overlay representations for page content before exposing the original DOM. Therefore, a zero `morphTransitionCount` alone was not sufficient evidence that the page itself had been built in place. The v5.8.9 claim is retained as historical release information, but must not be interpreted as the architecture of the current v6 line.
+
+## v6.0.0 — DOM-native in-place reconstruction
+
+- Introduced `SOURCE_DOM_MODE` as the selected runtime path. The actual source elements are progressively revealed in place through element-owned clip rules; the engine no longer paints a replacement page into the canvas.
+- Progressive text reveal uses `Range` objects over the original `Text` nodes and the CSS Custom Highlight API. No cloned glyph tree is used as the primary text renderer.
+- Original image/media elements remain the displayed media. Source-mode initialization does not construct duplicate `Image` objects for media or background assets.
+- The canvas renderer is restricted to agents, particles, guides, rulers and transient tool marks. The legacy canvas page renderer remains only as a compatibility path outside the selected DOM-native mode.
+- Preserved the viewport-frontier dependency scheduler, browser-restored scroll position, measured source geometry, font-size/baseline anchors, editing gestures and ambient agents.
+
+## v6.0.1 — Native renderer isolation and source identity checks
+
+- Added an early DOM-native render branch. It advances source element masks and source text Ranges, paints the agent/tool layer, then returns before legacy canvas page-content painters.
+- Added regression assertions for identity preservation of the original root, heading, text node and media element, plus unchanged source content and geometry.
+- Added diagnostics that make the selected renderer explicit: `source-dom-in-place`, `copyRenderCount: 0`, `sourceCanvasContentPaintCount: 0`, `finishSnapshotValid: false` and `morphTransitionCount: 0`.
+- Kept boot masking limited to the brief installation window while source masks are attached; the root itself is not replaced or opacity-transitioned.
+
+## v6.0.2 — Source-style fidelity, cached caret and edge ruler redesign
+
+- Preserve authored text color, WebKit text fill, text-decoration color and text shadow on the original DOM text Range while the reveal frontier advances. This removes a white-to-authored-color jump at task completion.
+- Move the caret using grapheme rectangles captured during blueprint measurement rather than calling `Range.getBoundingClientRect()` on every render frame.
+- Replace long projection guides with short top/left edge scales, bounded to 176×140 CSS pixels on desktop and smaller on compact viewports. Rulers slide out from the measured shell edges only during active/recent measuring or alignment and retract after snap.
+- Keep offscreen tasks pending and masked while the ruler can retract independently of the overall document build.
+
+## v6.0.3 — Render-loop hardening and source-style completion
+
+- Preserve source `text-shadow` along with color, text fill and decoration in owner-scoped Highlight CSS rules. The source-DOM fixture checks computed Highlight shadow against the original text shadow.
+- Cache the measured shell edge in document coordinates. The ruler uses cached geometry during render; resize/observer/refresh events invalidate it. `rulerShellMeasureCount` exposes this behavior.
+- Cache task-selection and hyperlink target rectangles during scan/geometry refresh. Selection chrome and hyperlink tool rendering no longer call `getBoundingClientRect()` in their per-frame render paths.
+- Reuse scratch worker and team-coordination collections instead of allocating and sorting/filtering new arrays/maps on every frame. Worker trails iterate a bounded slice without `slice()` allocation.
+- Hide agent/task labels by default. Keep only small agent dots, restrained halos, local tool rings, short edge ticks and snap marks; label rendering is opt-in.
+- Expand static invariants and Chromium fixtures for source Range color/shadow, ruler shell measurement count, render-loop geometry reads and reused scratch collections.
+- Preserve exact source layout: no font-fit reflow in DOM-native mode, no viewport jump, no task graph reset on ordinary scroll and no canvas page-content painting.
+
+
+## v6.0.4 — DOM-native surface reveal, authored clipping and viewport-edge ruler
+
+- Compose progressive reveal for source elements with authored `clip-path` by adding a separate CSS `mask-image` when supported and when the source does not already own a mask. The authored clip remains unchanged and intersects with the engine mask throughout the reveal.
+- If an element already owns `mask-image`, or safe mask composition is unavailable, preserve its visible source state instead of hiding it and revealing it in one atomic completion step. Source accuracy takes priority over forcing an animation.
+- Reuse task-owned source mask rules on repeated initialization. Do not mistake an engine-created `mask-image` for an authored page mask.
+- Make explicit `data-cs="shape"` authoritative so the same visual source element is not assigned a competing inferred frame task.
+- Keep the original `Element`, `Text` node, `img`/media object and layout box as the actual page. Frames and surfaces reveal through a clip on the source element; media reveals through a directional clip on the same media node; text reveals through CSS Custom Highlight Ranges on the original text nodes.
+- Keep the canvas effects-only: luminous agents, trails, rulers and tool marks. There is no page-content canvas painting, glyph clone, page clone, copied media layer or snapshot-to-source morph in the selected renderer.
+- Replace shell-bounded ruler segments with full viewport-edge scales: the horizontal ruler spans the viewport width at the top; the vertical ruler spans the viewport height at the left. They slide in only during active measurement/alignment work and retract after 700 ms without a new request.
+- Remove long worker-to-handle leaders and long page projections. Coordinate ticks and compact labels live on the edge scales; only small target notches connect the ruler reading to the source object.
+- Give the scale surface and ticks a slightly clearer contrast on dark pages while retaining the restrained warm monochrome palette.
+- Remove shell layout reads from the ruler (`rulerShellMeasureCount = 0`). Ruler target anchors are cached during scan/geometry refresh; rendering applies the current scroll offset without scanning text segments.
+- Add a dedicated Chromium source-element fixture that captures a frame and image midway through reveal. It verifies same-node identity, zero geometry delta, one image object, and zero canvas page painting.
+- Add a source-owned dual-clip fixture (`clip-path` plus `mask-image`). Both source properties and the original node remain intact under `source-visible-fallback`; the engine never hides the element for an unsupported composite reveal.
+- Expand the ruler fixture to assert full viewport-edge dimensions, zero projection segments, automatic retraction while offscreen tasks remain pending, and re-entry when the visitor scrolls to more work.
+- Keep release invariants: `copyRenderCount=0`, `sourceCanvasContentPaintCount=0`, `finishSnapshotValid=false` and `morphTransitionCount=0`.
+
+
+---
+
+## v6.0.5 — DOM-native repeated-frame copy tool
+
+### Added
+- Completed the missing copy gesture in the source-DOM renderer for repeated sibling frame tasks.
+- Added a four-stage sequence: select master, drag an empty wireframe along a curved source-to-target route, align at the measured destination, then commit the reveal.
+- Delayed the destination's native CSS-mask reveal until the wireframe reaches the target slot. The original destination element is still revealed in place with unchanged geometry and identity.
+- Added diagnostics for duplicate master identity, repeated-frame index, copy stage/progress and copy-tool paint count. `copyRenderCount` remains zero.
+- Added a Chromium regression fixture that checks the active duplicate-drag stage, original DOM identity, original layout geometry, unchanged source content, no duplicated media, no page nodes in the overlay and zero canvas page-content painting.
+
+### Preserved
+- Source DOM remains the sole source of page text, surfaces and media. No page snapshot, page clone, DOM clone, canvas text or copied media is created.
+- Visible-viewport-only scheduling, source-text Range reveal, inline caret, authored clip/mask handling, edge rulers and ambient particle motion.
+- No `prefers-reduced-motion` integration; the requested build animation remains active on each page load.

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en" class="swarm-dom-boot">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EveristeNoir v6.0.5 — Source DOM Regression</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: #11110f; color: #f2eee5; font: 16px/1.55 Arial, sans-serif; }
+    [data-site-shell] { width: min(900px, calc(100% - 48px)); margin: 0 auto; padding: 34px 0 90px; }
+    .site-header, .source-card { border: 1px solid #514c43; border-radius: 9px; padding: 24px; margin-bottom: 22px; background: #191815; }
+    h1 { margin: 0 0 18px; font: 500 clamp(44px, 8vw, 88px)/.98 Georgia, serif; letter-spacing: -.045em; }
+    h2 { margin: 0 0 12px; font: 500 30px/1.1 Georgia, serif; }
+    p { max-width: 68ch; margin: 0 0 14px; color: #ddd6ca; text-shadow: 0 1px 1px rgba(0,0,0,.25); }
+    a { color: #c8ad84; text-underline-offset: 3px; }
+    .hero-surface { background: linear-gradient(135deg, #27231d, #131210); border: 1px solid #6f614b; padding: 28px; border-radius: 13px; }
+    .source-media { display: block; width: 100%; height: 180px; object-fit: cover; border-radius: 8px; margin-top: 18px; }
+    .offscreen { margin-top: 1050px; min-height: 320px; }
+    .source-clipped { width: 260px; height: 112px; margin: 18px 0; background: linear-gradient(135deg, #8c7658, #29251e); clip-path: polygon(0 0, 100% 0, 84% 100%, 16% 100%); }
+    .source-mask-owned { width: 260px; height: 112px; margin: 18px 0; background: linear-gradient(135deg, #b48b5c, #29251e); clip-path: polygon(0 0, 100% 0, 88% 100%, 12% 100%); mask-image: linear-gradient(90deg, #000 0%, #000 72%, transparent 100%); }
+    html.swarm-dom-boot [data-site-shell] > * { filter: opacity(0) !important; pointer-events: none !important; }
+  </style>
+  <script>
+    window.EveristeNoirSwarmConfig = {
+      root: '[data-site-shell]', version: '6.0.5', workers: 6, maxWorkers: 8,
+      speed: 2.3, agentSpeed: 2.4, typingSpeed: 2.5, agentDots: 8,
+      showHud: false, showInspector: false, showLiveStatus: false,
+      showGuides: true, buildPolicy: 'visible-viewport-only', buildViewportMargin: .035
+    };
+  </script>
+</head>
+<body>
+  <div data-site-shell>
+    <header class="site-header" id="source-header">
+      <p>ORIGINAL DOM / SOURCE OF TRUTH</p>
+      <h1 id="source-heading">A quiet pursuit of <em>structure.</em></h1>
+      <p id="source-copy">Every character shown by the swarm must come from this exact text node. No canvas text, copied paragraph or replacement layout is allowed.</p>
+      <p>Read the <a id="source-link" href="https://example.com/number-theory">number theory notes</a>.</p>
+    </header>
+    <main>
+      <section class="source-card hero-surface" id="source-frame">
+        <h2>Source element reveal</h2>
+        <p>The background, border, radius and content of this exact section should expand from its measured center. Its layout box must not move.</p>
+        <img class="source-media" id="source-image" alt="A geometric diagram" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='900' height='180' viewBox='0 0 900 180'%3E%3Crect width='900' height='180' fill='%232b2924'/%3E%3Cpath d='M80 140 L450 35 L820 140 Z' fill='none' stroke='%23b6a58a' stroke-width='2'/%3E%3Ccircle cx='450' cy='35' r='6' fill='%23f2eee5'/%3E%3C/svg%3E">
+      </section>
+      <section class="source-card offscreen" id="offscreen-card">
+        <h2>Viewport frontier</h2>
+        <p>This section must remain masked until the visitor scrolls here.</p>
+        <div id="source-clipped" class="source-clipped" data-cs="shape" aria-label="Authored clipped shape"></div>
+        <div id="source-mask-owned" class="source-mask-owned" data-cs="shape" aria-label="Source-owned clip and mask"></div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

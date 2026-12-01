@@ -1,99 +1,106 @@
-# EveristeNoir Swarm Engine — README
+# EveristeNoir Swarm Engine v6.0.5
 
-**Current package:** `v5.8.9` · **Runtime:** vanilla JavaScript · **Target:** static sites and GitHub Pages
+A standalone swarm-driven page-construction engine for static websites and GitHub Pages. Unlike snapshot-based rebuilders, v6 renders the **original website in place**: the scanned DOM, text nodes, media elements and authored CSS remain the page. Agents progressively reveal those same objects; the canvas only renders agents, motion trails, edge rulers and temporary tool marks.
 
-EveristeNoir is a source-DOM-first reconstruction engine. It measures the actual website, builds a geometry and typography blueprint from that scan, and animates a small swarm of luminous agents over the measured regions. The source page remains the only design authority and remains the final interactive page.
+## What makes v6 different
 
-> **Non-negotiable accuracy rule:** The original website is the authoritative design. The swarm may reconstruct only what it has scanned; it must never invent a second layout and force that layout to imitate the source. Never trade source-site accuracy for animation polish.
-
-## Current release at a glance
-
-- **Direct source-DOM handoff:** no blueprint snapshot crossfade, no per-task fade-to-source morph, and no second layout replacing the source DOM.
-- **Viewport-first build:** the browser-restored viewport is reconstructed first. Offscreen unfinished layers stay masked until their own viewport turn; completed layers retain their state when revisited.
-- **Source-anchored typography:** glyphs use the measured source font size and Range anchors from the first character, including small text; baselines are pinned and post-typing zoom is disabled.
-- **Faithful editing sequence:** typing retains its independent cadence, caret, typo correction, delayed formatting, semantic phrase color review, and hyperlink-tool pass.
-- **On-demand edge rulers:** rulers and alignment guides slide in only while a measured task needs alignment, then retract after the guide tail expires. They are not an always-on edge frame.
-- **Lower adaptive ceiling:** `6 / 8` workers desktop and `4 / 5` compact viewport (base / maximum). Worker rendering remains bounded by the frame-time budget.
-- **No progress UI:** HUD, inspector, live status, task progress rail and hyperlink progress bar are disabled. Internal progress state and diagnostics remain available.
-- **Persistent ambient swarm:** after build completion, the real page is visible and interactive while a restrained particle field continues to move.
+- **No replacement page:** no page clone, canvas screenshot, copied media, cloned glyph layer or final clone-to-source morph.
+- **Source-native surfaces:** original elements reveal through per-element CSS masks; original text nodes reveal through `Range` and CSS Custom Highlight.
+- **Authored clip preservation:** an existing `clip-path` remains intact. When the source element has no authored `mask-image`, the engine composes an independent progressive mask with that clip. If the page already owns a mask or the browser cannot safely compose one, the engine keeps the source visible instead of hiding it and making it appear atomically later.
+- **Exact typography:** source font size, line flow, baseline, color, text fill, decoration and text shadow remain anchored to the measured source.
+- **Viewport-first scheduling:** restored scroll position is preserved; visible tasks with ready dependencies are prioritized; offscreen unfinished tasks remain queued.
+- **On-demand rulers:** a full-width top scale and full-height left scale slide in from the viewport edges only while measurement/alignment work exists, then retract after the snap-history interval. No long crosshair projections or worker-to-handle leader lines are drawn.
+- **Lower render cost:** caret, selection, hyperlink and ruler-target geometry is cached outside the frame loop; recent guide history is bounded; worker/trail scratch storage is reused.
 
 ## Package layout
 
 ```text
-README.md                 Integration and project overview
-CHANGELOG.md               Complete version history and branch lineage
-ENGINE-NOTES.md            Current architecture plus historical subsystem notes
-TEST-REPORT.md             Consolidated test history and v5.8.9 verification
-PROJECT.md                 Documentation index and non-negotiable project rules
-index.html                 Sample integration page
-css/style.css              Sample site's visual styles
-js/main.js                 Sample site interactions
-js/everisteNoir-engine.js  Current v5.8.9 engine
-tests/                     Node invariants and Chromium regression fixtures
+README.md                   Integration guide and current release overview
+PROJECT.md                  Project index and non-negotiable rules
+CHANGELOG.md                Complete history from v3.1 through v6.0.5
+ENGINE-NOTES.md              Current architecture and historical notes
+TEST-REPORT.md               Consolidated verification history
+index.html                   Sample integration page
+css/style.css                Sample page styles
+js/main.js                   Sample page interactions
+js/everisteNoir-engine.js     v6.0.5 engine
+previews/                    Source-DOM, copy-tool and ruler captures
+tests/                       Node invariants and Chromium regression fixtures
 ```
 
-## Install on GitHub Pages
+## Integrate with an existing site
 
-Copy `index.html`, `css/`, and `js/` into the site root, or copy only the engine asset and integration snippet into an existing static site. Do not replace the site's existing content with the sample page. Keep the original semantic page in the live DOM.
+Keep the existing semantic website and CSS. Do not replace its page content with the sample page. Copy only `js/everisteNoir-engine.js` into the site and add one configuration block plus one engine script tag after the site's own styles and content scripts.
 
-Place the configuration before the engine script and load the engine once, after the site's CSS:
+For a clean first paint, add the `swarm-dom-boot` class to the `<html>` element in the initial markup and include the temporary boot-cloak rule **before** the page content is painted. The engine removes that class after the source element and text masks are installed. The root itself is never hidden, resized or replaced.
 
 ```html
-<script>
-  const compact = window.matchMedia('(max-width: 700px)').matches;
-  window.EveristeNoirSwarmConfig = {
-    root: '[data-site-shell], main, body',
-    version: '5.8.9',
-    buildPolicy: 'visible-viewport-only',
-    buildViewportMargin: 0.035,
-    workers: compact ? 4 : 6,
-    maxWorkers: compact ? 5 : 8,
-    speed: 2.3,
-    agentSpeed: 2.4,
-    typingSpeed: 2.5,
-    workerBudgetMs: compact ? 7.5 : 8.5,
-    agentDots: compact ? 5 : 8,
-    idleFps: 36,
-    glowIntensity: 0.18,
-    showHud: false,
-    showInspector: false,
-    showLiveStatus: false,
-    showGuides: true,
-    continuousIdle: true
-  };
-</script>
-<script src="js/everisteNoir-engine.js" defer></script>
+<html class="swarm-dom-boot">
+<head>
+  <style>
+    html.swarm-dom-boot [data-site-shell] > * {
+      filter: opacity(0) !important;
+      pointer-events: none !important;
+    }
+  </style>
+  <script>
+    const compact = window.matchMedia('(max-width: 700px)').matches;
+    window.EveristeNoirSwarmConfig = {
+      root: '[data-site-shell], main, body',
+      version: '6.0.5',
+      buildPolicy: 'visible-viewport-only',
+      buildViewportMargin: 0.035,
+      workers: compact ? 4 : 6,
+      maxWorkers: compact ? 5 : 8,
+      speed: 2.3,
+      agentSpeed: 2.4,
+      typingSpeed: 2.5,
+      workerBudgetMs: compact ? 7.5 : 8.5,
+      agentDots: compact ? 5 : 8,
+      idleFps: 36,
+      glowIntensity: 0.18,
+      showHud: false,
+      showInspector: false,
+      showLiveStatus: false,
+      showGuides: true,
+      showAgentLabels: false,
+      showTaskLabels: false,
+      continuousIdle: true
+    };
+  </script>
+  <script src="js/everisteNoir-engine.js" defer></script>
+</head>
 ```
 
-The included `index.html` already has this configuration. Prefer changing the site-level configuration instead of forking engine internals. Do not add a second engine instance. Do not add a visitor-facing skip button. The requested animation runs on every page load and intentionally does not consult `prefers-reduced-motion`.
+Use a stable root such as `[data-site-shell]` when possible. Keep exactly one engine instance. Do not add a visitor-facing skip button. The animation runs on every page load and intentionally does not consult `prefers-reduced-motion`, as requested for this project.
 
 ### Worker and pace settings
 
 | Setting | Desktop | Compact viewport | Purpose |
 |---|---:|---:|---|
 | Base workers | 6 | 4 | Initial concurrent agents |
-| Maximum workers | 8 | 5 | Adaptive concurrency ceiling, lower than v5.8.8's 10 / 6 |
-| Detailed agent dots | 8 | 5 | Maximum detailed tool/dot overlays |
-| Build speed | 2.3 | 2.3 | Non-typing task progress multiplier |
-| Agent speed | 2.4 | 2.4 | Travel/steering pace |
-| Typing speed | 2.5 | 2.5 | Preserved independent character cadence |
-| Worker frame budget | 8.5 ms | 7.5 ms | Adaptive workload control |
-| Idle frame rate | 36 fps | 36 fps | Lower-cost ambient cadence |
+| Maximum workers | 8 | 5 | Adaptive concurrency ceiling |
+| Detailed agent dots | 8 | 5 | Active particle detail |
+| Build speed | 2.3 | 2.3 | Non-typing reveal pace |
+| Agent speed | 2.4 | 2.4 | Travel and steering pace |
+| Typing speed | 2.5 | 2.5 | Independent character cadence |
+| Worker frame budget | 8.5 ms | 7.5 ms | Adaptive workload budget |
+| Idle cadence | 36 fps | 36 fps | Ambient animation cadence |
 
-The 5.8.9 tuning restores the initial 6 / 4 pool after a measured throughput regression with 5 / 3, while keeping the adaptive maximum lower than v5.8.8. Text typing is not accelerated by the global build multiplier.
+The initial worker pool stays at 6/4 to avoid throughput loss from an earlier 5/3 experiment. The adaptive ceiling remains lower than v5.8.8's 10/6. Typing speed is independent from geometric build speed.
 
-## Accuracy and behavior contract
+## Rendering and accuracy contract
 
-1. Scan the live DOM before starting construction: DOM order, computed styles, exact boxes, text Range rectangles, font size and baseline, links/media, ancestry, clipping and scroll context.
-2. Keep the scan blueprint immutable during the build. Refresh only the geometry or subtrees that actually changed; do not invent a detached page layout.
-3. Prioritize the current visible viewport and preserve restored scroll position. Do not pre-build unseen sections.
-4. Keep all source text at its measured font size from its first glyph, including micro-copy below 7px. Never add an 18px entry phase or a post-typing zoom.
-5. Use inline caret/text progress anchored to the same scanned text flow; preserve the existing character, spacing and punctuation cadence.
-6. Keep agents as luminous dots with restrained halos. Tool semantics belong in rings, guide marks and small labels, not pointer-arrow silhouettes.
-7. Expose the original source DOM directly when a layer is finished. No snapshot-to-DOM fade or per-layer opacity morph is part of v5.8.9.
-8. Draw rulers only around active or recently snapped guide tasks. Retract them when no measured alignment work remains.
+1. Scan the live DOM before construction: DOM order, parent/child relationships, computed styles, exact boxes, grapheme `Range` rectangles, source font sizes and baselines, links/media, clipping and scroll ancestry.
+2. The blueprint is a measurement/index of the existing document, not a second layout. It must not create a detached page that is later aligned to the source.
+3. Non-text tasks reveal the same source element. Text tasks operate on the original text nodes through `Range` and CSS Custom Highlight.
+4. Existing `clip-path` values are never overwritten. When safe, the engine adds a separate `mask-image` reveal that intersects the authored clip. If an authored `mask-image` already exists or CSS mask composition is unavailable, the source element remains visible rather than being hidden and revealed in one atomic snap.
+5. The source layout remains immutable during build. Do not change element width/height, force font-fit reflow or shift the visitor's scroll position.
+6. Build only the visible frontier. Offscreen pending content must not be pre-revealed.
+7. Preserve original links, controls and media. A plain URL string is not turned into a hyperlink unless the DOM provides an authoritative destination.
+8. Never draw page backgrounds, frame fills, media pixels or glyphs into canvas in the selected source-DOM renderer.
 
-## Runtime API
+## Runtime API and diagnostics
 
 ```js
 EveristeNoirSwarm.version
@@ -115,22 +122,22 @@ EveristeNoirSwarm.resume()
 EveristeNoirSwarm.destroy()
 ```
 
-Useful v5.8.9 diagnostics include `metrics.handoffMode`, `metrics.morphTransitionCount`, `metrics.livePageExposed`, `metrics.averageFrameMs`, `metrics.lastFrameCostMs`, `metrics.rulerVisible`, `metrics.rulerProgress`, plus task-level source font, baseline, anchor, format and hyperlink records.
+Important diagnostics include `metrics.renderMode`, `sourceDomMode`, `copyRenderCount`, `copyToolPaintCount`, `duplicateFrameCount`, `sourceCanvasContentPaintCount`, `finishSnapshotValid`, `morphTransitionCount`, `handoffMode`, `averageFrameMs`, `lastFrameCostMs`, `rulerMode`, `rulerVisible`, `rulerProgress`, `rulerGeometry` and `rulerShellMeasureCount` (kept at zero because ruler rendering no longer measures the shell). `taskStates` exposes `elementId`, `sourceMaskMode`, progress, `duplicateMasterElementId`, `duplicateIndex`, `copyToolStage`, `copyToolProgress` and source-typing diagnostics.
 
 ## Optional semantic hints
 
-Ordinary styled HTML is discovered automatically. Hints are optional:
+Ordinary styled HTML is discovered automatically. Hints can resolve ambiguous visual roles:
 
 ```html
 <h2 data-cs="type">A heading</h2>
 <p data-cs="words">Longer text content.</p>
 <img src="diagram.png" alt="Diagram" data-cs="media">
 <button data-cs="pop">Open</button>
+<div data-cs="shape" aria-label="Decorative shape"></div>
 <aside data-cs="skip">Exclude this subtree from reconstruction.</aside>
-<p>Study <span data-swarm-emphasis>deliberate structure</span>.</p>
 ```
 
-Existing anchors (`<a href="...">`) can receive the link-tool animation. Plain URL-looking text is not converted into a link because it has no authoritative destination. Use `data-no-swarm-duplicate` to opt a repeated frame out of master/copy grouping.
+An explicit visual hint is authoritative: one source element must not be given two competing frame/shape masks. Existing `<a href="…">` anchors retain their actual destination and receive the hyperlink tool sequence.
 
 ## Test locally
 
@@ -140,28 +147,35 @@ Requirements: Node.js, Python 3, Playwright and Chromium.
 node --check js/everisteNoir-engine.js
 node tests/engine-invariants.test.cjs
 python -m py_compile tests/run-playwright-regressions.py
+python tests/run-playwright-regressions.py --only source-dom
+python tests/run-playwright-regressions.py --only source-elements
+python tests/run-playwright-regressions.py --only typing
+python tests/run-playwright-regressions.py --only copy-paste
 python tests/run-playwright-regressions.py --only desktop-top
 python tests/run-playwright-regressions.py --only desktop-bottom
 python tests/run-playwright-regressions.py --only mobile-top
 python tests/run-playwright-regressions.py --only mobile-bottom
-python tests/run-playwright-regressions.py --only typing
 python tests/run-playwright-regressions.py --only structure
-python tests/run-playwright-regressions.py --only handoff-ruler
+python tests/run-playwright-regressions.py --only ruler
 ```
 
-Run the browser scenarios as separate processes. Each test launches a fresh Chromium instance to isolate canvas/compositor state.
+Run each browser scenario as a separate process. Fresh Chromium instances isolate canvas/compositor state. A fixture pass does not replace validation on the actual target site.
 
-## Known limits
+## Visual previews
 
-Closed Shadow DOM, cross-origin iframe internals, protected video surfaces and the internal drawing commands of arbitrary Canvas/WebGL content are not inspectable by ordinary page JavaScript. Repeated-block matching is heuristic and uses sibling tag/class structure. This is a visual reconstruction overlay, not a functional clone of the host application; the original website scripts, links and interactive state remain in the original DOM.
+The `previews/` directory contains captures of the same source nodes during reveal and after the ruler retracts:
 
-## Release lineage
+- `source-dom-ruler-active.png` — page construction with the top and left viewport-edge scales active.
+- `source-dom-ruler-retracted.png` — original page after the ruler retracts while offscreen work remains queued.
+- `source-frame-active.png` and `source-image-active.png` — in-place frame and image reveal.
+- `source-clipped-active.png` — a source element with an authored polygon clip revealed through a separate mask.
 
-The repository contains an earlier experimental v5.9.0–v5.9.1 line. Those notes remain in the historical appendices and release log, but the package shipped here is **v5.8.9**, built from the selected v5.8.8 baseline because that line best preserves the scan-first geometry, source-anchored typography and exact source-DOM handoff requirements. Consult `CHANGELOG.md` for the complete v3.1–v5.9.1 history and the selected v5.8 maintenance branch.
+## Compatibility boundaries
 
-## Source and deployment status
+CSS Custom Highlight is required for native text Range reveal. Browsers without it must retain visible, functional source text rather than switch to a cloned page renderer. When an element already owns a CSS mask that cannot safely be composed, the engine leaves that source element visible instead of hiding it. Closed Shadow DOM, cross-origin iframe internals, protected media and arbitrary Canvas/WebGL drawing commands remain outside ordinary page-script inspection.
 
-This package has been built locally from the v5.8.8 package and the supplied `swarm-site-main(1).zip` reference. The GitHub `draft` branch could not be fetched in this session, so these files have **not** been committed to `everisteNoir/everisteNoir.github.io` and have **not** been deployed to GitHub Pages. Compare the engine asset with the current branch before replacing a remote file.
+## Release lineage and deployment status
 
+The v5.9.0–v5.9.1 entries are an archived exploratory branch. The v5.8.8–v5.8.9 records describe the selected v5.8 maintenance path. v6.0.0 introduced source-DOM-native rendering; v6.0.1–v6.0.3 hardened text style, caret/selection geometry and the render loop; v6.0.4 composes reveal masks with authored clipping and uses viewport-edge scales for alignment; v6.0.5 adds a canvas-only master-to-target copy gesture for repeated sibling frames while revealing the original target DOM in place.
 
-The prior v5.9.x behavior is retained as historical context in `CHANGELOG.md` and `ENGINE-NOTES.md`. Use only the v5.8.9 configuration in this README when integrating the current package.
+This package was built locally from the v6 working source and the supplied `swarm-site-main(1).zip` reference. The current GitHub `draft` branch could not be fetched or edited in this session; this package has **not** been committed or deployed to GitHub Pages. Compare with the live branch before merging.

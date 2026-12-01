@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>EveristeNoir v5.8.9 — Direct Handoff and On-Demand Ruler Regression</title>
+  <title>EveristeNoir v6.0.5 — Direct Handoff and On-Demand Ruler Regression</title>
   <style>
     * { box-sizing: border-box; }
     html, body { margin: 0; min-height: 100%; background: #11110f; color: #f2eee5; }
@@ -19,11 +19,11 @@
   <script>
     window.EveristeNoirSwarmConfig = {
       root: '[data-site-shell]',
-      version: '5.8.9',
-      speed: 1.4,
-      agentSpeed: 1.88,
-      workers: 2,
-      maxWorkers: 2,
+      version: '6.0.5',
+      speed: 2.3,
+      agentSpeed: 2.4,
+      workers: 6,
+      maxWorkers: 8,
       typingSpeed: 2.5,
       buildPolicy: 'visible-viewport-only',
       buildViewportMargin: 0.035,
@@ -31,19 +31,17 @@
       showHud: false,
       showInspector: false,
       showLiveStatus: false,
+      showAgentLabels: false,
+      showTaskLabels: false,
       showGuides: true,
       continuousIdle: true
     };
-    document.documentElement.classList.add('swarm-building');
   </script>
-  <style>
-    html.swarm-building .site-shell { visibility: hidden !important; opacity: 1 !important; transition: none !important; }
-  </style>
 </head>
 <body>
   <div class="site-shell" data-site-shell>
     <header class="site-header">
-      <div class="eyebrow">DIRECT HANDOFF FIXTURE / 5.8.9</div>
+      <div class="eyebrow">SOURCE DOM IN-PLACE FIXTURE / 6.0.5</div>
     </header>
     <main>
       <section class="test-card">

@@ -1,8 +1,8 @@
-# EveristeNoir Swarm Engine — Consolidated Test Report (v3.4.1 – v5.9.1 plus selected v5.8 maintenance line)
+# EveristeNoir Swarm Engine — Consolidated Test Report (v3.4.1 – v6.0.5)
 
-Complete verification and regression history consolidated across all releases from `v3.4.1` through `v5.9.1`.
+Historical verification from `v3.4.1` through `v5.9.1`, the selected v5.8 maintenance line and the current v6.0.5 DOM-native release.
 
-> **Lineage note:** The historical v5.9.0–v5.9.1 reports describe an earlier experimental branch. The selected package in this repository is v5.8.9, based on v5.8.8. Its current verification is appended at the end of this report.
+> **Lineage note:** The historical v5.9.0–v5.9.1 reports describe an earlier experimental branch. The v5.8.8–v5.8.9 maintenance line is retained as an archive. The selected package is now v6.0.5; the v6.0.3 record is retained and the newest verification is appended below.
 
 ## Historical Release Verification Summary
 
@@ -689,11 +689,11 @@ These are regression checks against the bundled demo and fixtures using Chromium
 
 ---
 
-# Selected v5.8 Maintenance Branch — Current Package Verification
+# Historical v5.8 Maintenance Branch — Archived Package Verification
 
 ## v5.8.8 — baseline package
 
-The v5.8.8 package passed JavaScript syntax and invariant checks, plus individually-run Chromium typing, Structure, desktop top/bottom and mobile top/bottom scenarios. Tests retained source-size locking at 104.5px, 66px, 18px, 14px and 6px; 0px maximum anchor error; no detached carets; 5/5 formatting actions; one hyperlink; and no browser errors. The viewport fixtures preserved their initial scroll position and completed-task state while keeping offscreen pending layers masked. These results are included as the selected stable baseline; the exact recorded details are in the v5.8.8 release package.
+The v5.8.8 package passed JavaScript syntax and invariant checks, plus individually-run Chromium typing, Structure, desktop top/bottom and mobile top/bottom scenarios. Tests retained source-size locking at 104.5px, 66px, 18px, 14px and 6px; 0px maximum anchor error; no detached carets; 5/5 formatting actions; one hyperlink; and no browser errors. The viewport fixtures preserved their initial scroll position and completed-task state while keeping offscreen pending layers masked. These results are retained as the selected v5.8 maintenance baseline; the current selected package and current verification are documented in the v6.0.3 section below.
 
 ## v5.8.9 — direct handoff, on-demand ruler and performance tuning
 
@@ -704,6 +704,7 @@ The v5.8.8 package passed JavaScript syntax and invariant checks, plus individua
 - PASS — `node --check js/everisteNoir-engine.js`.
 - PASS — `node tests/engine-invariants.test.cjs` (all source-of-truth, viewport, typing, caret, Structure, dots, guide-registry, scheduler-allocation, direct-handoff and compatibility invariants).
 - PASS — `python -m py_compile tests/run-playwright-regressions.py`.
+- PASS — `python tests/run-playwright-regressions.py --only source-elements`.
 - PASS — English-only project source/documentation check.
 - PASS — package ZIP integrity check after archive creation.
 
@@ -754,5 +755,223 @@ The observed sample was approximately 6.0% faster with average frame cost essent
 
 ### Interpretation and limitations
 
-The v5.8.9 fixture suite confirms direct DOM handoff, ruler retraction and preservation of measured text geometry. It does not certify behavior on the live `draft` branch: that branch could not be fetched during this session, and this package has not been committed or deployed. Third-party pages may have different DOM complexity, font-loading behavior, nested scroll containers, overlays or protected media. Validate against the actual target page before merging.
+The v5.8.9 fixture suite confirmed that its final handoff did not crossfade, but it did not establish that the build itself was rendered by the original DOM; the selected v5.8.9 runtime still retained a hidden-shell/canvas-copy path. The v6.0.3 source-DOM tests below supersede that architecture. This historical fixture suite does not certify behavior on the live `draft` branch: that branch could not be fetched during this session, and this package has not been committed or deployed. Third-party pages may have different DOM complexity, font-loading behavior, nested scroll containers, overlays or protected media. Validate against the actual target page before merging.
 
+
+
+---
+
+# v6.0.3 Release Verification — Historical Record
+
+## Test environment and scope
+
+- Browser: system Chromium launched through Playwright in isolated processes.
+- Viewports: desktop 1280×800 and compact 390×844; ruler fixture 1100×820.
+- Test surfaces: included sample site plus focused source-DOM, typing, semantic-structure and ruler fixtures.
+- Each browser scenario was executed as its own process to avoid shared canvas/compositor state between runs.
+- These are local fixtures, not a test of the inaccessible GitHub `draft` branch or every possible external website.
+
+## Static verification
+
+- PASS — `node --check js/everisteNoir-engine.js`.
+- PASS — `node tests/engine-invariants.test.cjs`.
+- PASS — `python -m py_compile tests/run-playwright-regressions.py`.
+- PASS — `python tests/run-playwright-regressions.py --only source-elements`.
+- PASS — package source and documentation English-only check.
+- PASS — archive integrity and SHA-256 verification.
+
+## Source-DOM identity and no-copy regression
+
+The focused source-DOM fixture captures the actual root, heading, original `Text` node and source `img` object before engine injection, then compares them during construction and after reveal.
+
+- PASS — root, heading, original text node and image object identities remain unchanged.
+- PASS — source text content and image count are unchanged; no glyph clone or page-content clone appears in the shadow overlay.
+- PASS — root and heading geometry deltas are `[0, 0]` CSS pixels.
+- PASS — the same source text Range preserves the authored heading and paragraph colors.
+- PASS — the CSS Highlight computed text shadow equals the original paragraph text shadow.
+- PASS — root stays visible at opacity `1` with zero opacity transition.
+- PASS — runtime is `source-dom-in-place`; `copyRenderCount=0`, `sourceCanvasContentPaintCount=0`, `finishSnapshotValid=false` and `morphTransitionCount=0`.
+- PASS — no browser page errors or console errors.
+
+The canvas remains present for agents, trails, rulers and tool marks only. The DOM-native render branch returns before the legacy page-content canvas painters.
+
+## Native non-text element reveal
+
+- PASS — the original frame element is clipped in place at progress `0.24`; its bounding-box delta is `[0, 0, 0, 0]` pixels.
+- PASS — the original image element is clipped in place at progress `0.21`; its bounding-box delta is `[0, 0, 0, 0]` pixels and image count remains `1`.
+- PASS — the authored-clipped shape is revealed in place at progress `0.09` using `mask-image`; the source `clip-path` polygon remains exact.
+- PASS — all three operations report `sourceCanvasContentPaintCount=0` and `copyRenderCount=0`; no browser errors.
+
+## Viewport-first desktop/mobile matrix
+
+| Scenario | Restored initial scroll | Initial viewport tasks | Completed/retained | Offscreen pending and masked | Refreshes | Average sampled frame |
+|---|---:|---:|---:|---:|---:|---:|
+| Desktop 1280×800, top-first | 0 | 17 | 17/17 | 42 | 1 | 1.14 ms |
+| Desktop 1280×800, bottom-first | 1734 | 22 | 23/23 | 36 | 1 | 1.23 ms |
+| Mobile 390×844, top-first | 0 | 19 | 19/19 | 39 | 1 | 0.99 ms |
+| Mobile 390×844, bottom-first | 1528 | 29 | 29/29 | 29 | 1 | 0.96 ms |
+
+All four cases passed independently. The browser-restored scroll position was retained before boot; only the visible frontier was completed; offscreen unfinished tasks remained masked; completed task IDs persisted after scrolling away and back; one incremental viewport refresh was recorded. Desktop worker configuration was 6 base / 8 maximum; compact configuration was 4 / 5. No page or console errors were recorded.
+
+## Typing, source typography, semantics and hyperlink regression
+
+- PASS — 5/5 active text tasks use original DOM Range reveal; 5/5 caret markers remain connected.
+- PASS — 0 cloned glyph nodes; original text node content remains unchanged.
+- PASS — source font sizes at 104.5px, 66px, 18px, 14px and 6px match their measured source size from the first visible grapheme; max measured anchor error is 0px.
+- PASS — 5/5 queued formatting runs apply after typing.
+- PASS — one semantic hyperlink task is queued and its link-tool sequence is retained.
+- PASS — typo insertion/hold/Backspace/correction fixture remains active.
+- PASS — source text color, text fill, decoration color and text shadow are preserved; no parent-wide phrase recoloring is introduced.
+- PASS — the semantic Structure heading is recognized; ordinary paragraph text remains non-heading.
+- PASS — no page or console errors.
+
+Typing cadence remains separately configured at `2.5`; build and agent speed multipliers do not alter character-level typing timing.
+
+## On-demand ruler lifecycle and layout-read budget
+
+- PASS — the ruler becomes visible for a real measuring/alignment task and aligns to the measured source shell top/left edges.
+- PASS — horizontal/vertical scale segments remain bounded (up to 176px / 140px in the desktop fixture); `projectionSegments=0`; no long crosshair projections are drawn.
+- PASS — after the snap history expires, the ruler retracts to `rulerVisible=false` and `rulerProgress=0` while six offscreen tasks remain pending.
+- PASS — scrolling to the remaining frontier does not replace the source root or activate a page-copy renderer.
+- PASS — `rulerShellMeasureCount` remains exactly `1` through the active ruler, retraction and subsequent scroll in the static fixture.
+- PASS — selection, hyperlink and ruler render paths use cached geometry; no `getBoundingClientRect()` call remains in the corresponding per-frame routines.
+
+## Render-loop optimizations
+
+- Reuse worker/editor and team-coordination scratch collections instead of allocating new arrays/maps in the repeated paint path.
+- Iterate bounded worker trails without `slice()` allocation.
+- Keep recent guide state bounded (36 registry entries, maximum four rendered records).
+- Cache caret, text-selection, hyperlink-target and shell-edge geometry at scan/refresh/resize/font invalidation; do not force layout during ordinary frame rendering.
+- Agent/task labels are disabled by default, while their opt-in configuration remains available.
+
+## Performance measurements
+
+The viewport matrix above records average sampled frame costs between **0.96ms and 1.23ms** on the included test surfaces. These numbers are fixture-level observations from individual runs, not a general guarantee or a direct apples-to-apples benchmark against v5.8.9 on the target site. Real-world performance depends on the page's DOM size, CSS effects, media decoding, fonts, nested scroll containers and browser/GPU. Use the exposed `averageFrameMs` and `lastFrameCostMs` metrics on the target deployment before further concurrency tuning.
+
+## Release acceptance and limitations
+
+The v6.0.3 release record documents focused tests for same-node source reveal, text styling, no canvas page painting, viewport retention, task editing, ruler retraction and hot-path geometry caching. The package does **not** certify the user's current GitHub `draft` branch: that branch was not fetched or modified in this session. It has not been committed or deployed. CSS Custom Highlight support is required for the native text Range reveal; unsupported browsers must retain the original visible DOM rather than silently switch to a cloned page renderer. Closed shadow roots, cross-origin iframe internals and protected canvas/WebGL drawing commands remain outside normal page-script inspection.
+
+
+---
+
+# Current Package Verification — v6.0.4 DOM-Native In-Place Reveal and Viewport-Edge Ruler
+
+## Test environment and scope
+
+- Browser: system Chromium launched through isolated Playwright processes.
+- Viewports: desktop 1280×800, mobile 390×844, source-element fixture 1180×820, ruler fixture 1100×820.
+- Scenarios: source-DOM identity, authored clipping, direct source frame/media reveal, native typing, desktop top/bottom, mobile top/bottom, semantic Structure recognition and on-demand ruler.
+- Each browser scenario was run independently. The combined multi-scenario invocation timed out after desktop-top; the remaining cases were rerun in fresh processes and passed individually.
+- These deterministic fixtures do not certify the inaccessible GitHub `draft` branch or every third-party website.
+
+## Static verification
+
+- PASS — `node --check js/everisteNoir-engine.js`.
+- PASS — `node tests/engine-invariants.test.cjs` (all source-DOM, masking, ruler, scheduler, typography and no-reduced-motion invariants).
+- PASS — `python -m py_compile tests/run-playwright-regressions.py`.
+- PASS — package source and documentation English-only check.
+
+## Original DOM identity and in-place surface reveal
+
+- PASS — original root, heading, source text node, source frame, source image and authored-clipped source element retain object identity during construction.
+- PASS — root/heading/frame/image geometry remains unchanged; frame and image mid-build tests report `[0,0,0,0]` CSS-pixel box deltas.
+- PASS — the active source frame is progressively revealed by `clip-path: inset(...)` on that same original frame. Captured progress: `0.24`; computed clip: `inset(37.787% round 13px)`.
+- PASS — the active source image is progressively revealed by `clip-path: inset(...)` on the same original `img`. Captured progress: `0.23`; computed clip: `inset(0px 0px 77.3779% round 8px)`; `document.images` remains `1`.
+- PASS — an authored polygon `clip-path` remains unchanged while an independent engine-owned `mask-image` is composed with it. The element stays visible and its mask remains viewport-gated.
+- PASS — explicit `data-cs="shape"` is authoritative; the same source element is not duplicated as a competing inferred frame task.
+- PASS — when a source-owned mask cannot be safely composed, the source element remains visible rather than being hidden and then appearing as a completed block. A dedicated fixture element owns both `clip-path` and `mask-image`; both computed values and the same node are preserved while its task remains pending with `source-visible-fallback`.
+- PASS — root stays visible at opacity `1`, with zero opacity transition; source element boxes do not grow/reflow to fit a separate page layout.
+- PASS — CSS Custom Highlight Ranges reveal the original text nodes. Source text content is unchanged; source color, text fill, decoration and text shadow are retained; caret nodes remain connected to the source task.
+- PASS — no cloned glyph or page tree appears in the overlay; canvas count is one effects/tool canvas only.
+- PASS — `copyRenderCount=0`, `sourceCanvasContentPaintCount=0`, `finishSnapshotValid=false`, `morphTransitionCount=0`, `handoffMode='source-dom-in-place'`.
+- PASS — source images are not duplicated/re-decoded by the DOM-native path; no browser/console errors.
+
+## Typing, typography and semantic tasks
+
+- PASS — 5/5 active text tasks use source-DOM Range reveal and 5/5 caret markers remain connected during typing.
+- PASS — zero cloned glyph nodes; original text node content stays unchanged.
+- PASS — source font sizes, colors, text shadow and decorations remain anchored to the measured DOM; typing is independent from agent/build speed.
+- PASS — 5/5 queued formatting runs commit after typing; one semantic hyperlink task retains its link-tool sequence.
+- PASS — typo/Backspace/correction state machine remains active.
+- PASS — semantic and named Structure headings are recognized; ordinary paragraph copy is not promoted to a heading.
+- PASS — no browser page or console errors.
+
+## Viewport-first desktop/mobile matrix
+
+| Scenario | Restored initial scroll | Initial viewport tasks | Completed/retained | Offscreen pending | Refreshes | Average sampled frame |
+|---|---:|---:|---:|---:|---:|---:|
+| Desktop 1280×800, top-first | 0 | 17 | 17/17 | 42 | 1 | 1.83 ms |
+| Desktop 1280×800, bottom-first | 1734 | 22 | 23/23 | 36 | 1 | 1.68 ms |
+| Mobile 390×844, top-first | 0 | 19 | 19/19 | 39 | 1 | 1.67 ms |
+| Mobile 390×844, bottom-first | 1528 | 29 | 29/29 | 29 | 1 | 1.63 ms |
+
+All four cases passed when run independently. Restored scroll position was retained; the visible frontier completed first; offscreen unfinished tasks remained pending/masked; and completed tasks stayed complete after scroll. Worker pool: 6 base / 8 max desktop and 4 base / 5 max mobile.
+
+## Viewport-edge ruler lifecycle
+
+- PASS — `rulerMode='viewport-edge-scales'`; the top scale spans 1100 CSS px and is 23 px high; the left scale spans 820 CSS px and is 23 px wide.
+- PASS — both scales slide inward from outside the top/left viewport edges only while active measuring/alignment work requests them.
+- PASS — coordinate ticks and labels are drawn on the edge scales; `fullViewportEdges=true` and `projectionSegments=0`; no long crosshair or worker-to-handle leader crosses the page.
+- PASS — after the last snap/request tail expires, `rulerVisible=false` and `rulerProgress=0` while four offscreen tasks remain pending.
+- PASS — scrolling to remaining work makes the ruler visible again without changing source-root identity or invoking a page-copy renderer.
+- PASS — `rulerShellMeasureCount=0`; the hot ruler path reads cached viewport/source anchors and does not measure the source shell.
+
+## Performance interpretation
+
+The latest v6.0.4 viewport fixture reruns measured average sampled frame costs between **1.63 ms and 1.83 ms** in these individual runs. These are fixture-level observations, not broad guarantees or a multi-sample benchmark of the user's live website. Actual frame cost depends on target DOM size, CSS filters, fonts, media decoding, nested scroll containers, browser and GPU. Do not reduce geometry accuracy, skip dependencies or reveal offscreen work early to improve benchmark numbers.
+
+## Release acceptance and limitations
+
+v6.0.4 passes the isolated Chromium scenarios for same-node source-element reveal, authored clip/mask composition, authored clip-plus-mask visible fallback, source text Range reveal, no canvas page painting, native typing, formatting/hyperlink, Structure recognition, desktop/mobile viewport retention and ruler retraction/re-entry. CSS Custom Highlight is required for native text Range reveal; when unavailable, source text must remain visible rather than falling back to a canvas text replica. Closed Shadow DOM, cross-origin iframe internals and protected Canvas/WebGL content remain outside ordinary page-script inspection.
+
+The GitHub `draft` branch was not fetched or modified in this session. This archive certifies only the local package and its included fixtures; it has not been committed or deployed.
+
+
+---
+
+# Current Package Verification — v6.0.5 DOM-Native Repeated-Frame Copy Tool
+
+Date: 2026-12-01
+
+## Static checks
+
+- `node --check js/everisteNoir-engine.js` — PASS.
+- `node tests/engine-invariants.test.cjs` — PASS (12 invariant groups).
+- `python -m py_compile tests/run-playwright-regressions.py` — PASS.
+- The selected renderer still contains no `prefers-reduced-motion` handling, page snapshot/copy handoff or canvas page-content painter.
+
+## New repeated-frame copy-tool regression
+
+Chromium fixture: 960 × 900, two sibling `.copy-card` frame elements.
+
+- The second frame was associated with `copy-master` (`duplicateIndex = 1`) and entered `duplicate-drag` at task progress 0.21.
+- The target remained source-masked at `inset(50% round 10px)` until the wireframe reached its measured target slot.
+- The original master and target DOM node identities remained unchanged. Both measured bounding boxes had a maximum delta of **0 px**.
+- Target text and image count remained unchanged; no page-content nodes were present in the overlay shadow root.
+- `copyToolPaintCount = 24` during the captured drag; it reached 113 by the native commit sample.
+- `copyRenderCount = 0`, `sourceCanvasContentPaintCount = 0`, `morphTransitionCount = 0`; page and console errors: 0.
+- The original target element reached `done` and became visible in its original slot.
+
+The fixture verifies the visual copy gesture only. It does not copy a DOM node, duplicate image bytes, synthesize page text or alter source layout geometry.
+
+## Regression matrix
+
+| Scenario | Result | Recorded details | Browser errors |
+|---|---|---|---:|
+| Source DOM identity / style | PASS | Root, heading, text node, frame, image and clipped elements retained; original content/geometry unchanged | 0 |
+| Source element reveal | PASS | Frame and image reveal in place; authored clip preserved with independent mask; mask-owned fallback remains visible | 0 |
+| Word-like native typing | PASS | 5 active text tasks / 5 source carets; 0 cloned glyph nodes; 5/5 formatting passes; 1 hyperlink task | 0 |
+| Repeated-frame copy tool | PASS | Master → copy association; active drag; source target masked before commit; 0 px geometry delta; no page painting | 0 |
+| Desktop top-first | PASS | 1280 × 800; 17/17 initial viewport tasks retained; average sampled frame 1.50 ms | 0 |
+| Desktop bottom-first | PASS | 1280 × 800; restored `scrollY=1734`; 23/23 initial tasks retained; average sampled frame 1.51 ms | 0 |
+| Mobile top-first | PASS | 390 × 844; 19/19 initial viewport tasks retained; average sampled frame 1.44 ms | 0 |
+| Mobile bottom-first | PASS | 390 × 844; restored `scrollY=1528`; 29/29 initial viewport tasks retained; average sampled frame 1.32 ms | 0 |
+| Structure recognition | PASS | Semantic heading, named heading and ordinary paragraph recognized | 0 |
+| On-demand rulers | PASS | 1100 × 820 scale matches viewport edges; rulers retract and re-enter on scroll; shell measure count 0 | 0 |
+
+Frame costs are local fixture measurements, not guarantees for arbitrary websites, browsers, GPUs or user devices. Tests were run in isolated Chromium scenarios; the live GitHub Pages branch was not fetched or tested.
+
+## Release assessment
+
+The v6.0.5 copy-tool gap is closed at the renderer and regression-fixture level. The destination remains a measured original DOM element and is revealed only after the empty transfer outline reaches it. The historical v6.0.4 source-DOM, native typing, ruler, viewport retention and clip/mask behavior remained passing in the rerun matrix above.

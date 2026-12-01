@@ -1,5 +1,5 @@
 /*
- * EVERISTENOIR — DOM-aware geometric swarm builder (v5.8.9)
+ * EVERISTENOIR — DOM-native in-place swarm builder (v6.0.5)
  *
  * Original implementation based on public descriptions and observed behavior
  * of self-building-page projects. No source code, cursor artwork, or assets are
@@ -15,9 +15,9 @@
  * invent a second layout and force it to imitate the original.
  *
  * Architecture:
- *   Original DOM scan -> immutable source blueprint -> visible-viewport task
- *   frontier -> worker pool -> source-anchored typing / delayed formatting.
- *   The renderer is an overlay of measured source geometry, never a replacement layout.
+ *   Original DOM scan -> immutable source blueprint -> source-element masks ->
+ *   visible-viewport task frontier -> worker pool -> native Range typing.
+ *   Source elements and text nodes are the rendered website; canvas paints tools only.
  *
  * data-swarm is an optional hint. New semantic HTML and ordinary styled
  * components are discovered automatically.
@@ -40,18 +40,25 @@
     showInspector: false,
     showLiveStatus: false,
     showGuides: true,
+    showAgentLabels: false,
+    showTaskLabels: false,
     continuousIdle: true,
-    version: '5.8.9',
+    version: '6.0.5',
     typingFontFamily: 'Arial, sans-serif',
     typingSpeed: 2.5,
     agentSpeed: 2.4,
-    maxDpr: 1.75,
+    maxDpr: smallViewport ? 1.25 : 1.5,
     agentDots: smallViewport ? 5 : 8,
     agentCursors: smallViewport ? 5 : 8, // Backward-compatible alias
     typingFitPadding: 6,
     buildPolicy: 'visible-viewport-only',
     buildViewportMargin: 0.035
   }, window.EveristeNoirSwarmConfig || {});
+
+  // v6.0.5 is intentionally DOM-native: never paint a second copy of page content.
+  const SOURCE_DOM_MODE = true;
+  const SOURCE_TEXT_HIGHLIGHT_SUPPORTED = typeof window.Highlight === 'function'
+    && !!window.CSS?.highlights && typeof window.CSS.highlights.set === 'function';
 
   function resolveRoot(value) {
     if (value && typeof value !== 'string') return value;
@@ -119,14 +126,372 @@
           box-shadow: none !important; outline-color: transparent !important;
           border-color: transparent !important;
         }
+        [data-everiste-source-hidden="true"] { visibility: hidden !important; pointer-events: none !important; }
+        [data-everiste-source-text-mask="true"] {
+          color: transparent !important;
+          -webkit-text-fill-color: transparent !important;
+          text-shadow: none !important;
+          text-decoration-color: transparent !important;
+        }
+        ::highlight(everisteNoirSourceTyping) {
+          background-color: transparent !important;
+        }
       `;
       document.head.append(layerVisibilityStyle);
     }
     return layerVisibilityStyle;
   }
 
+  function ensureSourceTaskRule(task, mode = 'clip-path') {
+    if (!task?.el?.setAttribute) return null;
+    ensureLayerVisibilityStyle();
+    if (sourceTaskRules.has(task)) return sourceTaskRules.get(task);
+    if (!sourceDomStyleElement?.isConnected) {
+      sourceDomStyleElement = document.getElementById('noir-swarm-source-dom-rules');
+      if (!sourceDomStyleElement) {
+        sourceDomStyleElement = document.createElement('style');
+        sourceDomStyleElement.id = 'noir-swarm-source-dom-rules';
+        document.head.append(sourceDomStyleElement);
+      }
+      sourceDomStyleSheet = sourceDomStyleElement.sheet;
+    }
+    if (!sourceDomStyleSheet) return null;
+    const id = String(++sourceTaskRuleId);
+    const selector = `[data-everiste-source-build-id="${id}"]`;
+    const ruleText = mode === 'mask-image'
+      ? `${selector}{mask-image:var(--everiste-source-mask,linear-gradient(transparent,transparent)) !important;-webkit-mask-image:var(--everiste-source-mask,linear-gradient(transparent,transparent)) !important;}`
+      : `${selector}{clip-path:var(--everiste-source-clip,inset(0 100% 0 0)) !important;}`;
+    let index = sourceDomStyleSheet.cssRules.length;
+    sourceDomStyleSheet.insertRule(ruleText, index);
+    const rule = sourceDomStyleSheet.cssRules[index];
+    task.sourceBuildId = id;
+    task.sourceBuildRule = rule;
+    task.el.setAttribute('data-everiste-source-build-id', id);
+    sourceTaskRules.set(task, { id, rule, mode });
+    return { id, rule, mode };
+  }
+
+  function ensureSourceTextOwnerRule(owner, sourceStyle = null) {
+    if (!owner?.setAttribute) return null;
+    const existing = sourceTextOwnerRecords.get(owner);
+    if (existing) return existing;
+    if (!sourceTextStyleElement?.isConnected) {
+      sourceTextStyleElement = document.getElementById('noir-swarm-source-text-rules');
+      if (!sourceTextStyleElement) {
+        sourceTextStyleElement = document.createElement('style');
+        sourceTextStyleElement.id = 'noir-swarm-source-text-rules';
+        document.head.append(sourceTextStyleElement);
+      }
+      sourceTextStyleSheet = sourceTextStyleElement.sheet;
+    }
+    if (!sourceTextStyleSheet) return null;
+    const computed = sourceStyle || getComputedStyle(owner);
+    const color = computed.color || 'currentColor';
+    const fill = computed.textFillColor || computed.webkitTextFillColor || color;
+    const decoration = computed.textDecorationColor || color;
+    const shadow = computed.textShadow || 'none';
+    const id = String(++sourceTextOwnerRuleId);
+    const selector = `[data-everiste-source-text-owner-id="${id}"]::highlight(everisteNoirSourceTyping)`;
+    const ruleText = `${selector}{color:${color}!important;-webkit-text-fill-color:${fill}!important;text-decoration-color:${decoration}!important;text-shadow:${shadow}!important;}`;
+    const index = sourceTextStyleSheet.cssRules.length;
+    sourceTextStyleSheet.insertRule(ruleText, index);
+    const record = { id, rule: sourceTextStyleSheet.cssRules[index], color, fill, decoration, shadow };
+    owner.setAttribute('data-everiste-source-text-owner-id', id);
+    sourceTextOwnerRecords.set(owner, record);
+    return record;
+  }
+
+  function compactSourceTextOwnerRules() {
+    if (!sourceTextStyleSheet) return;
+    const active = [...sourceTextOwnerRecords.entries()];
+    while (sourceTextStyleSheet.cssRules.length) sourceTextStyleSheet.deleteRule(sourceTextStyleSheet.cssRules.length - 1);
+    for (const [owner, record] of active) {
+      const selector = `[data-everiste-source-text-owner-id="${record.id}"]::highlight(everisteNoirSourceTyping)`;
+      const index = sourceTextStyleSheet.cssRules.length;
+      sourceTextStyleSheet.insertRule(`${selector}{color:${record.color}!important;-webkit-text-fill-color:${record.fill}!important;text-decoration-color:${record.decoration}!important;text-shadow:${record.shadow}!important;}`, index);
+      record.rule = sourceTextStyleSheet.cssRules[index];
+    }
+    sourceTextRuleRemovalCount = 0;
+  }
+
+  function sourceClipFor(task, progress) {
+    const hidden = clamp(1 - progress) * 100;
+    const radius = Math.max(0, Math.min(32, Number(task.style?.borderRadius) || 0));
+    // Containers, controls and vector-like surfaces expand outward from their
+    // measured center; they never grow or reflow as a replacement rectangle.
+    if (['frame', 'shape', 'control'].includes(task.kind)) {
+      const inset = hidden * .5;
+      return `inset(${inset}% ${inset}% ${inset}% ${inset}% round ${radius}px)`;
+    }
+    const direction = task.kind === 'media' ? (task.mediaDirection || 't') : 'l';
+    if (direction === 'r') return `inset(0 0 0 ${hidden}% round ${radius}px)`;
+    if (direction === 'b') return `inset(${hidden}% 0 0 0 round ${radius}px)`;
+    if (direction === 't') return `inset(0 0 ${hidden}% 0 round ${radius}px)`;
+    if (task.kind === 'line' && (task.docRect?.h || 0) > (task.docRect?.w || 0)) {
+      return `inset(0 0 ${hidden}% 0)`;
+    }
+    return `inset(0 ${hidden}% 0 0 round ${radius}px)`;
+  }
+
+  function sourceMaskImageFor(task, progress) {
+    const p = clamp(progress);
+    if (['frame', 'shape', 'control'].includes(task.kind)) {
+      const edge = p * 100;
+      const feather = Math.min(2.5, Math.max(.35, (1 - p) * 2.5));
+      const solid = Math.max(0, edge - feather);
+      return `radial-gradient(ellipse at center, #000 0%, #000 ${solid}%, transparent ${edge}%)`;
+    }
+    const direction = task.kind === 'media' ? (task.mediaDirection || 't') : 'l';
+    const edge = p * 100;
+    const feather = Math.min(2.5, Math.max(.35, (1 - p) * 2.5));
+    const solid = Math.max(0, edge - feather);
+    if (direction === 'r') return `linear-gradient(to left, #000 0%, #000 ${solid}%, transparent ${edge}%)`;
+    if (direction === 'b') return `linear-gradient(to top, #000 0%, #000 ${solid}%, transparent ${edge}%)`;
+    if (direction === 't') return `linear-gradient(to bottom, #000 0%, #000 ${solid}%, transparent ${edge}%)`;
+    return `linear-gradient(to right, #000 0%, #000 ${solid}%, transparent ${edge}%)`;
+  }
+
+  function applySourceElementMask(task) {
+    if (!SOURCE_DOM_MODE || !task?.el?.setAttribute || task.el === root) return false;
+    const el = task.el;
+    const ownedEntry = sourceTaskRules.get(task);
+    if (ownedEntry) {
+      task.sourceMaskMode = ownedEntry.mode;
+      task.layerHiddenByEngine = true;
+      return true;
+    }
+    const style = getComputedStyle(el);
+    // A page-authored clip-path must remain intact. Compose our progressive
+    // reveal as a separate CSS mask layer; clip-path and mask-image intersect,
+    // so the source's clipped silhouette is preserved throughout construction.
+    // If the author already owns mask-image or the browser cannot compose it,
+    // prefer an always-visible source element over an atomic hide/reveal snap.
+    const hasAuthoredClip = style.clipPath && style.clipPath !== 'none';
+    const hasAuthoredMask = style.maskImage && style.maskImage !== 'none';
+    const canComposeMask = !!(window.CSS?.supports?.('mask-image', 'linear-gradient(#000, transparent)'));
+    if (hasAuthoredClip && (hasAuthoredMask || !canComposeMask)) {
+      task.sourceMaskMode = 'source-visible-fallback';
+      task.layerHiddenByEngine = false;
+      return true;
+    }
+    const entry = ensureSourceTaskRule(task, hasAuthoredClip ? 'mask-image' : 'clip-path');
+    if (!entry) {
+      // A rule allocation failure must degrade to the visible source layer.
+      task.sourceMaskMode = 'source-visible-fallback';
+      task.layerHiddenByEngine = false;
+      return true;
+    }
+    if (entry.mode === 'mask-image') entry.rule.style.setProperty('--everiste-source-mask', sourceMaskImageFor(task, 0));
+    else entry.rule.style.setProperty('--everiste-source-clip', sourceClipFor(task, 0));
+    task.sourceMaskMode = entry.mode;
+    task.sourceLastProgress = 0;
+    task.layerHiddenByEngine = true;
+    return true;
+  }
+
+  function updateSourceElementReveal(task, progress) {
+    if (!SOURCE_DOM_MODE || !task?.el || task.kind === 'text' || task.el === root) return;
+    const p = clamp(progress);
+    if (task.sourceMaskMode === 'source-visible-fallback') {
+      if (p >= .999) clearSourceElementMask(task);
+      return;
+    }
+    const entry = sourceTaskRules.get(task);
+    if (!entry) return;
+    if (task.sourceLastProgress != null && Math.abs(p - task.sourceLastProgress) < .004) return;
+    if (entry.mode === 'mask-image') entry.rule.style.setProperty('--everiste-source-mask', sourceMaskImageFor(task, p));
+    else entry.rule.style.setProperty('--everiste-source-clip', sourceClipFor(task, p));
+    task.sourceLastProgress = p;
+    if (p >= .999) clearSourceElementMask(task);
+  }
+
+  function clearSourceElementMask(task) {
+    if (!task?.el) return;
+    task.el.removeAttribute('data-everiste-source-hidden');
+    task.el.removeAttribute('data-everiste-source-build-id');
+    const entry = sourceTaskRules.get(task);
+    if (entry && sourceDomStyleSheet) {
+      // The attribute is already removed, so a stale selector is inert. Avoid
+      // an O(n) cssRules search for every completion; compact in bounded batches.
+      sourceRuleRemovalCount++;
+      if (sourceRuleRemovalCount >= SOURCE_RULE_COMPACT_BATCH) compactSourceTaskRules();
+    }
+    sourceTaskRules.delete(task);
+    task.sourceBuildRule = null;
+    task.sourceBuildId = null;
+    task.sourceMaskMode = null;
+    task.sourceLastProgress = null;
+    if (task.kind !== 'text') task.layerHiddenByEngine = false;
+  }
+
+  function compactSourceTaskRules() {
+    if (!sourceDomStyleSheet) return;
+    const active = [...sourceTaskRules.entries()];
+    while (sourceDomStyleSheet.cssRules.length) sourceDomStyleSheet.deleteRule(sourceDomStyleSheet.cssRules.length - 1);
+    for (const [task, entry] of active) {
+      const selector = `[data-everiste-source-build-id="${entry.id}"]`;
+      const index = sourceDomStyleSheet.cssRules.length;
+      const ruleText = entry.mode === 'mask-image'
+        ? `${selector}{mask-image:var(--everiste-source-mask,linear-gradient(transparent,transparent)) !important;-webkit-mask-image:var(--everiste-source-mask,linear-gradient(transparent,transparent)) !important;}`
+        : `${selector}{clip-path:var(--everiste-source-clip,inset(0 100% 0 0)) !important;}`;
+      sourceDomStyleSheet.insertRule(ruleText, index);
+      entry.rule = sourceDomStyleSheet.cssRules[index];
+      task.sourceBuildRule = entry.rule;
+    }
+    sourceRuleRemovalCount = 0;
+  }
+
+  function ensureSourceTypingHighlight() {
+    if (!SOURCE_TEXT_HIGHLIGHT_SUPPORTED) return false;
+    if (!sourceTypingHighlight) {
+      try {
+        sourceTypingHighlight = new window.Highlight();
+        CSS.highlights.set('everisteNoirSourceTyping', sourceTypingHighlight);
+      } catch (_) { sourceTypingHighlight = null; return false; }
+    }
+    ensureLayerVisibilityStyle();
+    return true;
+  }
+
+  function applySourceTextMask(task) {
+    if (!SOURCE_DOM_MODE || task?.kind !== 'text' || !task.parts?.length || !ensureSourceTypingHighlight()) return false;
+    if (task.sourceTextOwners?.length) return true;
+    const ownerStyles = new Map();
+    for (const part of task.parts) {
+      const owner = part.node?.parentElement;
+      if (owner?.setAttribute && !ownerStyles.has(owner)) ownerStyles.set(owner, part.style);
+    }
+    const owners = [...ownerStyles.keys()];
+    task.sourceTextOwners = owners;
+    for (const owner of owners) {
+      const ownerRule = ensureSourceTextOwnerRule(owner, ownerStyles.get(owner));
+      if (!ownerRule) continue;
+      let tasksForOwner = sourceTextOwnerTasks.get(owner);
+      if (!tasksForOwner) { tasksForOwner = new Set(); sourceTextOwnerTasks.set(owner, tasksForOwner); }
+      tasksForOwner.add(task);
+      owner.setAttribute('data-everiste-source-text-mask', 'true');
+    }
+    task.sourceVisibleCount = 0;
+    task.sourceHighlightedRanges = task.sourceHighlightedRanges || new Set();
+    task.layerHiddenByEngine = true;
+    sourceTextTasks.add(task);
+    return true;
+  }
+
+  function sourceCaretPoint(task, boundary) {
+    const parts = task.parts || [];
+    if (!parts.length) return null;
+    const n = clamp(Math.round(boundary), 0, parts.length);
+    const next = n < parts.length ? parts[n] : null;
+    const previous = n > 0 ? parts[n - 1] : null;
+    const part = next || previous;
+    // setDocRect() already measured each grapheme's exact Range box. Reuse that
+    // immutable blueprint during animation instead of querying live layout on
+    // every frame; scroll/resize/font observers refresh the source geometry.
+    const rect = next?.rect || next?.fallbackRect || previous?.rect || previous?.fallbackRect;
+    if (!rect) return null;
+    const rtl = part?.style?.direction === 'rtl';
+    const x = next ? (rtl ? rect.x + rect.w : rect.x) : (rtl ? rect.x : rect.x + rect.w);
+    return { x: x - scrollX, y: rect.y - scrollY, h: rect.h,
+      fontSize: Number(part.style?.fontSize) || 16 };
+  }
+
+  function updateSourceTextReveal(task, revealCount, caretBoundary, state, renderTime) {
+    if (!applySourceTextMask(task)) return false;
+    const parts = task.parts || [];
+    const previous = task.sourceVisibleCount || 0;
+    const nextCount = clamp(Math.floor(revealCount), 0, parts.length);
+    for (let i = previous; i < nextCount; i++) {
+      const range = parts[i]?.range;
+      if (range) {
+        try { sourceTypingHighlight.add(range); task.sourceHighlightedRanges.add(range); } catch (_) {}
+      }
+    }
+    for (let i = nextCount; i < previous; i++) {
+      const range = parts[i]?.range;
+      if (range) {
+        try { sourceTypingHighlight.delete(range); } catch (_) {}
+        task.sourceHighlightedRanges.delete(range);
+      }
+    }
+    task.sourceVisibleCount = nextCount;
+
+    if (!task.sourceCaret && typingLayer && task.state !== 'done') {
+      const caret = document.createElement('span');
+      caret.className = 'noir-typing-caret';
+      caret.setAttribute('aria-hidden', 'true');
+      task.sourceCaret = caret;
+      typingLayer.append(caret);
+    }
+    const caret = task.sourceCaret;
+    const point = sourceCaretPoint(task, caretBoundary);
+    if (caret && point && task.state !== 'done') {
+      const h = Math.max(8, Math.min(point.h * .82, point.fontSize * .92));
+      const caretLeft = `${point.x}px`;
+      const caretTop = `${point.y + Math.max(0, (point.h - h) * .5)}px`;
+      const caretHeight = `${h}px`;
+      const caretVisibility = task.worker?.state === 'approach' ? 'hidden' : 'visible';
+      const cached = task.sourceCaretLayout;
+      if (!cached || cached.left !== caretLeft || cached.top !== caretTop || cached.height !== caretHeight) {
+        caret.style.left = caretLeft;
+        caret.style.top = caretTop;
+        caret.style.height = caretHeight;
+        task.sourceCaretLayout = { left: caretLeft, top: caretTop, height: caretHeight };
+      }
+      if (caret.style.visibility !== caretVisibility) caret.style.visibility = caretVisibility;
+      const keyAction = ['insert', 'mistake', 'backspace'].includes(state?.current?.kind);
+      if (keyAction || (state?.lastInputToken ?? -1) !== (task.sourceLastInputToken ?? -1)) task.sourceCaretLastInputAt = renderTime;
+      task.sourceLastInputToken = state?.lastInputToken ?? -1;
+      const idleFor = Math.max(0, renderTime - (task.sourceCaretLastInputAt || renderTime));
+      const blinking = idleFor >= TYPE_CARET_IDLE_WAIT_MS && task.textMode !== 'words';
+      caret.classList.toggle('is-blinking', blinking);
+    }
+    if (nextCount >= parts.length && task.state === 'done') clearSourceTextMask(task);
+    return true;
+  }
+
+  function clearSourceTextMask(task) {
+    if (!task) return;
+    if (task.sourceHighlightedRanges && sourceTypingHighlight) {
+      for (const range of task.sourceHighlightedRanges) {
+        try { sourceTypingHighlight.delete(range); } catch (_) {}
+      }
+      task.sourceHighlightedRanges.clear();
+    }
+    for (const owner of task.sourceTextOwners || []) {
+      const tasksForOwner = sourceTextOwnerTasks.get(owner);
+      tasksForOwner?.delete(task);
+      if (!tasksForOwner?.size) {
+        owner.removeAttribute('data-everiste-source-text-mask');
+        owner.removeAttribute('data-everiste-source-text-owner-id');
+        sourceTextOwnerTasks.delete(owner);
+        sourceTextOwnerRecords.delete(owner);
+        sourceTextRuleRemovalCount++;
+        if (sourceTextRuleRemovalCount >= SOURCE_TEXT_RULE_COMPACT_BATCH) compactSourceTextOwnerRules();
+      }
+    }
+    task.sourceTextOwners = [];
+    task.sourceVisibleCount = 0;
+    task.sourceCaret?.remove();
+    task.sourceCaret = null;
+    task.sourceCaretLayout = null;
+    sourceTextTasks.delete(task);
+    task.layerHiddenByEngine = false;
+  }
+
   function setTaskLayerHidden(task, hidden) {
-    if (!task?.el?.setAttribute || !livePageExposed || !incrementalBuildMode) return;
+    if (!task?.el?.setAttribute) return;
+    if (SOURCE_DOM_MODE) {
+      if (!hidden) {
+        if (task.kind === 'text') clearSourceTextMask(task);
+        else clearSourceElementMask(task);
+        return;
+      }
+      if (task.kind === 'text') applySourceTextMask(task);
+      else applySourceElementMask(task);
+      return;
+    }
+    if (!livePageExposed || !incrementalBuildMode) return;
     if (task.kind === 'frame') {
       if (hidden) { ensureLayerVisibilityStyle(); task.el.setAttribute('data-everiste-swarm-frame-hidden', 'true'); }
       else task.el.removeAttribute('data-everiste-swarm-frame-hidden');
@@ -139,6 +504,10 @@
 
   function clearTaskLayerHidden(task) {
     if (!task?.el?.removeAttribute) return;
+    if (SOURCE_DOM_MODE) {
+      if (task.kind === 'text') clearSourceTextMask(task);
+      else clearSourceElementMask(task);
+    }
     task.el.removeAttribute('data-everiste-swarm-layer-hidden');
     task.el.removeAttribute('data-everiste-swarm-frame-hidden');
     task.layerHiddenByEngine = false;
@@ -149,7 +518,7 @@
   // off-screen sections from appearing fully designed before the visitor sees
   // an agent reconstruct them. The root itself is never masked.
   function hideUnfinishedTaskLayers(visibleOnly = false) {
-    if (!livePageExposed || !incrementalBuildMode) return 0;
+    if (!SOURCE_DOM_MODE && (!livePageExposed || !incrementalBuildMode)) return 0;
     const source = visibleOnly ? visiblePaintTasks : tasks;
     let hidden = 0;
     for (const task of source) {
@@ -180,38 +549,37 @@
   }
 
   function exposeInitialViewport(t = now()) {
-    if (livePageExposed || destroyed) return false;
-    // Initial handoff is scoped to the viewport that was restored before boot.
-    // A stale worker from a task that has just moved outside that viewport must
-    // never block the first reveal. Release those offscreen assignments, then
-    // wait only for the visible source layers to finish.
+    if (initialViewportRecorded || destroyed) return false;
+    // In source-DOM mode the original page is never hidden. This marker only
+    // records when the initially restored viewport has finished its own tasks.
     const visible = tasks.filter((task) => taskInBuildViewport(task, .025));
     if (!visible.length || visible.some((task) => task.state !== 'done')) return false;
     releaseDistantAssignments();
-    setBuildingState(false);
-    livePageExposed = true;
-    incrementalBuildMode = true;
-    // The current viewport has been built; keep every unseen/pending layer
-    // masked until its own viewport turn. This is the key viewport-only rule.
-    hideUnfinishedTaskLayers(false);
+    initialViewportRecorded = true;
     initialViewportExposedAt = t;
+    initialViewportBuildDurationMs = Math.max(0, t - engineBootStartedAt);
     initialViewportTaskCount = visible.length;
     queueDirty = true;
-    syncPhase('initial-viewport-exposed');
-    emitEvent('viewportreveal', { taskCount: visible.length, handoffMode: 'direct-source-dom', morphTransitionCount: 0, scrollY });
+    syncPhase('initial-viewport-built-in-place');
+    emitEvent('viewportbuildcomplete', { taskCount: visible.length, renderMode: 'source-dom-in-place', handoffMode: 'none', morphTransitionCount: 0, scrollY });
     return true;
   }
 
   function setBuildingState(building) {
-    // Hide the real page only for the first reconstruction. Opacity on a large
-    // page forces an expensive full-page compositor layer and made the reveal
-    // look like a reload on some GPUs. Visibility preserves layout without
-    // asking the compositor to animate every pixel of the document.
+    // v6 never conceals the page root or a second page copy. aria-busy is the
+    // only root-level state; individual source nodes are progressively clipped.
+    if (SOURCE_DOM_MODE) {
+      html.classList.remove('swarm-building');
+      root.removeAttribute('data-everiste-swarm-hidden');
+      if (building) root.setAttribute('aria-busy', 'true');
+      else if (originalAriaBusy === null) root.removeAttribute('aria-busy');
+      else root.setAttribute('aria-busy', originalAriaBusy);
+      livePageExposed = true;
+      incrementalBuildMode = true;
+      return;
+    }
     if (building && !livePageExposed) {
       html.classList.add('swarm-building');
-      // A dedicated root marker is deliberately excluded from the observer's
-      // attribute filter. Mutating root.style here used to make our own
-      // visibility toggle look like site content and schedule a new rebuild.
       if (!rootVisibilityRule && document.head) {
         rootVisibilityRule = document.getElementById('noir-swarm-root-visibility');
         if (!rootVisibilityRule) {
@@ -233,6 +601,7 @@
       else root.setAttribute('aria-busy', originalAriaBusy);
     }
   }
+
   const rootStyle = getComputedStyle(document.documentElement);
   const cssVar = (name, fallback) => rootStyle.getPropertyValue(name).trim() || fallback;
   const swarmHint = (el) => el?.getAttribute?.('data-swarm') || '';
@@ -285,6 +654,9 @@
   let vh = innerHeight;
   let dpr = Math.min(devicePixelRatio || 1, 2);
   let canvas = null;
+  let legacyCanvasContentPaintCount = 0;
+  // Counts canvas-only copy-tool marks; it never counts or paints page content.
+  let copyToolPaintCount = 0;
   let ctx = null;
   let overlayHost = null;
   let overlayShadow = null;
@@ -339,7 +711,25 @@
   let glowSpriteCache = new Map();
   let rootVisibilityRule = null;
   let layerVisibilityStyle = null;
+  let sourceDomStyleElement = null;
+  let sourceDomStyleSheet = null;
+  let sourceTaskRuleId = 0;
+  const sourceTaskRules = new Map();
+  let sourceRuleRemovalCount = 0;
+  const SOURCE_RULE_COMPACT_BATCH = 48;
+  const sourceTextOwnerTasks = new WeakMap();
+  const sourceTextOwnerRecords = new Map();
+  let sourceTextStyleElement = null;
+  let sourceTextStyleSheet = null;
+  let sourceTextOwnerRuleId = 0;
+  let sourceTextRuleRemovalCount = 0;
+  const SOURCE_TEXT_RULE_COMPACT_BATCH = 48;
+  const sourceTextTasks = new Set();
+  let sourceTypingHighlight = null;
+  let initialViewportRecorded = false;
   let initialViewportExposedAt = 0;
+  let initialViewportBuildDurationMs = 0;
+  let engineBootStartedAt = now();
   let initialViewportTaskCount = 0;
   let typoTaskCount = 0;
   // Font-fit overrides are scoped to text tasks and applied through a dedicated
@@ -365,7 +755,7 @@
   let textColorReviewCount = 0;
   let sharedTextPalette = null;
   const GLOW_INTENSITY = clamp(config.glowIntensity == null ? .18 : Number(config.glowIntensity), .04, .45);
-  const revealDuration = 0; // v5.8.9 hands off to the source DOM in one paint; no morph/crossfade.
+  const revealDuration = 0; // v6 renders the original DOM in place; no clone handoff exists.
   let ambientMode = false;
   let ambientStartedAt = 0;
   let ambientMotes = [];
@@ -378,6 +768,10 @@
   let studioStartedAt = now();
   let rulerVisible = false;
   let rulerProgress = 0;
+  let rulerGeometry = null;
+  let rulerLastNeedAt = 0;
+  let rulerLastUpdateAt = 0;
+  const rulerShellMeasureCount = 0;
   let destroyed = false;
   let mutationTimer = 0;
   let isRefreshing = false;
@@ -392,6 +786,8 @@
   // This avoids filtering and sorting the entire (potentially 5,000-node) task graph
   // on every paint frame while preserving newest-first guide selection.
   const recentGuideTasks = new Set();
+  const editorActiveWorkerScratch = [];
+  const teamCoordinationGroups = new Map();
   let taskAncestors = new WeakSet();
   let engineApi = null;
   let lastReportedPhase = 'booting';
@@ -426,7 +822,7 @@
     Object.assign(overlayHost.style, {
       position: 'fixed', inset: '0', width: '100vw', height: '100vh',
       zIndex: '2147483000', pointerEvents: 'none', display: 'block',
-      contain: 'strict', isolation: 'isolate', transform: 'translateZ(0)'
+      contain: 'strict', isolation: 'isolate'
     });
     overlayShadow = overlayHost.attachShadow ? overlayHost.attachShadow({ mode: 'open' }) : overlayHost;
     if (overlayShadow !== overlayHost) {
@@ -446,13 +842,12 @@
     Object.assign(canvas.style, {
       position: 'absolute', inset: '0', width: '100%', height: '100%',
       zIndex: '1', pointerEvents: 'none', display: 'block', opacity: '1',
-      transition: 'opacity 460ms cubic-bezier(.2,.7,.2,1)', contain: 'strict'
+      transition: 'none', contain: 'strict'
     });
     ctx = canvas.getContext('2d', { alpha: true, desynchronized: true });
     if (!ctx) throw new Error('Canvas 2D context is unavailable');
-    finishSnapshotCanvas = document.createElement('canvas');
-    finishSnapshotCanvas.width = 1; finishSnapshotCanvas.height = 1;
-    finishSnapshotCtx = finishSnapshotCanvas.getContext('2d', { alpha: true, desynchronized: true });
+    finishSnapshotCanvas = null;
+    finishSnapshotCtx = null;
     typingLayer = document.createElement('div');
     typingLayer.className = 'noir-swarm-typing-layer';
     Object.assign(typingLayer.style, {
@@ -461,35 +856,16 @@
     });
     typingCss = document.createElement('style');
     typingCss.textContent = `
-      .noir-typing-wrap { position: fixed; inset: 0; width: 100vw; height: 100vh;
-        pointer-events: none; overflow: visible; z-index: 2; color: #fff; }
-      /* Every typed grapheme is anchored to its source Range captured during
-         the initial page scan. No cloned paragraph is allowed to reflow. */
-      .noir-typing-glyph { position: absolute !important; display: block !important;
-        box-sizing: content-box !important; margin: 0 !important; padding: 0 !important;
-        border: 0 !important; outline: 0 !important; white-space: pre !important;
-        width: max-content !important; max-width: none !important; min-width: 0 !important;
-        overflow: visible !important; pointer-events: none !important;
-        color: #fff !important; -webkit-text-fill-color: #fff !important;
-        font-family: var(--noir-typing-font, Arial, sans-serif) !important;
-        font-weight: 400 !important; font-style: normal !important;
-        text-decoration: none !important; text-shadow: none !important;
-        font-variant: normal !important; font-variation-settings: normal !important;
-        text-transform: none !important; transform-origin: left center !important; }
-      /* Absolute caret is placed at the measured source insertion boundary. */
-      .noir-typing-caret { display: block !important; box-sizing: content-box !important;
-        width: 0 !important; min-width: 0 !important; max-width: 0 !important;
-        height: .82em; padding: 0 !important; margin: 0 !important;
-        border: 0 !important; border-left: 2px solid #fff !important; border-radius: 0 !important;
-        background: transparent !important; color: #fff !important; opacity: 1;
-        line-height: 1 !important; pointer-events: none !important;
-        position: absolute !important; z-index: 5 !important;
-        box-shadow: none !important; transform: none !important; }
-      .noir-typing-caret.is-blinking { animation: noir-word-caret-blink 1060ms steps(1, end) infinite !important; }
-      @keyframes noir-word-caret-blink {
-        0%, 49.999% { opacity: 1; }
-        50%, 100% { opacity: 0; }
-      }
+      /* The only DOM node rendered above source content is the real insertion caret. */
+      .noir-typing-caret { display:block !important; box-sizing:content-box !important;
+        width:0 !important; min-width:0 !important; max-width:0 !important;
+        height:.82em; padding:0 !important; margin:0 !important;
+        border:0 !important; border-left:1.5px solid #fff !important; border-radius:0 !important;
+        background:transparent !important; color:#fff !important; opacity:1;
+        line-height:1 !important; pointer-events:none !important;
+        position:absolute !important; z-index:5 !important; box-shadow:none !important; transform:none !important; }
+      .noir-typing-caret.is-blinking { animation:noir-word-caret-blink 1060ms steps(1,end) infinite !important; }
+      @keyframes noir-word-caret-blink { 0%,49.999%{opacity:1} 50%,100%{opacity:0} }
     `;
     overlayShadow.append(canvas, typingLayer, typingCss);
     // Keep the renderer outside BODY so a host page that temporarily suppresses
@@ -500,7 +876,11 @@
   }
 
   function removeOverlay() {
-    for (const task of tasks || []) destroyTypingMirror(task);
+    for (const task of tasks || []) { destroyTypingMirror(task); clearSourceTextMask(task); clearSourceElementMask(task); }
+    sourceDomStyleElement?.remove(); sourceDomStyleElement = null; sourceDomStyleSheet = null; sourceTaskRules.clear();
+    sourceTextStyleElement?.remove(); sourceTextStyleElement = null; sourceTextStyleSheet = null; sourceTextOwnerRecords.clear();
+    if (sourceTypingHighlight && window.CSS?.highlights) CSS.highlights.delete('everisteNoirSourceTyping');
+    sourceTypingHighlight = null; sourceTextTasks.clear();
     if (overlayHost) overlayHost.remove();
     else if (canvas) canvas.remove();
     overlayHost = null;
@@ -1138,6 +1518,8 @@
       weight: cs.fontWeight || '400',
       fontStyle: cs.fontStyle || 'normal',
       color: textColorOriginals.get(parent) || cs.color || palette.ink,
+      textFillColor: cs.webkitTextFillColor || cs.color || palette.ink,
+      textDecorationColor: cs.textDecorationColor || cs.color || palette.ink,
       lineHeight: parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 16) * 1.2,
       letterSpacing: parseFloat(cs.letterSpacing) || 0,
       textTransform: cs.textTransform || 'none',
@@ -2246,7 +2628,9 @@
       } catch (_) {
         if (!rawHref.startsWith('#') && !/^(mailto:|tel:)/i.test(rawHref)) continue;
       }
-      targets.push({ el: anchor, rawHref, href, display, label: (anchor.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 90) });
+      const rect = anchor.getBoundingClientRect();
+      targets.push({ el: anchor, rawHref, href, display, label: (anchor.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 90),
+        rect: { x: rect.left + scrollX, y: rect.top + scrollY, w: rect.width, h: rect.height } });
     }
     return targets;
   }
@@ -2290,7 +2674,7 @@
       scrollAncestors: [], layout: null,
       id: el.getAttribute('data-layer') || el.getAttribute('data-cs-label') || `${el.tagName.toLowerCase()} / ${domOrder + 1}`,
       label: el.getAttribute('data-cs-label') || el.getAttribute('aria-label') || '',
-      parts: textParts, revealAlpha: new Float32Array(textParts.length), wordGroups, charTimeline, wordsTimeline,
+      parts: textParts, revealAlpha: SOURCE_DOM_MODE ? null : new Float32Array(textParts.length), wordGroups, charTimeline, wordsTimeline,
       hyperlinkTargets, linkReview: null, typingMirror: null, typingUsedInlineDOM: false,
       typingScript: charTimeline?.script || [], typoCount: charTimeline?.profile?.mistakeCount || 0, formatRuns, formatReview: null, formatAppliedCount: 0,
       typingFraction, typingFrontier: null, caretFrontier: null, typoFlash: null, plainStyleCache: new WeakMap(), layerHiddenByEngine: false, controlLabel: controlLabelText, docRect: null, style: {
@@ -2320,8 +2704,8 @@
         lineColor: el.tagName === 'HR' ? cs.borderTopColor : (alphaOf(cs.backgroundColor) > 0 ? cs.backgroundColor : cs.borderTopColor),
         lineWidth: Math.max(parseFloat(cs.borderTopWidth) || 0, parseFloat(cs.borderBottomWidth) || 0, parseFloat(cs.borderLeftWidth) || 0, parseFloat(cs.borderRightWidth) || 0, 1)
       },
-      bgImage: kind === 'frame' ? createBackgroundAsset(el) : null,
-      image: kind === 'media' ? createMediaObject(el) : null,
+      bgImage: !SOURCE_DOM_MODE && kind === 'frame' ? createBackgroundAsset(el) : null,
+      image: !SOURCE_DOM_MODE && kind === 'media' ? createMediaObject(el) : null,
       signature,
       duration: estimate,
       state: 'pending', progress: 0, worker: null,
@@ -2411,7 +2795,13 @@
         continue;
       }
 
-      if (explicit === 'shape') desc.push({ el, kind: 'shape', order: order++ });
+      // An explicit visual hint is authoritative. Do not also infer a second
+      // frame task for the same shape element; duplicate layer tasks would
+      // compete over one source mask and could expose it prematurely.
+      if (explicit === 'shape') {
+        desc.push({ el, kind: 'shape', order: order++ });
+        continue;
+      }
       if (explicit === 'line' || isLineElement(el, cs, r)) desc.push({ el, kind: 'line', order: order++ });
       else if (explicit === 'frame' || isFrameElement(el, cs, r)) desc.push({ el, kind: 'frame', order: order++ });
     }
@@ -2504,12 +2894,28 @@
     });
   }
 
+  function updateRulerAnchor(task) {
+    const part = task.kind === 'text' && task.parts?.length
+      ? task.parts.find((entry) => entry.rect && entry.text.trim()) : null;
+    if (part?.rect) {
+      task.rulerAnchor = { x: part.rect.x, y: part.rect.y + part.rect.h * .82 };
+    } else if (task.docRect) {
+      task.rulerAnchor = { x: task.docRect.x + task.docRect.w * .5, y: task.docRect.y + task.docRect.h * .5 };
+    } else task.rulerAnchor = null;
+  }
+
   function setDocRect(task) {
     const r = task.el.getBoundingClientRect();
     const sy = scrollY;
     const sx = scrollX;
     const cs = getComputedStyle(task.el);
     task.docRect = { x: r.left + sx, y: r.top + sy, w: r.width, h: r.height };
+    if (task.hyperlinkTargets?.length) {
+      for (const target of task.hyperlinkTargets) {
+        const linkRect = target.el?.getBoundingClientRect?.();
+        target.rect = linkRect ? { x: linkRect.left + sx, y: linkRect.top + sy, w: linkRect.width, h: linkRect.height } : null;
+      }
+    }
     task.sticky = ['fixed','sticky'].includes(cs.position);
     task.scrollAncestors = scrollAncestorsOf(task.el);
     task.clipRect = clippedDocumentRect(task.el);
@@ -2553,6 +2959,7 @@
       }
     }
     task.lastRect = { ...task.docRect };
+    updateRulerAnchor(task);
     geometryMeasureCount++;
   }
 
@@ -2869,6 +3276,7 @@
   }
 
   function fitLoadedTextWraps(force = false) {
+    if (SOURCE_DOM_MODE) return 0; // Source layout is immutable in the native renderer.
     let fitted = 0;
     for (const task of tasks) {
       if (task.kind !== 'text' || !task.fontReady || task.fontWrapEvaluated && !force) continue;
@@ -2892,6 +3300,7 @@
           const q = part.range.getBoundingClientRect();
           part.rect = q.height > 0 ? { x: q.left + scrollX, y: q.top + sy, w: q.width, h: q.height } : null;
         }
+        updateRulerAnchor(task);
       }
     }
   }
@@ -3119,8 +3528,8 @@
             task.fontAppliedAt = 0;
             task.selectionFlashUntil = 0;
           }
-          if (d.kind === 'media') { task.image = createMediaObject(d.el); task.mediaDirection = d.el.getAttribute('data-cs-dir') || 't'; }
-          if (d.kind === 'frame') { task.bgImage = createBackgroundAsset(d.el); }
+          if (d.kind === 'media') { if (!SOURCE_DOM_MODE) task.image = createMediaObject(d.el); task.mediaDirection = d.el.getAttribute('data-cs-dir') || 't'; }
+          if (d.kind === 'frame' && !SOURCE_DOM_MODE) { task.bgImage = createBackgroundAsset(d.el); }
           if (d.kind === 'control') task.controlLabel = controlLabel(d.el);
           task.label = d.el.getAttribute('data-cs-label') || d.el.getAttribute('aria-label') || '';
           const cs = getComputedStyle(d.el);
@@ -3194,9 +3603,12 @@
     }
     // If the working-set cap evicts a task that was being edited, release its
     // worker only after the final bounded set is known.
-    for (const task of tasks) if (!liveSet.has(task) && task.worker) {
-      task.worker.task = null; task.worker.state = 'idle'; task.worker.history.length = 0; task.worker = null;
-      if (task.state === 'active') { task.state = 'pending'; task.pendingSince = now(); }
+    for (const task of tasks) if (!liveSet.has(task)) {
+      if (task.worker) {
+        task.worker.task = null; task.worker.state = 'idle'; task.worker.history.length = 0; task.worker = null;
+        if (task.state === 'active') { task.state = 'pending'; task.pendingSince = now(); }
+      }
+      clearTaskLayerHidden(task);
     }
     tasks = [...liveSet];
     for (const guideTask of recentGuideTasks) {
@@ -3320,6 +3732,7 @@
     // lock. A parent outside the current viewport must never block a visible
     // child (for example, opening a long page at its footer). Only wait for a
     // parent when that parent is itself visible and being reconstructed now.
+    if (SOURCE_DOM_MODE) return (task.dependencies || []).every((dep) => !taskInBuildViewport(dep) || dep.state === 'done');
     return (task.dependencies || []).every((dep) => !taskInBuildViewport(dep)
       || dep.state === 'done' || dep.state === 'active' && dep.progress > .68);
   }
@@ -3528,7 +3941,7 @@
         const routeStart = { x: worker.x, y: worker.y };
         const routeTarget = taskStartPoint(task);
         const routeDistance = Math.hypot(routeTarget.x - routeStart.x, routeTarget.y - routeStart.y);
-        worker.approachDuration = clamp(routeDistance / Math.max(240, worker.speed * .68) * 1000, 240, 980);
+        worker.approachDuration = clamp(routeDistance / Math.max(280, worker.speed * .82) * 1000, 190, 760);
         const routeBend = (worker.id % 2 ? 1 : -1) * Math.min(58, routeDistance * .105);
         worker.approachCurve = cubicFromVelocity(routeStart, { x: worker.vx, y: worker.vy }, routeTarget, worker.approachDuration, routeBend);
         worker.approachStartedAt = t; worker.approachProgress = 0;
@@ -3669,7 +4082,8 @@
       task.colorReview = task.colorReviews[task.colorReviews.length - 1];
     }
     task.progress = 1;
-    if (task.kind === 'text') destroyTypingMirror(task);
+    if (task.kind === 'text') { destroyTypingMirror(task); clearSourceTextMask(task); }
+    else updateSourceElementReveal(task, 1);
     setTaskLayerHidden(task, false);
     adjustSupervisorTask(task, 'active', 'done');
     task.state = 'done';
@@ -3739,7 +4153,7 @@
         // movement instead of waiting for it to reach a precise starting pixel.
         const beforeProgress = task.progress;
         if (!(task.kind === 'text' && task.textMode === 'type')) {
-          task.progress = clamp(task.progress + dtSec * (1000 / task.duration) * tempo * .52);
+          task.progress = clamp(task.progress + dtSec * (1000 / task.duration) * tempo * .62);
         }
         updateWorkerEditStage(worker, task, t);
         if (beforeProgress < .68 && task.progress >= .68) queueDirty = true;
@@ -3945,7 +4359,7 @@
     });
 
     finishSnapshotValid = false;
-    if (!incrementalBuildMode) captureFinishSnapshot(t);
+    if (!SOURCE_DOM_MODE && !incrementalBuildMode) captureFinishSnapshot(t);
     syncPhase('all-layers-complete');
     emitEvent('settlingstart', { finishDuration, handoffMoteCount: handoffMotes.length, snapshotCaptured: finishSnapshotValid });
   }
@@ -4244,7 +4658,7 @@
     ambientMode = true;
     incrementalBuildMode = false;
     finishSnapshotValid = false;
-    setBuildingState(false);
+    if (!SOURCE_DOM_MODE) setBuildingState(false);
     const workerHandoffSource = workers.map((worker) => ({ x: worker.x, y: worker.y }));
     const moteHandoffSource = handoffMotes.map((mote) => ({ x: mote.x, y: mote.y }));
     seedAmbientField(t);
@@ -4372,6 +4786,25 @@
 
   function drawFrame(task) {
     const target = worldToScreen(task.docRect);
+    const sourceP = task.state === 'done' ? 1 : clamp(task.progress);
+    if (SOURCE_DOM_MODE) {
+      updateSourceElementReveal(task, sourceP);
+      if (task.state === 'done' || !inside(target)) return;
+      // The measured source element is itself being unveiled by clip-path.
+      // Avoid a large dashed box around the real page: only the moving build
+      // edge, two small anchor marks and occasional duplicate cue remain.
+      ctx.save();
+      const edgeX = target.x + target.w * easeOut(sourceP);
+      ctx.strokeStyle = palette.accent; ctx.globalAlpha = .48;
+      ctx.lineWidth = .65;
+      ctx.beginPath(); ctx.moveTo(edgeX, target.y + 3); ctx.lineTo(edgeX, target.y + target.h - 3); ctx.stroke();
+      ctx.globalAlpha = .62;
+      drawCorner(target.x, target.y, 1.8);
+      drawCorner(target.x + target.w, target.y + target.h, 1.8);
+      if (task.groupMaster) drawDuplicateGuide(task, target, sourceP);
+      ctx.restore();
+      return;
+    }
     if (!inside(target)) return;
     const cs = task.style;
     if (task.state === 'done') {
@@ -4500,6 +4933,19 @@
 
   function drawLine(task) {
     const r = worldToScreen(task.docRect);
+    const sourceP = task.state === 'done' ? 1 : clamp(task.progress);
+    if (SOURCE_DOM_MODE) {
+      updateSourceElementReveal(task, sourceP);
+      if (task.state === 'done' || !inside(r)) return;
+      const horizontalNative = r.w >= r.h;
+      const start = horizontalNative ? { x: r.x, y: r.y + r.h * .5 } : { x: r.x + r.w * .5, y: r.y };
+      const tip = horizontalNative ? { x: r.x + r.w * sourceP, y: start.y } : { x: start.x, y: r.y + r.h * sourceP };
+      ctx.save(); ctx.fillStyle = '#f2f0eb'; ctx.strokeStyle = palette.guide; ctx.lineWidth = .9;
+      ctx.beginPath(); ctx.arc(start.x, start.y, 2.25, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(tip.x, tip.y, 3, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+      return;
+    }
     if (!inside(r)) return;
     const horizontal = r.w >= r.h;
     const p = task.state === 'done' ? 1 : easeOut(task.progress);
@@ -4959,7 +5405,7 @@
     }
   }
 
-  function drawText(task, t) {
+  function drawText(task, t, sourceOnly = false) {
     const p = task.state === 'done' ? 1 : clamp(task.progress);
     updateTextFormatting(task, p, t);
     updateTextColorReview(task, p, t);
@@ -4969,25 +5415,30 @@
     let typeFrontier = null;
     let caretFrontier = null;
     let typingInfo = null;
-    if (!task.revealAlpha || task.revealAlpha.length !== task.parts.length) task.revealAlpha = new Float32Array(task.parts.length);
-    const revealAlpha = task.revealAlpha;
-    revealAlpha.fill(0);
+    let revealAlpha = null;
+    if (!SOURCE_DOM_MODE) {
+      if (!task.revealAlpha || task.revealAlpha.length !== task.parts.length) task.revealAlpha = new Float32Array(task.parts.length);
+      revealAlpha = task.revealAlpha;
+      revealAlpha.fill(0);
+    }
 
     if (task.textMode === 'words' && task.wordGroups?.length) {
       const step = timelineStep(task.wordsTimeline, typingP);
       const current = task.wordGroups[step.index];
-      for (let i = 0; i < step.index; i++) {
-        const group = task.wordGroups[i];
-        for (let j = group.start; j < group.end; j++) revealAlpha[j] = 1;
-        revealCount = Math.max(revealCount, group.end);
+      if (step.index > 0) {
+        const previousGroup = task.wordGroups[step.index - 1];
+        revealCount = previousGroup?.end || 0;
+        if (!SOURCE_DOM_MODE && previousGroup) {
+          for (let j = previousGroup.start; j < previousGroup.end; j++) revealAlpha[j] = 1;
+        }
       }
       if (current && !step.complete) {
         const wordAlpha = smooth(clamp(step.fraction / .16));
-        for (let j = current.start; j < current.end; j++) revealAlpha[j] = wordAlpha;
+        if (!SOURCE_DOM_MODE) for (let j = current.start; j < current.end; j++) revealAlpha[j] = wordAlpha;
         revealCount = Math.max(revealCount, current.end);
       }
       if (step.complete || task.state === 'done') {
-        for (let i = 0; i < task.parts.length; i++) revealAlpha[i] = 1;
+        if (!SOURCE_DOM_MODE) revealAlpha.fill(1);
         revealCount = task.parts.length;
       }
       if (current) caretFrontier = { index: Math.min(task.parts.length - 1, Math.max(current.start, current.end - 1)), fraction: 1 };
@@ -5009,11 +5460,22 @@
       task.typingFrontier = typeFrontier;
       task.caretFrontier = caretFrontier;
       revealCount = task.state === 'done' ? task.parts.length : typingInfo.visibleCount;
-      const editingStarted = p >= (task.textEditStartProgress ?? (task.typingFraction || TYPE_REVEAL_FRACTION) + .045);
-      const keepMirror = task.state !== 'done' && !editingStarted;
-      if (keepMirror) updateTypingMirror(task, typingInfo, t);
-      else destroyTypingMirror(task);
-      if (!task.typingMirror) drawTypingMistake(task, typingInfo);
+      if (!SOURCE_DOM_MODE) {
+        const editingStarted = p >= (task.textEditStartProgress ?? (task.typingFraction || TYPE_REVEAL_FRACTION) + .045);
+        const keepMirror = task.state !== 'done' && !editingStarted;
+        if (keepMirror) updateTypingMirror(task, typingInfo, t);
+        else destroyTypingMirror(task);
+        if (!task.typingMirror) drawTypingMistake(task, typingInfo);
+      }
+    }
+
+    if (SOURCE_DOM_MODE) {
+      // Reveal real Range objects in the original text nodes for both typing
+      // and word-led tasks. The caret follows the live source insertion point.
+      const sourceCaretBoundary = caretFrontier?.boundary
+        ?? (caretFrontier ? Math.min(task.parts.length, caretFrontier.index + 1) : revealCount);
+      updateSourceTextReveal(task, revealCount, sourceCaretBoundary, typingInfo, t);
+      if (sourceOnly) return;
     }
 
     const typingComplete = typingP >= 1 || task.state === 'done';
@@ -5031,7 +5493,7 @@
     const selected = fontSelectionActive || formatSelectionActive || colorSelectionActive;
     let firstSelected = null, lastSelected = null;
 
-    for (let i = 0; i < revealCount; i++) {
+    if (selected) for (let i = 0; i < revealCount; i++) {
       const part = task.parts[i];
       const glyphRect = part?.rect || part?.fallbackRect;
       if (!glyphRect) continue;
@@ -5050,21 +5512,18 @@
       }
     }
 
-    if (task.textMode === 'type' && !task.typingMirror) {
-      // The canvas fallback is retained for browsers without CSS Highlights;
-      // supported browsers use a real inline DOM caret in the isolated mirror.
-      // The caret leads the reveal frontier: it sweeps ahead quickly, then the
-      // actual glyph mask catches up with a variable, punctuation-aware cadence.
-      drawProgressiveShapedTextRuns(task, typeFrontier, t, 1);
-    } else {
-      drawShapedTextRuns(task, revealAlpha, revealCount, t, 1);
+    if (!SOURCE_DOM_MODE) {
+      if (task.textMode === 'type' && !task.typingMirror) {
+        drawProgressiveShapedTextRuns(task, typeFrontier, t, 1);
+      } else {
+        drawShapedTextRuns(task, revealAlpha, revealCount, t, 1);
+      }
     }
 
-    // Text selection is rendered as a phrase-scoped soft glyph highlight above.
-    // Do not add rectangular handles/bounds here: they formed a second square
-    // around short italic runs such as the word “structure”.
+    // Canvas selection rectangles are intentionally disabled in source-DOM
+    // mode; native browser highlights and the source caret keep the text flow.
 
-    if (!typingComplete && task.parts.length && !task.typingUsedInlineDOM && !task.typingMirror) {
+    if (!SOURCE_DOM_MODE && !typingComplete && task.parts.length && !task.typingUsedInlineDOM && !task.typingMirror) {
       let caret = null;
       if (caretFrontier) {
         const part = task.parts[Math.min(task.parts.length - 1, caretFrontier.index)];
@@ -5082,8 +5541,9 @@
       }
     }
 
-    const fontLabelEligible = task.parts.some((part) => part.style.fontSize >= 18) || task.parts.length >= 28;
-    if (fontLabelEligible && task.state !== 'done' && p >= typingFraction && p < Math.min(.99, typingFraction + .32)) {
+    if (task.fontLabelEligible == null) task.fontLabelEligible = task.parts.some((part) => part.style.fontSize >= 18) || task.parts.length >= 28;
+    const fontLabelEligible = task.fontLabelEligible;
+    if (config.showTaskLabels === true && fontLabelEligible && task.state !== 'done' && p >= typingFraction && p < Math.min(.99, typingFraction + .32)) {
       const bounds = worldToScreen(task.docRect);
       if (inside(bounds)) {
         const label = colorSelectionActive ? `HIGHLIGHT / ${String(colorReview.targetText || '').slice(0, 22).toUpperCase()}`
@@ -5097,6 +5557,17 @@
   }
   function drawControl(task) {
     const r = worldToScreen(task.docRect);
+    const sourceP = task.state === 'done' ? 1 : clamp(task.progress);
+    if (SOURCE_DOM_MODE) {
+      updateSourceElementReveal(task, sourceP);
+      if (task.state === 'done' || !inside(r)) return;
+      // The native control is already visible underneath its own reveal clip.
+      // Keep only two tiny registration marks; never paint a duplicate box.
+      ctx.save(); ctx.globalAlpha = .58; ctx.strokeStyle = 'rgba(182,165,138,.72)'; ctx.lineWidth = .75;
+      drawCorner(r.x, r.y, 1.7); drawCorner(r.x + r.w, r.y + r.h, 1.7);
+      ctx.restore();
+      return;
+    }
     if (!inside(r)) return;
     const el = task.el;
     const style = task.style;
@@ -5139,8 +5610,28 @@
 
   function drawMedia(task) {
     const r = worldToScreen(task.docRect);
+    const sourceP = task.state === 'done' ? 1 : clamp(task.progress);
+    if (SOURCE_DOM_MODE) {
+      updateSourceElementReveal(task, sourceP);
+      if (task.state === 'done' || !inside(r)) return;
+      const direction = task.mediaDirection || 't';
+      const edgeX = direction === 'l' ? r.x + r.w * sourceP : direction === 'r' ? r.x + r.w * (1 - sourceP) : r.x + r.w * .5;
+      const edgeY = direction === 't' ? r.y + r.h * sourceP : direction === 'b' ? r.y + r.h * (1 - sourceP) : r.y + r.h * .5;
+      // A single moving reveal edge is enough to expose the source media.
+      // Do not draw an enclosing rectangle around the original media node.
+      ctx.save(); ctx.strokeStyle = palette.accent; ctx.lineWidth = .8; ctx.globalAlpha = .78;
+      if (direction === 'l' || direction === 'r') {
+        ctx.beginPath(); ctx.moveTo(edgeX, r.y + 2); ctx.lineTo(edgeX, r.y + r.h - 2); ctx.stroke();
+        drawCorner(edgeX, r.y + r.h * .5, 1.8);
+      } else {
+        ctx.beginPath(); ctx.moveTo(r.x + 2, edgeY); ctx.lineTo(r.x + r.w - 2, edgeY); ctx.stroke();
+        drawCorner(r.x + r.w * .5, edgeY, 1.8);
+      }
+      ctx.restore();
+      return;
+    }
     if (!inside(r)) return;
-    const p = task.state === 'done' ? 1 : clamp(task.progress);
+    const p = sourceP;
     const direction = task.mediaDirection || 't';
     let clip = { x: r.x, y: r.y, w: r.w, h: r.h };
     if (task.relocateEnabled && task.state !== 'done') {
@@ -5205,8 +5696,19 @@
 
   function drawShape(task) {
     const r = worldToScreen(task.docRect);
+    const sourceP = task.state === 'done' ? 1 : clamp(task.progress);
+    if (SOURCE_DOM_MODE) {
+      updateSourceElementReveal(task, sourceP);
+      if (task.state === 'done' || !inside(r)) return;
+      const edgeX = r.x + r.w * easeOut(sourceP);
+      ctx.save(); ctx.strokeStyle = palette.accent; ctx.globalAlpha = .48; ctx.lineWidth = .65;
+      ctx.beginPath(); ctx.moveTo(edgeX, r.y + 3); ctx.lineTo(edgeX, r.y + r.h - 3); ctx.stroke();
+      drawCorner(r.x, r.y, 1.7); drawCorner(r.x + r.w, r.y + r.h, 1.7);
+      ctx.restore();
+      return;
+    }
     if (!inside(r)) return;
-    const p = task.state === 'done' ? 1 : easeOut(task.progress);
+    const p = easeOut(task.progress);
     const size = Math.max(2, Math.min(r.w, r.h) * p);
     ctx.save(); ctx.translate(r.x + r.w / 2, r.y + r.h / 2); ctx.rotate(Math.PI / 4);
     ctx.strokeStyle = palette.accent; ctx.globalAlpha = .75; ctx.strokeRect(-size / 2, -size / 2, size, size); ctx.restore();
@@ -5281,132 +5783,155 @@
       const pulse = (t - (worker.workStarted || t)) % 620 / 620;
       ctx.save(); ctx.strokeStyle = worker.color; ctx.globalAlpha = (1 - pulse) * .38;
       ctx.lineWidth = .9; ctx.beginPath(); ctx.arc(sx, sy, 5 + pulse * 13, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
-      const tag = `${(worker.activeRole || worker.role).toUpperCase()} / ${String(worker.id + 1).padStart(2, '0')}`;
-      drawLabel(tag, clamp(sx + 9, 24, vw - 110), clamp(sy - 10, 35, vh - 12), worker.color, 5.7);
+      if (config.showAgentLabels === true) {
+        const tag = `${(worker.activeRole || worker.role).toUpperCase()} / ${String(worker.id + 1).padStart(2, '0')}`;
+        drawLabel(tag, clamp(sx + 9, 24, vw - 110), clamp(sy - 10, 35, vh - 12), worker.color, 5.7);
+      }
     }
   }
 
   function drawGuides(t = now()) {
-    rulerVisible = false;
-    rulerProgress = 0;
-    if (!recentGuideTasks.size) return;
-
-    // The ruler exists only while a worker measures/aligns a layer, plus a
-    // short snap tail. Guide work is bounded to the 36-entry registry.
-    const guideHistory = [];
-    let activeStart = Infinity;
-    let latestSnap = 0;
+    let activeTask = null, activeWorker = null, activeStartedAt = Infinity;
+    let snappedTask = null, latestSnapAt = 0;
     for (const task of recentGuideTasks) {
-      const guide = task.guide;
-      const active = task.state === 'active';
-      const recentlyDone = task.state === 'done' && guide?.snappedAt > 0 && t - guide.snappedAt < 520;
-      if (!active && !recentlyDone) { recentGuideTasks.delete(task); continue; }
-      if (!task.docRect || !inside(worldToScreen(task.docRect))) continue;
-      if (active) activeStart = Math.min(activeStart, guide?.startedAt || t);
-      else latestSnap = Math.max(latestSnap, guide.snappedAt || 0);
-      guideHistory.push(task);
+      const worker = task.worker;
+      const measuring = task.state === 'active' && worker
+        && ['measuring', 'aligning', 'resizing', 'aligning-duplicate', 'committing-copy'].includes(worker.editStage);
+      if (measuring && task.docRect) {
+        const startedAt = task.guide?.startedAt || worker.editStageAt || t;
+        if (startedAt < activeStartedAt) {
+          activeTask = task;
+          activeWorker = worker;
+          activeStartedAt = startedAt;
+        }
+        continue;
+      }
+      const snapAt = task.state === 'done' ? (task.guide?.snappedAt || 0) : 0;
+      if (snapAt > latestSnapAt && t - snapAt >= 0 && t - snapAt < 700 && task.docRect) {
+        snappedTask = task;
+        latestSnapAt = snapAt;
+      } else if (task.state !== 'active' && task.state !== 'done') {
+        recentGuideTasks.delete(task);
+      } else if (task.state === 'done' && (!snapAt || t - snapAt >= 700)) {
+        recentGuideTasks.delete(task);
+      }
     }
-    if (!guideHistory.length) return;
 
-    // Keep the ordering stable while sorting only the tiny recent-work set.
-    guideHistory.sort((a, b) => (b.guide?.startedAt || 0) - (a.guide?.startedAt || 0)
-      || a.domOrder - b.domOrder);
-    const guideCandidates = guideHistory.slice(0, 4);
-    const hasActiveGuide = activeStart !== Infinity;
-    const rulerAmount = hasActiveGuide
-      ? easeOut(clamp((t - activeStart) / 210))
-      : 1 - smooth(clamp((t - latestSnap - 110) / 300));
-    if (rulerAmount <= .008) return;
-    rulerVisible = true;
-    // The state is used by the regression fixture; no progress UI is rendered.
-    rulerProgress = rulerAmount;
+    const measuring = !!activeTask;
+    const task = activeTask || snappedTask;
+    if (activeTask) rulerLastNeedAt = t;
+    else if (snappedTask) rulerLastNeedAt = Math.max(rulerLastNeedAt, latestSnapAt);
+    const wantsRulers = !!activeTask || (rulerLastNeedAt > 0 && t - rulerLastNeedAt < 700);
+    const delta = rulerLastUpdateAt ? clamp(t - rulerLastUpdateAt, 0, 64) : 16.67;
+    rulerLastUpdateAt = t;
+    const target = wantsRulers ? 1 : 0;
+    const smoothing = 1 - Math.exp(-delta / (target ? 78 : 112));
+    rulerProgress += (target - rulerProgress) * smoothing;
+    if (Math.abs(target - rulerProgress) < .002) rulerProgress = target;
+    rulerVisible = rulerProgress > .015;
+    rulerGeometry = null;
+    if (!rulerVisible) {
+      rulerProgress = 0;
+      return;
+    }
 
-    const topY = 52;
-    const leftX = 20;
-    const rulerW = vw * rulerAmount;
-    const rulerH = (vh - 72) * rulerAmount;
+    const p = easeOut(rulerProgress);
+    const horizontalHeight = smallViewport ? 20 : 23;
+    const verticalWidth = smallViewport ? 20 : 23;
+    // Both scales slide out from beyond the viewport edge and slide fully back
+    // beyond it after the 700 ms no-demand interval. They never cross the page.
+    const horizontalY = -horizontalHeight * (1 - p);
+    const verticalX = -verticalWidth * (1 - p);
+    const horizontal = { x: 0, y: horizontalY, width: vw, height: horizontalHeight };
+    const vertical = { x: verticalX, y: 0, width: verticalWidth, height: vh };
+    const anchor = task?.rulerAnchor;
+    const targetPoint = anchor ? {
+      x: clamp(anchor.x - scrollX, 0, vw),
+      y: clamp(anchor.y - scrollY, 0, vh)
+    } : null;
+
+    rulerGeometry = {
+      horizontal: { ...horizontal },
+      vertical: { ...vertical },
+      target: targetPoint || { x: vw * .5, y: vh * .5 },
+      anchor: { x: 0, y: 0 },
+      projectionSegments: 0,
+      fullViewportEdges: true
+    };
+
     ctx.save();
-
-    // A quiet drafting grid is drawn only during actual construction work.
-    const breathe = (.018 + (Math.sin(t * .00052) + 1) * .003) * rulerAmount;
-    ctx.strokeStyle = palette.accent; ctx.globalAlpha = breathe; ctx.lineWidth = .5;
-    const rootRect = root.getBoundingClientRect();
-    for (let i = 0; i <= 12; i++) {
-      const x = rootRect.left + rootRect.width * i / 12;
-      ctx.beginPath(); ctx.moveTo(x, topY); ctx.lineTo(x, Math.min(vh - 18, topY + rulerH)); ctx.stroke();
-    }
-
-    // Rulers slide out from the edges only when a measurement is needed.
-    ctx.globalAlpha = .92 * rulerAmount;
-    ctx.fillStyle = 'rgba(20,19,17,.97)';
-    ctx.fillRect(0, 30, rulerW, 22);
-    ctx.fillRect(0, 52, 20, rulerH);
-    ctx.strokeStyle = 'rgba(182,165,138,.34)'; ctx.lineWidth = .6;
+    ctx.globalAlpha = .97 * p;
+    ctx.fillStyle = 'rgba(36,33,28,.985)';
+    ctx.fillRect(horizontal.x, horizontal.y, horizontal.width, horizontal.height);
+    ctx.fillRect(vertical.x, vertical.y, vertical.width, vertical.height);
+    ctx.fillRect(vertical.x, horizontal.y, verticalWidth, horizontalHeight);
+    ctx.strokeStyle = 'rgba(204,188,160,.68)';
+    ctx.lineWidth = .75;
     ctx.beginPath();
-    ctx.moveTo(0, topY - .5); ctx.lineTo(rulerW, topY - .5);
-    ctx.moveTo(leftX - .5, topY); ctx.lineTo(leftX - .5, topY + rulerH);
+    ctx.moveTo(0, horizontal.y + horizontalHeight - .5);
+    ctx.lineTo(vw, horizontal.y + horizontalHeight - .5);
+    ctx.moveTo(vertical.x + verticalWidth - .5, 0);
+    ctx.lineTo(vertical.x + verticalWidth - .5, vh);
     ctx.stroke();
 
-    ctx.fillStyle = palette.muted;
-    ctx.font = `500 6px ${cssVar('--mono', 'monospace')}`;
+    const majorStep = vw < 520 ? 50 : vw < 1000 ? 100 : 200;
+    const minorStep = majorStep / 5;
+    const firstX = Math.floor(scrollX / minorStep) * minorStep;
+    ctx.font = `500 ${smallViewport ? 6 : 6.4}px ${cssVar('--mono', 'monospace')}`;
     ctx.textBaseline = 'top';
-    const xOffset = Math.floor(scrollX / 8) * 8;
-    for (let x = 0; x <= rulerW; x += 8) {
-      const docX = xOffset + x;
-      const major = docX % 160 === 0;
-      const medium = !major && docX % 40 === 0;
-      ctx.strokeStyle = 'rgba(182,165,138,.48)';
-      ctx.beginPath(); ctx.moveTo(x, topY); ctx.lineTo(x, topY - (major ? 8 : medium ? 5 : 2.5)); ctx.stroke();
-      if (major && x < rulerW - 20) ctx.fillText(String(docX), x + 2, 33);
+    ctx.fillStyle = 'rgba(244,235,217,.93)';
+    for (let worldX = firstX; worldX <= scrollX + vw; worldX += minorStep) {
+      const x = worldX - scrollX;
+      if (x < 0 || x > vw) continue;
+      const major = Math.round(worldX / majorStep) * majorStep === worldX;
+      const medium = !major && Math.round(worldX / (minorStep * 2)) * (minorStep * 2) === worldX;
+      const tick = major ? 7 : medium ? 4.5 : 2.5;
+      ctx.strokeStyle = major ? 'rgba(248,239,220,.98)' : 'rgba(207,191,164,.78)';
+      ctx.beginPath(); ctx.moveTo(x, horizontal.y + horizontalHeight);
+      ctx.lineTo(x, horizontal.y + horizontalHeight - tick * p); ctx.stroke();
+      if (major && x > verticalWidth + 3 && x < vw - 24) ctx.fillText(String(worldX), x + 2, horizontal.y + 2);
     }
-    const yOffset = Math.floor(scrollY / 8) * 8;
-    for (let y = 0; y <= rulerH; y += 8) {
-      const docY = yOffset + y;
-      const major = docY % 160 === 0;
-      const medium = !major && docY % 40 === 0;
-      ctx.strokeStyle = 'rgba(182,165,138,.48)';
-      ctx.beginPath(); ctx.moveTo(leftX, topY + y); ctx.lineTo(leftX - (major ? 8 : medium ? 5 : 2.5), topY + y); ctx.stroke();
-      if (major && y < rulerH - 10) {
-        ctx.save(); ctx.translate(7, topY + y + 1); ctx.rotate(-Math.PI / 2);
-        ctx.fillText(String(docY), 0, 0); ctx.restore();
+
+    const firstY = Math.floor(scrollY / minorStep) * minorStep;
+    for (let worldY = firstY; worldY <= scrollY + vh; worldY += minorStep) {
+      const y = worldY - scrollY;
+      if (y < 0 || y > vh) continue;
+      const major = Math.round(worldY / majorStep) * majorStep === worldY;
+      const medium = !major && Math.round(worldY / (minorStep * 2)) * (minorStep * 2) === worldY;
+      const tick = major ? 7 : medium ? 4.5 : 2.5;
+      ctx.strokeStyle = major ? 'rgba(248,239,220,.98)' : 'rgba(207,191,164,.78)';
+      ctx.beginPath(); ctx.moveTo(vertical.x + verticalWidth, y);
+      ctx.lineTo(vertical.x + verticalWidth - tick * p, y); ctx.stroke();
+      if (major && y > horizontalHeight + 8 && y < vh - 18) {
+        ctx.save();
+        ctx.translate(vertical.x + 5, y + 2);
+        ctx.rotate(-Math.PI / 2);
+        ctx.fillText(String(worldY), 0, 0);
+        ctx.restore();
       }
     }
 
-    for (const task of guideCandidates) {
-      const r = worldToScreen(task.docRect);
-      if (!inside(r)) continue;
-      const guide = task.guide;
-      const pulling = easeOut(clamp((t - guide.startedAt) / 420));
-      const age = task.state === 'done' ? t - guide.snappedAt : 0;
-      const fade = task.state === 'done' ? 1 - smooth(clamp(age / 520)) : 1;
-      let yDoc = task.docRect.y;
-      if (task.kind === 'text' && task.parts.length) {
-        const first = task.parts.find((part) => part.rect && part.text.trim());
-        if (first) yDoc = first.rect.y + first.rect.h * .82;
-      } else if (task.kind === 'line') yDoc = task.docRect.y + task.docRect.h * .5;
-      const sx = task.docRect.x - scrollX;
-      const sy = yDoc - scrollY;
-      const verticalEnd = topY + (sy - topY) * pulling;
-      const horizontalEnd = leftX + (sx - leftX) * pulling;
-      if (sx > leftX && sx < vw - 4) {
-        ctx.save();
-        ctx.strokeStyle = palette.guide; ctx.lineWidth = .78;
-        ctx.globalAlpha = .62 * fade * rulerAmount;
-        ctx.setLineDash([4, 3]);
-        ctx.beginPath(); ctx.moveTo(sx, topY); ctx.lineTo(sx, verticalEnd); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(leftX, sy); ctx.lineTo(horizontalEnd, sy); ctx.stroke();
-        ctx.setLineDash([]);
-        if (pulling > .92) {
-          ctx.translate(sx, sy); ctx.rotate(Math.PI / 4);
-          ctx.fillStyle = palette.guide; ctx.globalAlpha = .72 * fade * rulerAmount;
-          ctx.fillRect(-2.3, -2.3, 4.6, 4.6);
-        }
-        ctx.restore();
-        if (task.state === 'active' && pulling > .35) {
-          drawLabel(`X ${round(task.docRect.x)}  /  Y ${round(yDoc)}`,
-            clamp(sx + 8, 26, vw - 122), clamp(sy - 13, 62, vh - 12), palette.guide, 5.8);
-        }
-      }
+    // Compact index notches touch only the edge scales; the page itself is not
+    // cut by long projection lines. The actual source element remains the target.
+    if (targetPoint) {
+      const notchX = clamp(targetPoint.x, 0, vw);
+      const notchY = clamp(targetPoint.y, 0, vh);
+      ctx.strokeStyle = palette.guide;
+      ctx.lineWidth = 1;
+      ctx.globalAlpha = .94 * p;
+      ctx.beginPath();
+      ctx.moveTo(notchX, horizontal.y + horizontalHeight);
+      ctx.lineTo(notchX, horizontal.y + horizontalHeight - 6 * p);
+      ctx.moveTo(vertical.x + verticalWidth, notchY);
+      ctx.lineTo(vertical.x + verticalWidth - 6 * p, notchY);
+      ctx.stroke();
+      ctx.strokeStyle = palette.guide;
+      ctx.beginPath();
+      ctx.moveTo(notchX - 4, notchY); ctx.lineTo(notchX + 4, notchY);
+      ctx.moveTo(notchX, notchY - 4); ctx.lineTo(notchX, notchY + 4);
+      ctx.stroke();
+      ctx.fillStyle = '#fffaf0';
+      ctx.beginPath(); ctx.arc(notchX, notchY, 1.2, 0, Math.PI * 2); ctx.fill();
     }
     ctx.restore();
   }
@@ -5471,7 +5996,157 @@
     ctx.restore();
   }
 
+  function drawSourceDomTaskMark(task) {
+    if (!task || task.state !== 'active' || task.kind === 'text') return;
+    const r = worldToScreen(task.docRect);
+    if (!inside(r)) return;
+    const p = easeOut(clamp(task.progress));
+    const color = palette.accent;
+    ctx.save();
+    ctx.strokeStyle = color; ctx.fillStyle = '#fffaf0'; ctx.lineWidth = .72;
+    ctx.globalAlpha = .58;
+    if (task.kind === 'line') {
+      const horizontal = r.w >= r.h;
+      const start = horizontal ? { x:r.x, y:r.y+r.h*.5 } : { x:r.x+r.w*.5, y:r.y };
+      const tip = horizontal ? { x:r.x+r.w*p, y:start.y } : { x:start.x, y:r.y+r.h*p };
+      ctx.beginPath(); ctx.arc(start.x,start.y,1.9,0,Math.PI*2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(tip.x,tip.y,2.6,0,Math.PI*2); ctx.stroke();
+    } else {
+      const vertical = task.kind === 'media' && ['t','b'].includes(task.mediaDirection || 't');
+      const reverse = task.kind === 'media' && ['r','b'].includes(task.mediaDirection || 't');
+      if (vertical) {
+        const edge = reverse ? r.y + r.h * (1-p) : r.y + r.h * p;
+        ctx.beginPath(); ctx.moveTo(r.x+3,edge); ctx.lineTo(r.x+r.w-3,edge); ctx.stroke();
+        drawCorner(r.x+r.w*.5,edge,1.8);
+      } else {
+        const edge = reverse ? r.x + r.w * (1-p) : r.x + r.w*p;
+        ctx.beginPath(); ctx.moveTo(edge,r.y+3); ctx.lineTo(edge,r.y+r.h-3); ctx.stroke();
+        drawCorner(edge,r.y+r.h*.5,1.8);
+      }
+      if (task.kind === 'frame' || task.kind === 'shape') {
+        drawCorner(r.x,r.y,1.6); drawCorner(r.x+r.w,r.y+r.h,1.6);
+      }
+      if (task.kind === 'control') {
+        ctx.beginPath(); ctx.arc(r.x+r.w*.5,r.y+r.h*.5,3.2,0,Math.PI*2); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawSourceDomDuplicateTransfer(task, t) {
+    const master = task?.groupMaster;
+    if (!task || task.kind !== 'frame' || !master?.docRect || !task.docRect || task.copyEnabled === false) return false;
+    const p = clamp(task.progress || 0);
+    const source = worldToScreen(master.docRect);
+    const target = worldToScreen(task.docRect);
+    if (!inside(source) && !inside(target)) return false;
+
+    const stage = task.worker?.editStage || (p < .16 ? 'selecting-master'
+      : p < .82 ? 'duplicate-drag' : p < .965 ? 'aligning-duplicate' : 'committing-copy');
+    task.copyToolStage = stage;
+    task.copyToolProgress = Number(p.toFixed(3));
+
+    const dragProgress = easeOut(clamp((p - .16) / .66));
+    const ghost = {
+      x: lerp(source.x, target.x, dragProgress),
+      y: lerp(source.y, target.y, dragProgress),
+      w: lerp(source.w, target.w, dragProgress),
+      h: lerp(source.h, target.h, dragProgress)
+    };
+    const sx = source.x + source.w * .5;
+    const sy = source.y + source.h * .5;
+    const tx = target.x + target.w * .5;
+    const ty = target.y + target.h * .5;
+    const bend = Math.max(-74, Math.min(74, (tx - sx) * .12));
+    const control = { x: (sx + tx) * .5 + bend, y: Math.min(sy, ty) - Math.min(54, Math.abs(ty - sy) * .10 + 18) };
+    const routePoint = (u) => {
+      const v = 1 - u;
+      return { x: v*v*sx + 2*v*u*control.x + u*u*tx, y: v*v*sy + 2*v*u*control.y + u*u*ty };
+    };
+
+    ctx.save();
+    ctx.lineWidth = .85;
+    ctx.strokeStyle = palette.selection || '#a9c3d1';
+    ctx.fillStyle = '#f4f0e7';
+
+    if (stage === 'selecting-master') {
+      if (inside(source)) {
+        ctx.globalAlpha = .84;
+        ctx.setLineDash([3, 2]);
+        roundRectPath(source.x - 3, source.y - 3, source.w + 6, source.h + 6, 3);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        [[source.x,source.y],[source.x+source.w,source.y],[source.x+source.w,source.y+source.h],[source.x,source.y+source.h]].forEach(([x,y]) => drawCorner(x,y,2.1));
+        drawLabel('SELECT MASTER', clamp(source.x + 5, 12, vw - 112), clamp(source.y - 10, 30, vh - 12), '#b9d2de', 6);
+      }
+    } else if (stage === 'duplicate-drag') {
+      // The path and empty wireframe are editor tool marks only. No text,
+      // backgrounds, media or other page pixels are copied into the canvas.
+      ctx.globalAlpha = .28;
+      ctx.setLineDash([2, 4]);
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(control.x, control.y, tx, ty); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = .78;
+      roundRectPath(ghost.x, ghost.y, Math.max(2,ghost.w), Math.max(2,ghost.h), 3); ctx.stroke();
+      const point = routePoint(dragProgress);
+      ctx.beginPath(); ctx.arc(point.x, point.y, 3.1, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(point.x - 5, point.y); ctx.lineTo(point.x + 5, point.y);
+      ctx.moveTo(point.x, point.y - 5); ctx.lineTo(point.x, point.y + 5); ctx.stroke();
+      drawLabel('COPY  /  DRAG', clamp(point.x + 8, 12, vw - 104), clamp(point.y - 10, 30, vh - 12), '#b9d2de', 6);
+    } else if (stage === 'aligning-duplicate') {
+      const alpha = .72 + Math.sin(t * .018) * .08;
+      ctx.globalAlpha = alpha;
+      ctx.setLineDash([4, 3]);
+      roundRectPath(target.x - 2, target.y - 2, target.w + 4, target.h + 4, 3); ctx.stroke();
+      ctx.setLineDash([]);
+      const cx = target.x + target.w * .5, cy = target.y + target.h * .5;
+      ctx.beginPath(); ctx.moveTo(cx - 9, cy); ctx.lineTo(cx + 9, cy); ctx.moveTo(cx, cy - 9); ctx.lineTo(cx, cy + 9); ctx.stroke();
+      drawCorner(target.x,target.y,1.8); drawCorner(target.x+target.w,target.y+target.h,1.8);
+      drawLabel('ALIGN COPY', clamp(target.x + 5, 12, vw - 90), clamp(target.y - 10, 30, vh - 12), '#b9d2de', 6);
+    } else if (stage === 'committing-copy') {
+      const local = clamp((p - .965) / .035);
+      const radius = 4 + easeOut(local) * 9;
+      ctx.globalAlpha = 1 - smooth(local);
+      ctx.beginPath(); ctx.arc(tx, ty, radius, 0, Math.PI * 2); ctx.stroke();
+      drawLabel('PASTE  /  COMMIT', clamp(target.x + 5, 12, vw - 112), clamp(target.y - 10, 30, vh - 12), '#b9d2de', 5.8);
+    }
+    ctx.restore();
+    copyToolPaintCount++;
+    return true;
+  }
+
   function renderBlueprint(t, options = {}) {
+    if (SOURCE_DOM_MODE) {
+      ctx.clearRect(0, 0, vw, vh);
+      if (options.guides !== false && config.showGuides !== false) drawGuides(t);
+      else { rulerVisible = false; rulerProgress = 0; rulerGeometry = null; }
+
+      // The canvas does not paint a single page-content primitive in this
+      // mode. It advances the original elements' clip paths and source Text
+      // Ranges, then paints only the swarm, rulers and temporary tool marks.
+      for (const task of visiblePaintTasks) {
+        if (task.state !== 'active') continue;
+        if (task.kind === 'text') drawText(task, t, true);
+        else if (task.kind === 'frame' && task.groupMaster && task.copyEnabled !== false) {
+          // Keep the original target masked while the empty copy-tool frame is
+          // transferred. Once it reaches the measured slot, reveal that same
+          // original element in place; no DOM clone or content snapshot exists.
+          const nativeReveal = clamp((task.progress - .82) / .18);
+          updateSourceElementReveal(task, nativeReveal);
+          drawSourceDomDuplicateTransfer(task, t);
+        } else {
+          updateSourceElementReveal(task, task.progress);
+          drawSourceDomTaskMark(task);
+        }
+      }
+      if (options.drawSparks !== false) drawFinishSparks(t);
+      if (options.drawWorkers !== false) {
+        for (const worker of workers) drawWorker(worker, t);
+        if (!options.staticOnly) drawEditorActions(t);
+      }
+      return;
+    }
+
     const liveOverlay = incrementalBuildMode && livePageExposed;
     if (options.background !== false && !liveOverlay) {
       ctx.fillStyle = palette.paper;
@@ -5482,7 +6157,7 @@
     const studioAlpha = finishing ? 1 - smooth(finishProgress / .64) : 1;
     if (options.guides !== false && config.showGuides !== false) {
       ctx.save(); ctx.globalAlpha *= studioAlpha; drawGuides(t); ctx.restore();
-    } else { rulerVisible = false; rulerProgress = 0; }
+    } else { rulerVisible = false; rulerProgress = 0; rulerGeometry = null; }
     for (const task of visiblePaintTasks) {
       if (liveOverlay ? task.state !== 'active' : (task.state !== 'done' && task.state !== 'active')) continue;
       ctx.save();
@@ -5490,6 +6165,7 @@
         const clip = worldToScreen(task.clipRect);
         ctx.beginPath(); ctx.rect(clip.x, clip.y, clip.w, clip.h); ctx.clip();
       }
+      legacyCanvasContentPaintCount++;
       if (task.kind === 'frame') drawFrame(task);
       else if (task.kind === 'line') drawLine(task);
       else if (task.kind === 'control') drawControl(task);
@@ -5513,7 +6189,7 @@
   }
 
   function captureFinishSnapshot(t) {
-    if (incrementalBuildMode || !finishSnapshotCanvas || !finishSnapshotCtx || !canvas) return false;
+    if (SOURCE_DOM_MODE || incrementalBuildMode || !finishSnapshotCanvas || !finishSnapshotCtx || !canvas) return false;
     finishSnapshotCanvas.width = canvas.width;
     finishSnapshotCanvas.height = canvas.height;
     finishSnapshotCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -5553,12 +6229,14 @@
   }
 
   function drawTeamCoordination(activeWorkers, t) {
-    const groups = new Map();
+    const groups = teamCoordinationGroups;
+    for (const members of groups.values()) members.length = 0;
     for (const worker of activeWorkers) {
       const id = worker.task?.supervisorId;
       if (id == null) continue;
-      if (!groups.has(id)) groups.set(id, []);
-      groups.get(id).push(worker);
+      let members = groups.get(id);
+      if (!members) { members = []; groups.set(id, members); }
+      members.push(worker);
     }
     for (const [supervisorId, members] of groups) {
       if (members.length < 2) continue;
@@ -5586,7 +6264,7 @@
         ctx.fillStyle = palette.guide; ctx.globalAlpha = .48;
         ctx.beginPath(); ctx.arc(px, py, 1.45, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
-        if (i === 1 && Math.hypot(a.x - b.x, a.y - b.y) > 70) {
+        if (config.showTaskLabels === true && i === 1 && Math.hypot(a.x - b.x, a.y - b.y) > 70) {
           drawLabel(`CO-EDIT  /  R${supervisorId}`, clamp(mx - 35, 24, vw - 120), clamp(my - bend - 7, 34, vh - 12), palette.guide, 5.1);
         }
       }
@@ -5597,10 +6275,8 @@
     if (task.kind === 'text' && task.colorReview?.active && task.colorReview.selected) {
       return worldToScreen(textTargetDocumentRect(task, task.colorReview));
     }
-    if (task.kind === 'text' && task.el?.isConnected) {
-      const rect = task.el.getBoundingClientRect();
-      return { x: rect.left, y: rect.top, w: rect.width, h: rect.height };
-    }
+    // Text selection chrome uses the measured source box. Reading a live DOMRect
+    // here ran in every animation frame and forced synchronous layout.
     return worldToScreen(task.docRect);
   }
 
@@ -5680,9 +6356,9 @@
     const index = Math.min(targets.length - 1, Math.floor(scaled));
     const local = clamp(scaled - index);
     const target = targets[index];
-    const rect = target.el?.getBoundingClientRect?.();
-    if (!rect || rect.width <= 0 || rect.height <= 0) return;
-    const linkRect = worldToScreen({ x: rect.left + scrollX, y: rect.top + scrollY, w: rect.width, h: rect.height });
+    const rect = target.rect;
+    if (!rect || rect.w <= 0 || rect.h <= 0) return;
+    const linkRect = worldToScreen(rect);
     if (!inside(linkRect)) return;
 
     const select = easeOut(clamp(local / .22));
@@ -5730,9 +6406,13 @@
   }
   function drawEditorActions(t) {
     const limit = clamp(Number(config.agentDots ?? config.agentCursors) || 8, 1, MAX_WORKERS);
-    const active = workers.filter((worker) => worker.task && worker.task.state === 'active' && taskInViewport(worker.task))
-      .sort((a, b) => (b.task.priority || 0) - (a.task.priority || 0) || a.id - b.id)
-      .slice(0, limit);
+    const active = editorActiveWorkerScratch;
+    active.length = 0;
+    for (const worker of workers) {
+      if (worker.task && worker.task.state === 'active' && taskInViewport(worker.task)) active.push(worker);
+    }
+    active.sort((a, b) => (b.task.priority || 0) - (a.task.priority || 0) || a.id - b.id);
+    if (active.length > limit) active.length = limit;
     drawTeamCoordination(active, t);
     for (const worker of active) {
       const task = worker.task;
@@ -5754,6 +6434,7 @@
       ctx.beginPath(); ctx.moveTo(x - 2, y); ctx.lineTo(x, y + 2); ctx.lineTo(x + 4, y - 3); ctx.stroke();
       ctx.restore();
     }
+    active.length = 0;
   }
 
   function drawSelectionChrome(task, worker, r, t) {
@@ -5788,7 +6469,7 @@
     // Layout/media workers still show transform bounds and handles. Text tasks
     // use glyph-level selection and the DOM caret; a box around the text would
     // look like an accidental square around short words or a single line.
-    const showTransformFrame = task.kind !== 'text'
+    const showTransformFrame = !SOURCE_DOM_MODE && task.kind !== 'text'
       && (task.kind !== 'frame' || hasClosedBorderFrame(task.style?.borders));
     if (showTransformFrame) {
       ctx.strokeStyle = palette.selection; ctx.lineWidth = .9;
@@ -5817,8 +6498,22 @@
       ctx.beginPath(); ctx.moveTo(worker.x - scrollX, worker.y - scrollY); ctx.lineTo(hx, hy); ctx.stroke();
       ctx.restore();
     }
+    if (SOURCE_DOM_MODE && task.kind !== 'text') {
+      // Native DOM mode never surrounds the source element with a duplicate
+      // transform rectangle or draws long projection lines over the page.
+      // The edge ruler provides alignment context; this is only a small anchor.
+      const [hx, hy] = handles[activeHandle];
+      ctx.save(); ctx.globalAlpha = .58 * Math.max(.22, proximity);
+      ctx.strokeStyle = palette.selection; ctx.lineWidth = .85;
+      ctx.beginPath();
+      ctx.arc(hx, hy, 2.15, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#fffdf7'; ctx.strokeStyle = palette.selection;
+      ctx.beginPath(); ctx.arc(hx, hy, 2.1, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
     // Text agents expose a small insertion caret inside the selection frame.
-    if (task.kind === 'text' && !task.typingUsedInlineDOM && task.caretFrontier && task.parts[task.caretFrontier.index]) {
+    if (!SOURCE_DOM_MODE && task.kind === 'text' && !task.typingUsedInlineDOM && task.caretFrontier && task.parts[task.caretFrontier.index]) {
       const part = task.parts[task.caretFrontier.index];
       const point = caretPosition(part, task.caretFrontier.fraction);
       if (point && inside({ x: point.x, y: point.y, w: 1, h: point.height })) {
@@ -5830,13 +6525,15 @@
     const tool = task.kind === 'text' ? 'TEXT' : task.kind === 'media' ? 'CROP' : task.kind === 'line' ? 'PEN' : 'LAYOUT';
     const stageNames = { selecting: 'SELECT', measuring: 'MEASURE', typing: 'TYPE', cropping: 'CROP', dragging: 'MOVE', resizing: motionActive ? (wrapMotion.mode === 'expanded' ? 'EXPAND' : 'NARROW') : 'RESIZE', 'selecting-text': 'HIGHLIGHT', 'selecting-format': 'SELECT FORMAT', 'applying-format': 'APPLY FORMAT', 'opening-palette': 'PALETTE', 'previewing-color': 'TRY COLOR', 'applying-color': 'APPLY COLOR', 'color-committed': 'COLOR OK', 'selecting-master': 'SELECT MASTER', 'duplicate-drag': 'OPTION-DRAG COPY', 'aligning-duplicate': 'ALIGN COPY', 'committing-copy': 'COMMIT COPY', aligning: 'ALIGN', committing: 'COMMIT', committed: 'DONE' };
     const stage = stageNames[phase] || 'EDIT';
-    drawLabel(`${tool}  /  ${stage}  ·  ${String(worker.id + 1).padStart(2, '0')}`,
-      clamp(x, 25, vw - 134), clamp(y - 19, 36, vh - 12), palette.selection, 5.8);
-    if (w > 44 && h > 22) {
-      const measure = task.kind === 'text' && task.parts[0]
-        ? `${round(task.parts[0].style.fontSize)} PX  ·  ${round(task.parts[0].style.lineHeight)} LH`
-        : `${round(r.w)} × ${round(r.h)}`;
-      drawLabel(measure, clamp(x + w - 90, 25, vw - 94), clamp(y + h + 8, 35, vh - 10), palette.selection, 5.4);
+    if (config.showTaskLabels === true) {
+      drawLabel(`${tool}  /  ${stage}  ·  ${String(worker.id + 1).padStart(2, '0')}`,
+        clamp(x, 25, vw - 134), clamp(y - 19, 36, vh - 12), palette.selection, 5.8);
+      if (w > 44 && h > 22) {
+        const measure = task.kind === 'text' && task.parts[0]
+          ? `${round(task.parts[0].style.fontSize)} PX  ·  ${round(task.parts[0].style.lineHeight)} LH`
+          : `${round(r.w)} × ${round(r.h)}`;
+        drawLabel(measure, clamp(x + w - 90, 25, vw - 94), clamp(y + h + 8, 35, vh - 10), palette.selection, 5.4);
+      }
     }
     // Task progress stays internal; no progress rail is drawn over the source page.
   }
@@ -5853,10 +6550,11 @@
     }
     // Short, fading bead trail: the agent itself always remains a luminous dot.
     if (worker.history.length > 2) {
-      const trail = worker.history.slice(-5);
-      for (let i = 0; i < trail.length - 1; i++) {
-        const point = trail[i];
-        const q = (i + 1) / trail.length;
+      const trailStart = Math.max(0, worker.history.length - 5);
+      const trailLength = worker.history.length - trailStart;
+      for (let i = trailStart; i < worker.history.length - 1; i++) {
+        const point = worker.history[i];
+        const q = (i - trailStart + 1) / trailLength;
         const px = point.x - scrollX, py = point.y - scrollY;
         drawGlow(px, py, worker.color, 2.0 + q * 1.3, q * .12);
         ctx.save(); ctx.globalAlpha = q * .22; ctx.fillStyle = worker.color;
@@ -5891,11 +6589,13 @@
       ctx.save(); ctx.translate(x + 8, y - 7); ctx.fillStyle = '#c56f64'; ctx.strokeStyle = '#211e1c'; ctx.lineWidth = .7;
       ctx.beginPath(); ctx.arc(0, 0, 5.1, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       ctx.fillStyle = '#fff'; ctx.font = '600 7px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('+', 0, .3); ctx.restore();
-      drawLabel('ALT + DRAG', clamp(x + 16, 24, vw - 86), clamp(y - 18, 34, vh - 10), '#c56f64', 5.2);
+      if (config.showAgentLabels === true) drawLabel('ALT + DRAG', clamp(x + 16, 24, vw - 86), clamp(y - 18, 34, vh - 10), '#c56f64', 5.2);
     }
-    const role = (worker.activeRole || worker.role).toUpperCase();
-    drawLabel(`${role}  /  ${String(worker.id + 1).padStart(2, '0')}`,
-      clamp(x + 10, 24, vw - 88), clamp(y - 10, 34, vh - 10), worker.color, 5.5);
+    if (config.showAgentLabels === true) {
+      const role = (worker.activeRole || worker.role).toUpperCase();
+      drawLabel(`${role}  /  ${String(worker.id + 1).padStart(2, '0')}`,
+        clamp(x + 10, 24, vw - 88), clamp(y - 10, 34, vh - 10), worker.color, 5.5);
+    }
   }
 
   function requestRender() {
@@ -5984,10 +6684,11 @@
     if (finishing) {
       lastPaintAt = t;
       updateFinishMotion(dt, t);
-      // The immutable blueprint is rasterized once at finish start. Every
-      // subsequent frame composites one cached image plus moving agents.
+      // The legacy renderer may composite a cached page snapshot here.
+      // The selected source-DOM renderer never captures or composites page
+      // content; this phase animates only departing agents and their sparks.
       ctx.clearRect(0, 0, vw, vh);
-      if (finishSnapshotValid && !incrementalBuildMode) ctx.drawImage(finishSnapshotCanvas, 0, 0, vw, vh);
+      if (!SOURCE_DOM_MODE && finishSnapshotValid && !incrementalBuildMode) ctx.drawImage(finishSnapshotCanvas, 0, 0, vw, vh);
       drawFinishSparks(t);
       for (const worker of workers) drawWorker(worker, t);
       drawEditorActions(t);
@@ -6018,7 +6719,7 @@
     assignTasks(t);
     stepSimulation(dt, t, false);
     renderBlueprint(t);
-    if (!livePageExposed) exposeInitialViewport(t);
+    if (!initialViewportRecorded) exposeInitialViewport(t);
     if (allDone()) finalise(t);
     if (idleFrame) lastIdlePaintAt = t;
     if (!finished && config.continuousIdle !== false) requestRender();
@@ -6196,6 +6897,8 @@
   function onScroll() {
     const t = now();
     if (finishing) cancelFinish();
+    // Shell document geometry is invariant during ordinary window scrolling.
+    // Ruler screen coordinates are derived from this cache without layout reads.
     // Keep postponing the final regroup while the visitor is actively scrolling.
     // Once the gesture settles, the workers can finish their hand-off to ambient.
     if (tasks.length && completed >= tasks.length) finishCooldownUntil = t + 520;
@@ -6265,6 +6968,7 @@
 
   function onResize() {
     if (finishing) cancelFinish();
+    
     // Text wrap corrections are viewport-specific. Release them before the
     // responsive layout settles, then recapture the original-font line map.
     for (const task of tasks) {
@@ -6359,12 +7063,13 @@
     }
     if (record.type === 'attributes') {
       const name = record.attributeName;
+      if (name && (name.startsWith('data-everiste-source-') || name.startsWith('data-everiste-swarm-'))) return false;
       // The engine toggles only this marker on <html> to coordinate optional
       // host-page hiding. That marker is not a content mutation and must not
       // trigger a full blueprint rebuild when the page is revealed.
       if (element === html && name === 'class') {
         const withoutBuildMarker = (value) => String(value || '').split(/\s+/).filter(Boolean)
-          .filter((token) => token !== 'swarm-building').sort().join(' ');
+          .filter((token) => token !== 'swarm-building' && token !== 'swarm-dom-boot').sort().join(' ');
         if (withoutBuildMarker(record.oldValue) === withoutBuildMarker(html.getAttribute('class'))) return false;
       }
       const candidate = taskIndex.has(element) || !!textTaskOwner(element) || !!element.matches?.(`${TEXT_SELECTOR},${IGNORE_SELECTOR},[data-swarm],[data-cs],[data-swarm-priority],[data-cs-priority]`);
@@ -6422,7 +7127,7 @@
             const nextSource = mediaSource(el);
             if (nextSource && nextSource !== task.mediaSource) {
               task.mediaSource = nextSource;
-              task.image = createMediaObject(el);
+              if (!SOURCE_DOM_MODE) task.image = createMediaObject(el);
               task.signature = taskSignature(el, 'media');
               if (task.state === 'done') task.progress = 1;
               touched = true;
@@ -6449,7 +7154,7 @@
       const nextSource = mediaSource(el);
       if (nextSource) {
         task.mediaSource = nextSource;
-        task.image = createMediaObject(el);
+        if (!SOURCE_DOM_MODE) task.image = createMediaObject(el);
         task.mediaFailed = false;
         task.signature = taskSignature(el, 'media');
         requestRender();
@@ -6471,6 +7176,7 @@
 
   async function initialise() {
     try {
+      engineBootStartedAt = now();
       if (window.__EveristeNoirBootWatchdog) {
         clearTimeout(window.__EveristeNoirBootWatchdog);
         window.__EveristeNoirBootWatchdog = 0;
@@ -6482,6 +7188,13 @@
       watchFontStylesheets();
       setBuildingState(true);
       rebuildTaskGraph();
+      if (SOURCE_DOM_MODE) {
+        // Source nodes are masked in place by rebuildTaskGraph(). Keep the
+        // original page and its layout live from the first reconstructed frame.
+        hideUnfinishedTaskLayers(false);
+        html.classList.remove('swarm-dom-boot');
+        setBuildingState(false);
+      }
       if (!tasks.length) {
         setBuildingState(false);
         removeOverlay();
@@ -6513,6 +7226,7 @@
       document.fonts?.addEventListener?.('loadingdone', onFontsLoaded);
       if ('ResizeObserver' in window) {
         resizeObserver = new ResizeObserver(() => {
+          
           // ResizeObserver reports geometry changes, not new content. Rebuilds
           // belong to MutationObserver; doing a full discovery pass here caused
           // a second reconstruction when the page settled or its fonts loaded.
@@ -6539,6 +7253,7 @@
           else ignoredMutationCount++;
         }
         if (relevantRecords.length) {
+          
           updateDiscoveryIndex(relevantRecords);
           scheduleRefresh();
         }
@@ -6555,7 +7270,7 @@
         } catch (_) {}
       }
       engineApi = {
-        get version() { return '5.8.9'; },
+        get version() { return '6.0.5'; },
         get state() { return phaseName(); },
         get progress() { return tasks.length ? completed / tasks.length : 1; },
         get taskCount() { return tasks.length; },
@@ -6578,7 +7293,7 @@
         get overlayConnected() { return !!overlayHost?.isConnected; },
         get layerKinds() { return tasks.reduce((out, task) => (out[task.kind] = (out[task.kind] || 0) + 1, out), {}); },
         get buildModes() { return tasks.reduce((out, task) => (out[task.buildMode] = (out[task.buildMode] || 0) + 1, out), {}); },
-        get taskStates() { return tasks.map((task) => ({ id: task.id, kind: task.kind, mode: task.buildMode, y: Math.round(task.docRect.y), state: task.state, hiddenByEngine: !!task.layerHiddenByEngine, progress: Number(task.progress.toFixed(2)), duration: task.duration, typingFraction: task.typingFraction || null, typingPhase: task.typingPhase || null, typingModel: task.typingUsedInlineDOM ? 'source-anchored-dom-glyphs' : 'canvas-fallback', typingCaretInline: !!task.typingMirror?.caret?.isConnected, typingFontFit: task.typingMirror?.fontFit ? { ...task.typingMirror.fontFit, baselineErrorPx: Number((task.typingMirror?.baselineErrorPx || 0).toFixed(3)) } : (task.typingDiagnostics?.fontFit || null), sourceLayoutCaptured: !!(task.typingMirror?.sourceAnchored || task.typingDiagnostics?.sourceLayoutCaptured), sourceAnchorCount: task.typingMirror?.fontFit?.anchoredGlyphCount || task.typingDiagnostics?.sourceAnchorCount || 0, typingAnchorErrorPx: Number((task.typingMirror?.anchorErrorPx ?? task.typingDiagnostics?.anchorErrorPx ?? 0).toFixed(3)), typingFontGrowProgress: 0, typingFontScale: task.typingMirror ? 1 : (task.typingDiagnostics ? 1 : null), typingFontSizeLocked: !!(task.typingMirror?.fontFit?.fontSizeLocked || task.typingDiagnostics?.fontSizeLocked), typingFontSizeMode: task.typingMirror?.fontFit?.fontSizeMode || task.typingDiagnostics?.fontSizeMode || null, typingFirstGlyphFontPx: task.typingMirror?.glyphEntries?.[0]?.currentFontPx || task.typingDiagnostics?.firstGlyphFontPx || null, typingCaretWasInline: !!(task.typingMirror?.caret?.isConnected || task.typingDiagnostics?.caretWasInline), typingFontAudit: task.typingFontAudit ? [...task.typingFontAudit.values()].map((sample) => ({ ...sample })) : [], typingCaretBlinking: !!task.typingMirror?.caret?.classList?.contains('is-blinking'), typingCaretState: task.typingMirror?.caretState || null, typingCaretIdleMs: task.typingMirror ? Math.max(0, Math.round(now() - task.typingMirror.lastInputAt)) : 0, typingProfile: task.charTimeline?.profile ? { paceProfile: task.charTimeline.profile.paceProfile, scriptMs: task.charTimeline.total, typoCount: task.charTimeline.profile.mistakeCount, schedule: task.textPhaseSchedule ? { ...task.textPhaseSchedule } : null, audit: { ...(task.charTimeline.profile.audit || {}) } } : null, typingAction: task.typingAction ? { ...task.typingAction } : null, typingFrontier: task.typingFrontier ? { index: task.typingFrontier.index, fraction: Number(task.typingFrontier.fraction.toFixed(3)), complete: task.typingFrontier.complete } : null, caretFrontier: task.caretFrontier ? { index: task.caretFrontier.index, fraction: Number(task.caretFrontier.fraction.toFixed(3)) } : null, typoCount: task.typoCount || 0, formatRuns: (task.formatRuns || []).map((run) => ({ startIndex: run.startIndex, endIndex: run.endIndex, flags: [...run.flags], stage: run.stage, active: !!run.active, applied: !!run.applied })), formatAppliedCount: task.formatAppliedCount || 0, deps: task.dependencies?.length || 0, priority: task.priority, visual: task.visual ? { ...task.visual } : null, regionId: task.regionId, supervisorId: task.supervisorId, pageBand: task.pageBand, longPage: task.longPage, clipRect: task.clipRect ? { ...task.clipRect } : null, layout: task.layout ? { ...task.layout } : null, fontReady: !!task.fontReady, fontSettled: !!task.fontSettled, fontApplied: !!task.fontApplied, fontAppliedAt: task.fontAppliedAt || 0, fontWrapFit: task.fontWrapFit ? { ...task.fontWrapFit } : null, fontWrapMotion: task.fontWrapMotion ? { mode: task.fontWrapMotion.mode, played: !!task.fontWrapMotion.played, progress: task.fontWrapMotion.played ? Number(clamp((now() - task.fontWrapMotion.startedAt) / task.fontWrapMotion.duration).toFixed(3)) : 0 } : null, colorReview: task.colorReview ? { targetText: task.colorReview.targetText, startIndex: task.colorReview.startIndex, endIndex: task.colorReview.endIndex, stage: task.colorReview.stage, active: !!task.colorReview.active, selected: !!task.colorReview.selected, progress: Number((task.colorReview.progress || 0).toFixed(3)), previewColor: task.colorReview.previewColor, chosenColor: task.colorReview.bestColor, applied: !!task.colorReview.applied, preserved: !!task.colorReview.preserved, contrastBefore: task.colorReview.contrastBefore, contrastAfter: task.colorReview.contrastAfter, options: task.colorReview.options.map((entry) => ({ color: entry.color, label: entry.label, contrast: Number(entry.contrast.toFixed(2)) })) } : null, colorReviews: (task.colorReviews || []).map((review) => ({ targetText: review.targetText, startIndex: review.startIndex, endIndex: review.endIndex, explicit: !!review.explicit, forceAccent: !!review.forceAccent, baseColor: review.baseColor, stage: review.stage, active: !!review.active, selected: !!review.selected, applied: !!review.applied, bestColor: review.bestColor, preserved: !!review.preserved, contrastBefore: review.contrastBefore, contrastAfter: review.contrastAfter })) })); },
+        get taskStates() { return tasks.map((task) => ({ id: task.id, elementId: task.el?.id || null, kind: task.kind, mode: task.buildMode, y: Math.round(task.docRect.y), state: task.state, hiddenByEngine: !!task.layerHiddenByEngine, sourceMaskMode: task.sourceMaskMode || (task.sourceTextOwners?.length ? 'source-range' : null), progress: Number(task.progress.toFixed(2)), duration: task.duration, typingFraction: task.typingFraction || null, typingPhase: task.typingPhase || null, typingModel: SOURCE_DOM_MODE ? 'source-dom-range' : (task.typingUsedInlineDOM ? 'source-anchored-dom-glyphs' : 'canvas-fallback'), typingCaretInline: SOURCE_DOM_MODE ? !!task.sourceCaret?.isConnected : !!task.typingMirror?.caret?.isConnected, typingFontFit: task.typingMirror?.fontFit ? { ...task.typingMirror.fontFit, baselineErrorPx: Number((task.typingMirror?.baselineErrorPx || 0).toFixed(3)) } : (task.typingDiagnostics?.fontFit || null), sourceLayoutCaptured: !!(task.typingMirror?.sourceAnchored || task.typingDiagnostics?.sourceLayoutCaptured), sourceAnchorCount: task.typingMirror?.fontFit?.anchoredGlyphCount || task.typingDiagnostics?.sourceAnchorCount || 0, typingAnchorErrorPx: Number((task.typingMirror?.anchorErrorPx ?? task.typingDiagnostics?.anchorErrorPx ?? 0).toFixed(3)), typingFontGrowProgress: 0, typingFontScale: task.typingMirror ? 1 : (task.typingDiagnostics ? 1 : null), typingFontSizeLocked: !!(task.typingMirror?.fontFit?.fontSizeLocked || task.typingDiagnostics?.fontSizeLocked), typingFontSizeMode: task.typingMirror?.fontFit?.fontSizeMode || task.typingDiagnostics?.fontSizeMode || null, typingFirstGlyphFontPx: task.typingMirror?.glyphEntries?.[0]?.currentFontPx || task.typingDiagnostics?.firstGlyphFontPx || null, typingCaretWasInline: !!(task.sourceCaret?.isConnected || task.typingMirror?.caret?.isConnected || task.typingDiagnostics?.caretWasInline), typingFontAudit: task.typingFontAudit ? [...task.typingFontAudit.values()].map((sample) => ({ ...sample })) : [], typingCaretBlinking: !!(task.sourceCaret?.classList?.contains('is-blinking') || task.typingMirror?.caret?.classList?.contains('is-blinking')), typingCaretState: task.sourceCaret ? (task.sourceCaret.classList.contains('is-blinking') ? 'blinking' : 'active') : (task.typingMirror?.caretState || null), typingCaretIdleMs: task.sourceCaret ? Math.max(0, Math.round(now() - (task.sourceCaretLastInputAt || now()))) : (task.typingMirror ? Math.max(0, Math.round(now() - task.typingMirror.lastInputAt)) : 0), typingProfile: task.charTimeline?.profile ? { paceProfile: task.charTimeline.profile.paceProfile, scriptMs: task.charTimeline.total, typoCount: task.charTimeline.profile.mistakeCount, schedule: task.textPhaseSchedule ? { ...task.textPhaseSchedule } : null, audit: { ...(task.charTimeline.profile.audit || {}) } } : null, typingAction: task.typingAction ? { ...task.typingAction } : null, typingFrontier: task.typingFrontier ? { index: task.typingFrontier.index, fraction: Number(task.typingFrontier.fraction.toFixed(3)), complete: task.typingFrontier.complete } : null, caretFrontier: task.caretFrontier ? { index: task.caretFrontier.index, fraction: Number(task.caretFrontier.fraction.toFixed(3)) } : null, typoCount: task.typoCount || 0, formatRuns: (task.formatRuns || []).map((run) => ({ startIndex: run.startIndex, endIndex: run.endIndex, flags: [...run.flags], stage: run.stage, active: !!run.active, applied: !!run.applied })), formatAppliedCount: task.formatAppliedCount || 0, deps: task.dependencies?.length || 0, duplicateMasterElementId: task.groupMaster?.el?.id || null, duplicateIndex: task.duplicateIndex || 0, copyToolStage: task.copyToolStage || null, copyToolProgress: task.copyToolProgress ?? null, priority: task.priority, visual: task.visual ? { ...task.visual } : null, regionId: task.regionId, supervisorId: task.supervisorId, pageBand: task.pageBand, longPage: task.longPage, clipRect: task.clipRect ? { ...task.clipRect } : null, layout: task.layout ? { ...task.layout } : null, fontReady: !!task.fontReady, fontSettled: !!task.fontSettled, fontApplied: !!task.fontApplied, fontAppliedAt: task.fontAppliedAt || 0, fontWrapFit: task.fontWrapFit ? { ...task.fontWrapFit } : null, fontWrapMotion: task.fontWrapMotion ? { mode: task.fontWrapMotion.mode, played: !!task.fontWrapMotion.played, progress: task.fontWrapMotion.played ? Number(clamp((now() - task.fontWrapMotion.startedAt) / task.fontWrapMotion.duration).toFixed(3)) : 0 } : null, colorReview: task.colorReview ? { targetText: task.colorReview.targetText, startIndex: task.colorReview.startIndex, endIndex: task.colorReview.endIndex, stage: task.colorReview.stage, active: !!task.colorReview.active, selected: !!task.colorReview.selected, progress: Number((task.colorReview.progress || 0).toFixed(3)), previewColor: task.colorReview.previewColor, chosenColor: task.colorReview.bestColor, applied: !!task.colorReview.applied, preserved: !!task.colorReview.preserved, contrastBefore: task.colorReview.contrastBefore, contrastAfter: task.colorReview.contrastAfter, options: task.colorReview.options.map((entry) => ({ color: entry.color, label: entry.label, contrast: Number(entry.contrast.toFixed(2)) })) } : null, colorReviews: (task.colorReviews || []).map((review) => ({ targetText: review.targetText, startIndex: review.startIndex, endIndex: review.endIndex, explicit: !!review.explicit, forceAccent: !!review.forceAccent, baseColor: review.baseColor, stage: review.stage, active: !!review.active, selected: !!review.selected, applied: !!review.applied, bestColor: review.bestColor, preserved: !!review.preserved, contrastBefore: review.contrastBefore, contrastAfter: review.contrastAfter })) })); },
         get agents() { return workers.map((worker) => ({ id: worker.id, role: worker.role, activeRole: worker.activeRole || worker.role, personality: worker.personality, state: worker.state, editStage: worker.editStage || null, supervisorId: worker.supervisorId, x: Number(worker.x.toFixed(2)), y: Number(worker.y.toFixed(2)), targetX: worker.target ? Number(worker.target.x.toFixed(2)) : null, targetY: worker.target ? Number(worker.target.y.toFixed(2)) : null, approachProgress: Number((worker.approachProgress || 0).toFixed(3)), approachDuration: worker.approachDuration || 0, task: worker.task?.id || null, speed: Number(Math.hypot(worker.vx, worker.vy).toFixed(2)) })); },
         get motes() { const source = handoffMotes.length ? handoffMotes : ambientMotes; return source.map((mote, id) => ({ id, x: Number(mote.x.toFixed(2)), y: Number(mote.y.toFixed(2)), color: mote.color })); },
         get supervisors() { return supervisors.map((sup) => ({ id: sup.id, parentId: sup.parentId, childIds: [...sup.childIds], depth: sup.depth, label: sup.label, status: sup.status, taskCount: sup.taskCount, directTaskCount: sup.directTaskCount, pendingCount: sup.pendingCount, activeCount: sup.activeCount, doneCount: sup.doneCount, workerIds: [...sup.workerIds], priority: sup.priority, maxSalience: Number((sup.maxSalience || 0).toFixed(2)), visualRoles: { ...(sup.visualRoles || {}) }, layout: { ...sup.layout }, bounds: sup.bounds ? { ...sup.bounds } : null })); },
@@ -6595,7 +7310,7 @@
         get textColorPreservedCount() { return textColorPreservedCount; },
         get failedAssetCount() { return tasks.filter((task) => task.kind === 'media' && task.mediaFailed).length; },
         get finishDuration() { return finishDuration; },
-        get metrics() { return Object.freeze({ frames: frameSamples, revealDuration, revealing, revealProgress: revealing ? clamp((now() - revealStartedAt) / revealDuration) : (finished ? 1 : 0), averageFrameMs: frameSamples ? Number((frameTimeTotal / frameSamples).toFixed(2)) : 0, lastFrameCostMs: Number(lastFrameCost.toFixed(2)), taskStarts, taskCompletions, taskCount: tasks.length, completed, activeCount, pendingCount: tasks.filter((task) => task.state === 'pending').length, refreshCount, discoveredBands: discoveredBands.size, lastRefreshMs: Number(lastRefreshMs.toFixed(2)), ignoredMutationCount, coalescedMutationCount, nestedScrollCount, geometryMeasureCount, textColorReviewCount, textColorAppliedCount, textColorPreservedCount, typoTaskCount: tasks.filter((task) => (task.typoCount || 0) > 0).length, typingMirrorCount: tasks.filter((task) => !!task.typingMirror).length, hyperlinkTaskCount: tasks.filter((task) => task.hyperlinkTargets?.length).length, hyperlinkCount: tasks.reduce((sum, task) => sum + (task.hyperlinkTargets?.length || 0), 0), pageTypoAssigned, formatRunCount: tasks.reduce((sum, task) => sum + (task.formatRuns?.length || 0), 0), formatAppliedCount: tasks.reduce((sum, task) => sum + (task.formatAppliedCount || 0), 0), initialViewportExposedAt, initialViewportTaskCount, handoffWorkerDeltaPx: Number(handoffWorkerDeltaPx.toFixed(4)), handoffMoteDeltaPx: Number(handoffMoteDeltaPx.toFixed(4)), activeWorkerBudget: desiredWorkerCount(), pageHeight: document.documentElement.scrollHeight, pageBands: tasks.reduce((bands, task) => (bands.add(task.pageBand), bands), new Set()).size, renderMode: ambientMode ? 'ambient-source-dom' : (incrementalBuildMode ? 'live-overlay' : (finishing ? 'snapshot-settle' : 'blueprint')), finishSnapshotValid, livePageExposed, handoffMode: 'direct-source-dom', morphTransitionCount: 0, rulerVisible, rulerProgress: Number(rulerProgress.toFixed(3)), indexedElements: taskIndex.size, indexedDiscoveryNodes, visibleCandidateCount, paintBandCount: paintBands.size, supervisorCount: supervisors.length, activeSupervisorCount: supervisors.filter((sup) => sup.activeCount > 0).length, supervisorDepth: supervisors.reduce((depth, sup) => Math.max(depth, sup.depth), 0), maxTasks: MAX_TASKS }); },
+        get metrics() { return Object.freeze({ frames: frameSamples, revealDuration, revealing, revealProgress: revealing ? clamp((now() - revealStartedAt) / revealDuration) : (finished ? 1 : 0), averageFrameMs: frameSamples ? Number((frameTimeTotal / frameSamples).toFixed(2)) : 0, lastFrameCostMs: Number(lastFrameCost.toFixed(2)), taskStarts, taskCompletions, taskCount: tasks.length, completed, activeCount, pendingCount: tasks.filter((task) => task.state === 'pending').length, refreshCount, discoveredBands: discoveredBands.size, lastRefreshMs: Number(lastRefreshMs.toFixed(2)), ignoredMutationCount, coalescedMutationCount, nestedScrollCount, geometryMeasureCount, textColorReviewCount, textColorAppliedCount, textColorPreservedCount, typoTaskCount: tasks.filter((task) => (task.typoCount || 0) > 0).length, typingMirrorCount: tasks.filter((task) => !!task.typingMirror).length, sourceDomTypingCount: tasks.filter((task) => task.kind === 'text' && SOURCE_DOM_MODE && (task.sourceVisibleCount || 0) > 0).length, hyperlinkTaskCount: tasks.filter((task) => task.hyperlinkTargets?.length).length, hyperlinkCount: tasks.reduce((sum, task) => sum + (task.hyperlinkTargets?.length || 0), 0), pageTypoAssigned, formatRunCount: tasks.reduce((sum, task) => sum + (task.formatRuns?.length || 0), 0), formatAppliedCount: tasks.reduce((sum, task) => sum + (task.formatAppliedCount || 0), 0), initialViewportExposedAt, initialViewportTaskCount, initialViewportBuildDurationMs: Number(initialViewportBuildDurationMs.toFixed(1)), handoffWorkerDeltaPx: Number(handoffWorkerDeltaPx.toFixed(4)), handoffMoteDeltaPx: Number(handoffMoteDeltaPx.toFixed(4)), activeWorkerBudget: desiredWorkerCount(), pageHeight: document.documentElement.scrollHeight, pageBands: tasks.reduce((bands, task) => (bands.add(task.pageBand), bands), new Set()).size, sourceCanvasContentPaintCount: legacyCanvasContentPaintCount, renderMode: SOURCE_DOM_MODE ? (ambientMode ? 'ambient-agents-only' : 'source-dom-in-place') : (ambientMode ? 'ambient-source-dom' : (incrementalBuildMode ? 'live-overlay' : (finishing ? 'snapshot-settle' : 'blueprint'))), sourceDomMode: SOURCE_DOM_MODE, sourceTextHighlightSupported: SOURCE_TEXT_HIGHLIGHT_SUPPORTED, sourceTextTaskCount: sourceTextTasks.size, sourceTextOwnerStyleCount: sourceTextOwnerRecords.size, sourceElementMaskCount: sourceTaskRules.size, sourceStaleRuleCount: Math.max(0, (sourceDomStyleSheet?.cssRules?.length || 0) - sourceTaskRules.size), sourceCaretCount: sourceTextTasks.size ? [...sourceTextTasks].filter((task) => task.sourceCaret?.isConnected).length : 0, sourceRuleCount: sourceDomStyleSheet?.cssRules?.length || 0, finishSnapshotValid: SOURCE_DOM_MODE ? false : finishSnapshotValid, livePageExposed, handoffMode: SOURCE_DOM_MODE ? 'source-dom-in-place' : 'direct-source-dom', morphTransitionCount: 0, copyRenderCount: 0, copyToolPaintCount, duplicateFrameCount: tasks.filter((task) => !!task.groupMaster && task.kind === 'frame').length, rulerVisible, rulerProgress: Number(rulerProgress.toFixed(3)), rulerGeometry: rulerGeometry ? { horizontal: { ...rulerGeometry.horizontal }, vertical: { ...rulerGeometry.vertical }, target: { ...rulerGeometry.target }, anchor: { ...rulerGeometry.anchor }, projectionSegments: 0, fullViewportEdges: !!rulerGeometry.fullViewportEdges } : null, rulerShellMeasureCount, rulerMode: 'viewport-edge-scales', indexedElements: taskIndex.size, indexedDiscoveryNodes, visibleCandidateCount, paintBandCount: paintBands.size, supervisorCount: supervisors.length, activeSupervisorCount: supervisors.filter((sup) => sup.activeCount > 0).length, supervisorDepth: supervisors.reduce((depth, sup) => Math.max(depth, sup.depth), 0), maxTasks: MAX_TASKS }); },
         get config() { return Object.freeze({ ...config, maxTasks: MAX_TASKS, maxDiscoveryNodes: MAX_DISCOVERY_NODES, speed: speedMultiplier, agentSpeed: AGENT_SPEED_MULTIPLIER, agentVisual: 'glowing-dots', glowIntensity: GLOW_INTENSITY, buildTextColor: BUILD_TEXT_COLOR, textColorPolicy: 'white-base-semantic-phrases-only', agentCount: workers.length, buildPolicy: 'visible-viewport-only', initialViewportExposedAt, initialViewportTaskCount }); },
         on(name, listener) { if (typeof listener !== 'function') return engineApi; const set = eventHandlers.get(name) || new Set(); set.add(listener); eventHandlers.set(name, set); return engineApi; },
         off(name, listener) { const set = eventHandlers.get(name); if (set) { set.delete(listener); if (!set.size) eventHandlers.delete(name); } return engineApi; },
@@ -6627,6 +7342,10 @@
           for (const task of tasks) clearTaskLayerHidden(task);
           document.querySelectorAll('[data-everiste-swarm-layer-hidden],[data-everiste-swarm-frame-hidden]').forEach((el) => { el.removeAttribute('data-everiste-swarm-layer-hidden'); el.removeAttribute('data-everiste-swarm-frame-hidden'); });
           layerVisibilityStyle?.remove(); layerVisibilityStyle = null;
+          sourceDomStyleElement?.remove(); sourceDomStyleElement = null; sourceDomStyleSheet = null; sourceTaskRules.clear();
+          sourceTextStyleElement?.remove(); sourceTextStyleElement = null; sourceTextStyleSheet = null; sourceTextOwnerRecords.clear();
+          if (sourceTypingHighlight && window.CSS?.highlights) CSS.highlights.delete('everisteNoirSourceTyping');
+          sourceTypingHighlight = null; sourceTextTasks.clear();
           rootVisibilityRule?.remove(); rootVisibilityRule = null;
           clearFontWrapAdjustments();
           clearTextColorAdjustments();

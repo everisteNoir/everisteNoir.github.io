@@ -12,7 +12,7 @@
     window.EveristeNoirSwarmConfig = {
       root: '[data-site-shell], main, body',
       buildTextColor: '#FFFFFF',
-      version: '5.8.9',
+      version: '6.0.5',
       speed: 2.3,
       agentSpeed: 2.4,
       typingSpeed: 2.5,
@@ -28,7 +28,7 @@
       maxDiscoveryNodes: 60000,
       workerBudgetMs: swarmCompactViewport ? 7.5 : 8.5,
       idleFps: 36,
-      handoffMode: 'direct-source-dom',
+      handoffMode: 'source-dom-in-place',
       maxAccentPhrasesPerTask: 3,
       glowIntensity: 0.18,
       showHud: false,
@@ -37,19 +37,21 @@
       showGuides: true, // Edge rulers appear only during active measurement/alignment work.
       continuousIdle: true
     };
-    document.documentElement.classList.add('swarm-building');
-    // If the engine asset is blocked or fails before execution, reveal the
-    // semantic page instead of leaving visitors on a blank screen forever.
+    // Cloak only the shell's direct content during the first DOM scan. The
+    // engine installs per-element source masks, then removes this marker; it
+    // never swaps in a canvas page or hides the root for a later handoff.
+    document.documentElement.classList.add('swarm-dom-boot');
     window.__EveristeNoirBootWatchdog = window.setTimeout(() => {
       if (!window.EveristeNoirSwarm) {
-        document.documentElement.classList.remove('swarm-building');
+        document.documentElement.classList.remove('swarm-dom-boot');
         document.documentElement.dataset.swarmFallback = 'true';
       }
     }, 9000);
   </script>
   <style>
-    html.swarm-building, html.swarm-building body { background:#11110f; }
-    html.swarm-building .site-shell { visibility:hidden !important; opacity:1 !important; pointer-events:none !important; transition:none !important; }
+    /* A short startup guard prevents a flash of the unmasked source page.
+       It uses a non-layout opacity filter and is removed only after in-place DOM masks have been installed. */
+    html.swarm-dom-boot .site-shell > * { filter:opacity(0) !important; pointer-events:none !important; }
   </style>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

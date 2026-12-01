@@ -1,5 +1,5 @@
 /*
- * EVERISTENOIR — DOM-aware geometric swarm builder
+ * EVERISTENOIR — DOM-aware geometric swarm builder (v5.8.9)
  *
  * Original implementation based on public descriptions and observed behavior
  * of self-building-page projects. No source code, cursor artwork, or assets are
@@ -30,29 +30,27 @@
   const config = Object.assign({
     root: '[data-site-shell], main, body',
     workers: smallViewport ? 4 : 6,
-    maxWorkers: smallViewport ? 6 : 10,
+    maxWorkers: smallViewport ? 5 : 8,
     maxTasks: 5000,
     trigger: 0.88,
-    speed: 1.75,
-    idleFps: 40,
+    speed: 2.3,
+    idleFps: 36,
     workerBudgetMs: smallViewport ? 7.5 : 8.5,
     showHud: false,
     showInspector: false,
     showLiveStatus: false,
     showGuides: true,
     continuousIdle: true,
-    version: '5.8.8',
+    version: '5.8.9',
     typingFontFamily: 'Arial, sans-serif',
     typingSpeed: 2.5,
-    agentSpeed: 1.88,
+    agentSpeed: 2.4,
     maxDpr: 1.75,
     agentDots: smallViewport ? 5 : 8,
     agentCursors: smallViewport ? 5 : 8, // Backward-compatible alias
     typingFitPadding: 6,
     buildPolicy: 'visible-viewport-only',
-    buildViewportMargin: 0.035,
-    initialViewportMorphMs: 360,
-    taskMorphMs: 190
+    buildViewportMargin: 0.035
   }, window.EveristeNoirSwarmConfig || {});
 
   function resolveRoot(value) {
@@ -181,22 +179,6 @@
     return intersects;
   }
 
-  function captureCurrentBlueprint(t) {
-    if (!finishSnapshotCanvas || !finishSnapshotCtx || !canvas) return false;
-    finishSnapshotCanvas.width = canvas.width;
-    finishSnapshotCanvas.height = canvas.height;
-    finishSnapshotCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    finishSnapshotCtx.clearRect(0, 0, vw, vh);
-    const liveContext = ctx;
-    ctx = finishSnapshotCtx;
-    try {
-      renderBlueprint(t, { drawWorkers: false, drawSparks: false, drawActions: false, staticOnly: true });
-      finishSnapshotValid = true;
-      return true;
-    } catch (_) { finishSnapshotValid = false; return false; }
-    finally { ctx = liveContext; }
-  }
-
   function exposeInitialViewport(t = now()) {
     if (livePageExposed || destroyed) return false;
     // Initial handoff is scoped to the viewport that was restored before boot.
@@ -206,19 +188,17 @@
     const visible = tasks.filter((task) => taskInBuildViewport(task, .025));
     if (!visible.length || visible.some((task) => task.state !== 'done')) return false;
     releaseDistantAssignments();
-    captureCurrentBlueprint(t);
     setBuildingState(false);
     livePageExposed = true;
     incrementalBuildMode = true;
     // The current viewport has been built; keep every unseen/pending layer
     // masked until its own viewport turn. This is the key viewport-only rule.
     hideUnfinishedTaskLayers(false);
-    initialViewportMorph = { startedAt: t, duration: INITIAL_MORPH_MS };
     initialViewportExposedAt = t;
     initialViewportTaskCount = visible.length;
     queueDirty = true;
     syncPhase('initial-viewport-exposed');
-    emitEvent('viewportreveal', { taskCount: visible.length, morphDuration: INITIAL_MORPH_MS, scrollY });
+    emitEvent('viewportreveal', { taskCount: visible.length, handoffMode: 'direct-source-dom', morphTransitionCount: 0, scrollY });
     return true;
   }
 
@@ -297,10 +277,8 @@
   const LOOKAHEAD_MIN = 120;
   const VIEWPORT_TRIGGER = clamp(Number(config.trigger) || 1.0, 0.75, 1.08);
   const BUILD_VIEWPORT_MARGIN = clamp(Number(config.buildViewportMargin) || .035, 0, .12);
-  const INITIAL_MORPH_MS = clamp(Number(config.initialViewportMorphMs) || 360, 180, 800);
-  const TASK_MORPH_MS = clamp(Number(config.taskMorphMs) || 190, 90, 420);
-  const BASE_WORKERS = clamp(Number(config.workers) || (smallViewport ? 4 : 6), 2, smallViewport ? 6 : 8);
-  const MAX_WORKERS = clamp(Number(config.maxWorkers) || (smallViewport ? 6 : 10), BASE_WORKERS, smallViewport ? 8 : 12);
+  const BASE_WORKERS = clamp(Number(config.workers) || (smallViewport ? 3 : 5), 2, smallViewport ? 6 : 8);
+  const MAX_WORKERS = clamp(Number(config.maxWorkers) || (smallViewport ? 5 : 8), BASE_WORKERS, smallViewport ? 8 : 12);
   const AGENT_SPEED_MULTIPLIER = clamp(Number(config.agentSpeed) || 1.88, .8, 2.4);
 
   let vw = innerWidth;
@@ -361,7 +339,6 @@
   let glowSpriteCache = new Map();
   let rootVisibilityRule = null;
   let layerVisibilityStyle = null;
-  let initialViewportMorph = null;
   let initialViewportExposedAt = 0;
   let initialViewportTaskCount = 0;
   let typoTaskCount = 0;
@@ -388,7 +365,7 @@
   let textColorReviewCount = 0;
   let sharedTextPalette = null;
   const GLOW_INTENSITY = clamp(config.glowIntensity == null ? .18 : Number(config.glowIntensity), .04, .45);
-  const revealDuration = clamp(Number(config.revealDurationMs) || 680, 420, 1200);
+  const revealDuration = 0; // v5.8.9 hands off to the source DOM in one paint; no morph/crossfade.
   let ambientMode = false;
   let ambientStartedAt = 0;
   let ambientMotes = [];
@@ -399,6 +376,8 @@
   let finishRevealTimer = 0;
   let finishCooldownUntil = 0;
   let studioStartedAt = now();
+  let rulerVisible = false;
+  let rulerProgress = 0;
   let destroyed = false;
   let mutationTimer = 0;
   let isRefreshing = false;
@@ -2314,7 +2293,7 @@
       parts: textParts, revealAlpha: new Float32Array(textParts.length), wordGroups, charTimeline, wordsTimeline,
       hyperlinkTargets, linkReview: null, typingMirror: null, typingUsedInlineDOM: false,
       typingScript: charTimeline?.script || [], typoCount: charTimeline?.profile?.mistakeCount || 0, formatRuns, formatReview: null, formatAppliedCount: 0,
-      typingFraction, typingFrontier: null, caretFrontier: null, typoFlash: null, plainStyleCache: new WeakMap(), morphUntil: 0, layerHiddenByEngine: false, controlLabel: controlLabelText, docRect: null, style: {
+      typingFraction, typingFrontier: null, caretFrontier: null, typoFlash: null, plainStyleCache: new WeakMap(), layerHiddenByEngine: false, controlLabel: controlLabelText, docRect: null, style: {
         background: cs.backgroundColor,
         backgroundImage: cs.backgroundImage,
         borderColor: cs.borderTopColor,
@@ -2920,7 +2899,6 @@
   function resetTask(task) {
     destroyTypingMirror(task);
     clearTaskLayerHidden(task);
-    task.morphUntil = 0;
     restoreTextColorOverride(task);
     task.colorReview = null;
     task.colorReviews = []; task.colorReviewsPrepared = false;
@@ -3562,6 +3540,16 @@
       task.guide = { startedAt: t, snappedAt: 0, origin: 'edge' };
       recentGuideTasks.delete(task);
       recentGuideTasks.add(task);
+      // Bound guide history independently from the full task graph. Active
+      // guides are never evicted; oldest completed guides are discarded first.
+      while (recentGuideTasks.size > 36) {
+        let removable = null;
+        for (const candidate of recentGuideTasks) {
+          if (candidate.state !== 'active') { removable = candidate; break; }
+        }
+        if (!removable) break;
+        recentGuideTasks.delete(removable);
+      }
       task.pendingSince = 0;
       regionLastStarted.set(task.regionNode, t);
       activeCount++;
@@ -3682,7 +3670,6 @@
     }
     task.progress = 1;
     if (task.kind === 'text') destroyTypingMirror(task);
-    if (livePageExposed && incrementalBuildMode) task.morphUntil = t + TASK_MORPH_MS;
     setTaskLayerHidden(task, false);
     adjustSupervisorTask(task, 'active', 'done');
     task.state = 'done';
@@ -4246,13 +4233,17 @@
   }
 
   function beginPageReveal(t = now()) {
-    if (!finishing || revealing || finished) return;
-    // Do not switch directly from the opaque blueprint to a transparent swarm.
-    // Keep both render layers alive for a short compositor-friendly crossfade.
+    if (!finishing || finished) return;
+    // Source DOM handoff is atomic: no blueprint snapshot crossfade and no
+    // per-layer opacity tween. The real page is revealed as the canvas switches
+    // to the already-positioned ambient swarm in this same animation frame.
     finishing = false;
-    revealing = true;
-    revealStartedAt = t;
+    revealing = false;
+    revealStartedAt = 0;
+    finished = true;
     ambientMode = true;
+    incrementalBuildMode = false;
+    finishSnapshotValid = false;
     setBuildingState(false);
     const workerHandoffSource = workers.map((worker) => ({ x: worker.x, y: worker.y }));
     const moteHandoffSource = handoffMotes.map((mote) => ({ x: mote.x, y: mote.y }));
@@ -4263,32 +4254,18 @@
     handoffMoteDeltaPx = Math.max(0, ...ambientMotes.map((mote, index) => {
       const source = moteHandoffSource[index]; return source ? Math.hypot(mote.x - source.x, mote.y - source.y) : 0;
     }));
-    // Handoff particles now live in ambientMotes; drawing their settling copies
-    // as well would double their brightness for the duration of the crossfade.
     finishSparks = [];
+    recentGuideTasks.clear();
+    rulerVisible = false;
+    rulerProgress = 0;
     lastScroll = scrollY;
     lastScrollX = scrollX;
     lastFrame = t;
     lastIdlePaintAt = 0;
-    syncPhase('live-page-reveal-start');
-    emitEvent('pagerevealstart', { revealDuration, taskCount: tasks.length });
-    requestRender();
-  }
-
-  function completePageReveal(t = now()) {
-    if (!revealing || finished) return;
-    revealing = false;
-    revealStartedAt = 0;
-    finished = true;
-    ambientMode = true;
-    incrementalBuildMode = false;
-    finishSnapshotValid = false;
-    lastScroll = scrollY;
-    lastScrollX = scrollX;
-    lastFrame = t;
-    lastIdlePaintAt = 0;
-    syncPhase('build-complete');
-    emitEvent('buildcomplete', { finishDuration, revealDuration, taskCount: tasks.length });
+    if (ctx) drawAmbientField(t, true);
+    syncPhase('direct-source-dom-handoff');
+    emitEvent('pagerevealstart', { revealDuration: 0, taskCount: tasks.length, handoffMode: 'direct-source-dom', morphTransitionCount: 0 });
+    emitEvent('buildcomplete', { finishDuration, revealDuration: 0, taskCount: tasks.length, handoffMode: 'direct-source-dom', morphTransitionCount: 0 });
     requestRender();
   }
 
@@ -5310,24 +5287,57 @@
   }
 
   function drawGuides(t = now()) {
-    const rect = root.getBoundingClientRect();
-    const boot = easeOut(clamp((t - studioStartedAt) / 620));
+    rulerVisible = false;
+    rulerProgress = 0;
+    if (!recentGuideTasks.size) return;
+
+    // The ruler exists only while a worker measures/aligns a layer, plus a
+    // short snap tail. Guide work is bounded to the 36-entry registry.
+    const guideHistory = [];
+    let activeStart = Infinity;
+    let latestSnap = 0;
+    for (const task of recentGuideTasks) {
+      const guide = task.guide;
+      const active = task.state === 'active';
+      const recentlyDone = task.state === 'done' && guide?.snappedAt > 0 && t - guide.snappedAt < 520;
+      if (!active && !recentlyDone) { recentGuideTasks.delete(task); continue; }
+      if (!task.docRect || !inside(worldToScreen(task.docRect))) continue;
+      if (active) activeStart = Math.min(activeStart, guide?.startedAt || t);
+      else latestSnap = Math.max(latestSnap, guide.snappedAt || 0);
+      guideHistory.push(task);
+    }
+    if (!guideHistory.length) return;
+
+    // Keep the ordering stable while sorting only the tiny recent-work set.
+    guideHistory.sort((a, b) => (b.guide?.startedAt || 0) - (a.guide?.startedAt || 0)
+      || a.domOrder - b.domOrder);
+    const guideCandidates = guideHistory.slice(0, 4);
+    const hasActiveGuide = activeStart !== Infinity;
+    const rulerAmount = hasActiveGuide
+      ? easeOut(clamp((t - activeStart) / 210))
+      : 1 - smooth(clamp((t - latestSnap - 110) / 300));
+    if (rulerAmount <= .008) return;
+    rulerVisible = true;
+    // The state is used by the regression fixture; no progress UI is rendered.
+    rulerProgress = rulerAmount;
+
     const topY = 52;
     const leftX = 20;
-    const rulerW = vw * boot;
-    const rulerH = (vh - 72) * boot;
+    const rulerW = vw * rulerAmount;
+    const rulerH = (vh - 72) * rulerAmount;
     ctx.save();
 
-    // Composition grid grows out from the page edges as the studio arrives.
-    const breathe = .024 + (Math.sin(t * .00052) + 1) * .004;
-    ctx.strokeStyle = palette.accent; ctx.globalAlpha = breathe; ctx.lineWidth = .55;
+    // A quiet drafting grid is drawn only during actual construction work.
+    const breathe = (.018 + (Math.sin(t * .00052) + 1) * .003) * rulerAmount;
+    ctx.strokeStyle = palette.accent; ctx.globalAlpha = breathe; ctx.lineWidth = .5;
+    const rootRect = root.getBoundingClientRect();
     for (let i = 0; i <= 12; i++) {
-      const x = rect.left + rect.width * i / 12;
+      const x = rootRect.left + rootRect.width * i / 12;
       ctx.beginPath(); ctx.moveTo(x, topY); ctx.lineTo(x, Math.min(vh - 18, topY + rulerH)); ctx.stroke();
     }
 
-    // Top and left rulers slide in from the actual viewport edges.
-    ctx.globalAlpha = .96;
+    // Rulers slide out from the edges only when a measurement is needed.
+    ctx.globalAlpha = .92 * rulerAmount;
     ctx.fillStyle = 'rgba(20,19,17,.97)';
     ctx.fillRect(0, 30, rulerW, 22);
     ctx.fillRect(0, 52, 20, rulerH);
@@ -5340,7 +5350,6 @@
     ctx.fillStyle = palette.muted;
     ctx.font = `500 6px ${cssVar('--mono', 'monospace')}`;
     ctx.textBaseline = 'top';
-    // Minor and major ticks are measured from the document origin, not the viewport origin.
     const xOffset = Math.floor(scrollX / 8) * 8;
     for (let x = 0; x <= rulerW; x += 8) {
       const docX = xOffset + x;
@@ -5363,53 +5372,33 @@
       }
     }
 
-    // The active worker pulls a guide directly out of the nearest ruler edge.
-    // Recently completed guides linger briefly and then settle into the shared grid.
-    const guideCandidates = [];
-    const guideHistory = [...recentGuideTasks];
-    // Match the former stable sort: newest guide first, DOM order for same-frame starts.
-    guideHistory.sort((a, b) => (b.guide?.startedAt || 0) - (a.guide?.startedAt || 0)
-      || a.domOrder - b.domOrder);
-    for (const task of guideHistory) {
-      const guide = task.guide;
-      const active = task.state === 'active';
-      const recentlyDone = task.state === 'done' && guide?.snappedAt > 0 && t - guide.snappedAt < 1150;
-      if (!active && !recentlyDone) {
-        recentGuideTasks.delete(task);
-        continue;
-      }
-      guideCandidates.push(task);
-      if (guideCandidates.length >= 4) break;
-    }
-
     for (const task of guideCandidates) {
       const r = worldToScreen(task.docRect);
       if (!inside(r)) continue;
       const guide = task.guide;
-      const pulling = easeOut(clamp((t - guide.startedAt) / 520));
-      const fade = task.state === 'done' ? 1 - smooth(clamp((t - guide.snappedAt) / 1150)) : 1;
+      const pulling = easeOut(clamp((t - guide.startedAt) / 420));
+      const age = task.state === 'done' ? t - guide.snappedAt : 0;
+      const fade = task.state === 'done' ? 1 - smooth(clamp(age / 520)) : 1;
       let yDoc = task.docRect.y;
       if (task.kind === 'text' && task.parts.length) {
         const first = task.parts.find((part) => part.rect && part.text.trim());
         if (first) yDoc = first.rect.y + first.rect.h * .82;
-      } else if (task.kind === 'line') {
-        yDoc = task.docRect.y + task.docRect.h * .5;
-      }
+      } else if (task.kind === 'line') yDoc = task.docRect.y + task.docRect.h * .5;
       const sx = task.docRect.x - scrollX;
       const sy = yDoc - scrollY;
       const verticalEnd = topY + (sy - topY) * pulling;
       const horizontalEnd = leftX + (sx - leftX) * pulling;
       if (sx > leftX && sx < vw - 4) {
         ctx.save();
-        ctx.strokeStyle = palette.guide; ctx.lineWidth = .78; ctx.globalAlpha = .62 * fade;
+        ctx.strokeStyle = palette.guide; ctx.lineWidth = .78;
+        ctx.globalAlpha = .62 * fade * rulerAmount;
         ctx.setLineDash([4, 3]);
         ctx.beginPath(); ctx.moveTo(sx, topY); ctx.lineTo(sx, verticalEnd); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(leftX, sy); ctx.lineTo(horizontalEnd, sy); ctx.stroke();
         ctx.setLineDash([]);
-        // Small snap diamond at the point where both guides meet the layer.
         if (pulling > .92) {
           ctx.translate(sx, sy); ctx.rotate(Math.PI / 4);
-          ctx.fillStyle = palette.guide; ctx.globalAlpha = .72 * fade;
+          ctx.fillStyle = palette.guide; ctx.globalAlpha = .72 * fade * rulerAmount;
           ctx.fillRect(-2.3, -2.3, 4.6, 4.6);
         }
         ctx.restore();
@@ -5419,28 +5408,6 @@
         }
       }
     }
-
-    // Shared edges and text baselines remain as faint alignment references.
-    const xs = new Map(), ys = new Map();
-    for (const task of visiblePaintTasks) {
-      if (!['done','active'].includes(task.state)) continue;
-      const r = task.docRect;
-      if (r.y + r.h < scrollY || r.y > scrollY + vh) continue;
-      const xKey = Math.round(r.x / 4) * 4; xs.set(xKey, (xs.get(xKey) || 0) + 1);
-      if (task.kind === 'text' && task.parts.length) {
-        const part = task.parts.find((p) => p.rect && p.text.trim());
-        if (part) { const yKey = Math.round((part.rect.y + part.rect.h * .82) / 4) * 4; ys.set(yKey, (ys.get(yKey) || 0) + 1); }
-      }
-    }
-    ctx.setLineDash([3, 5]); ctx.strokeStyle = palette.guide; ctx.globalAlpha = .16;
-    [...xs.entries()].filter(([,count]) => count >= 2).slice(0, 4).forEach(([x]) => {
-      const sx = x - scrollX;
-      ctx.beginPath(); ctx.moveTo(sx, topY); ctx.lineTo(sx, vh - 12); ctx.stroke();
-    });
-    [...ys.entries()].filter(([,count]) => count >= 2).slice(0, 4).forEach(([y]) => {
-      const sy = y - scrollY;
-      ctx.beginPath(); ctx.moveTo(leftX, sy); ctx.lineTo(vw, sy); ctx.stroke();
-    });
     ctx.restore();
   }
 
@@ -5511,23 +5478,14 @@
       ctx.fillRect(0, 0, vw, vh);
     } else if (options.clear || liveOverlay) ctx.clearRect(0, 0, vw, vh);
 
-    if (liveOverlay && initialViewportMorph && finishSnapshotValid) {
-      const morphP = clamp((t - initialViewportMorph.startedAt) / initialViewportMorph.duration);
-      if (morphP < 1) {
-        ctx.save(); ctx.globalAlpha *= 1 - smooth(morphP);
-        ctx.drawImage(finishSnapshotCanvas, 0, 0, vw, vh); ctx.restore();
-      } else { initialViewportMorph = null; finishSnapshotValid = false; }
-    }
     const finishProgress = finishing ? clamp((t - finishStartedAt) / finishDuration) : 0;
     const studioAlpha = finishing ? 1 - smooth(finishProgress / .64) : 1;
-    if (!liveOverlay && options.guides !== false && config.showGuides !== false) {
+    if (options.guides !== false && config.showGuides !== false) {
       ctx.save(); ctx.globalAlpha *= studioAlpha; drawGuides(t); ctx.restore();
-    }
+    } else { rulerVisible = false; rulerProgress = 0; }
     for (const task of visiblePaintTasks) {
-      const morphingDone = liveOverlay && task.state === 'done' && task.morphUntil > t;
-      if (liveOverlay ? !(task.state === 'active' || morphingDone) : (task.state !== 'done' && task.state !== 'active')) continue;
+      if (liveOverlay ? task.state !== 'active' : (task.state !== 'done' && task.state !== 'active')) continue;
       ctx.save();
-      if (morphingDone) ctx.globalAlpha *= 1 - smooth(clamp(1 - (task.morphUntil - t) / TASK_MORPH_MS));
       if (task.clipRect) {
         const clip = worldToScreen(task.clipRect);
         ctx.beginPath(); ctx.rect(clip.x, clip.y, clip.w, clip.h); ctx.clip();
@@ -6039,25 +5997,6 @@
       return;
     }
 
-    if (revealing) {
-      lastPaintAt = t;
-      stepSimulation(dt, t, true);
-      const revealProgress = clamp((t - revealStartedAt) / revealDuration);
-      // Crossfade one cached frame, not the entire DOM's opacity. The page is
-      // already visible underneath; only the editor canvas is being removed.
-      ctx.clearRect(0, 0, vw, vh);
-      if (!incrementalBuildMode && finishSnapshotValid) {
-        ctx.save(); ctx.globalAlpha *= 1 - smooth(revealProgress);
-        ctx.drawImage(finishSnapshotCanvas, 0, 0, vw, vh); ctx.restore();
-      }
-      drawAmbientField(t, false);
-      if (revealProgress >= 1) completePageReveal(t);
-      lastIdlePaintAt = t;
-      requestRender();
-      lastFrameCost = now() - frameStarted; frameSamples++; frameTimeTotal += lastFrameCost;
-      return;
-    }
-
     if (ambientMode) {
       lastPaintAt = t;
       stepSimulation(dt, t, true);
@@ -6256,13 +6195,6 @@
 
   function onScroll() {
     const t = now();
-    // A viewport snapshot is valid only for the viewport in which it was
-    // captured. If the visitor scrolls during the first morph, stop the stale
-    // crossfade rather than painting an old viewport over the new one.
-    if (initialViewportMorph && Math.abs(scrollY - lastScroll) > 2) {
-      initialViewportMorph = null;
-      finishSnapshotValid = false;
-    }
     if (finishing) cancelFinish();
     // Keep postponing the final regroup while the visitor is actively scrolling.
     // Once the gesture settles, the workers can finish their hand-off to ambient.
@@ -6623,7 +6555,7 @@
         } catch (_) {}
       }
       engineApi = {
-        get version() { return '5.8.8'; },
+        get version() { return '5.8.9'; },
         get state() { return phaseName(); },
         get progress() { return tasks.length ? completed / tasks.length : 1; },
         get taskCount() { return tasks.length; },
@@ -6639,7 +6571,9 @@
         get ambientMode() { return ambientMode; },
         get ambientMoteCount() { return ambientMotes.length; },
         get ambientCenter() { return { x: Math.round(ambientCenter.x - scrollX), y: Math.round(ambientCenter.y - scrollY) }; },
-        get rulerGuideCount() { return tasks.filter((task) => task.guide && (task.state === 'active' || task.state === 'done' && task.guide.snappedAt)).length; },
+        get rulerGuideCount() { return recentGuideTasks.size; },
+        get rulerVisible() { return rulerVisible; },
+        get rulerProgress() { return Number(rulerProgress.toFixed(3)); },
         get ambientBounds() { if (!ambientMotes.length) return null; const xs = ambientMotes.map((m) => m.x - scrollX), ys = ambientMotes.map((m) => m.y - scrollY); return { width: Math.round(Math.max(...xs) - Math.min(...xs)), height: Math.round(Math.max(...ys) - Math.min(...ys)) }; },
         get overlayConnected() { return !!overlayHost?.isConnected; },
         get layerKinds() { return tasks.reduce((out, task) => (out[task.kind] = (out[task.kind] || 0) + 1, out), {}); },
@@ -6661,7 +6595,7 @@
         get textColorPreservedCount() { return textColorPreservedCount; },
         get failedAssetCount() { return tasks.filter((task) => task.kind === 'media' && task.mediaFailed).length; },
         get finishDuration() { return finishDuration; },
-        get metrics() { return Object.freeze({ frames: frameSamples, revealDuration, revealing, revealProgress: revealing ? clamp((now() - revealStartedAt) / revealDuration) : (finished ? 1 : 0), averageFrameMs: frameSamples ? Number((frameTimeTotal / frameSamples).toFixed(2)) : 0, lastFrameCostMs: Number(lastFrameCost.toFixed(2)), taskStarts, taskCompletions, taskCount: tasks.length, completed, activeCount, pendingCount: tasks.filter((task) => task.state === 'pending').length, refreshCount, discoveredBands: discoveredBands.size, lastRefreshMs: Number(lastRefreshMs.toFixed(2)), ignoredMutationCount, coalescedMutationCount, nestedScrollCount, geometryMeasureCount, textColorReviewCount, textColorAppliedCount, textColorPreservedCount, typoTaskCount: tasks.filter((task) => (task.typoCount || 0) > 0).length, typingMirrorCount: tasks.filter((task) => !!task.typingMirror).length, hyperlinkTaskCount: tasks.filter((task) => task.hyperlinkTargets?.length).length, hyperlinkCount: tasks.reduce((sum, task) => sum + (task.hyperlinkTargets?.length || 0), 0), pageTypoAssigned, formatRunCount: tasks.reduce((sum, task) => sum + (task.formatRuns?.length || 0), 0), formatAppliedCount: tasks.reduce((sum, task) => sum + (task.formatAppliedCount || 0), 0), initialViewportExposedAt, initialViewportTaskCount, handoffWorkerDeltaPx: Number(handoffWorkerDeltaPx.toFixed(4)), handoffMoteDeltaPx: Number(handoffMoteDeltaPx.toFixed(4)), activeWorkerBudget: desiredWorkerCount(), pageHeight: document.documentElement.scrollHeight, pageBands: tasks.reduce((bands, task) => (bands.add(task.pageBand), bands), new Set()).size, renderMode: incrementalBuildMode ? 'live-overlay' : (revealing ? 'snapshot-crossfade' : (finishing ? 'snapshot-settle' : 'blueprint')), finishSnapshotValid, livePageExposed, indexedElements: taskIndex.size, indexedDiscoveryNodes, visibleCandidateCount, paintBandCount: paintBands.size, supervisorCount: supervisors.length, activeSupervisorCount: supervisors.filter((sup) => sup.activeCount > 0).length, supervisorDepth: supervisors.reduce((depth, sup) => Math.max(depth, sup.depth), 0), maxTasks: MAX_TASKS }); },
+        get metrics() { return Object.freeze({ frames: frameSamples, revealDuration, revealing, revealProgress: revealing ? clamp((now() - revealStartedAt) / revealDuration) : (finished ? 1 : 0), averageFrameMs: frameSamples ? Number((frameTimeTotal / frameSamples).toFixed(2)) : 0, lastFrameCostMs: Number(lastFrameCost.toFixed(2)), taskStarts, taskCompletions, taskCount: tasks.length, completed, activeCount, pendingCount: tasks.filter((task) => task.state === 'pending').length, refreshCount, discoveredBands: discoveredBands.size, lastRefreshMs: Number(lastRefreshMs.toFixed(2)), ignoredMutationCount, coalescedMutationCount, nestedScrollCount, geometryMeasureCount, textColorReviewCount, textColorAppliedCount, textColorPreservedCount, typoTaskCount: tasks.filter((task) => (task.typoCount || 0) > 0).length, typingMirrorCount: tasks.filter((task) => !!task.typingMirror).length, hyperlinkTaskCount: tasks.filter((task) => task.hyperlinkTargets?.length).length, hyperlinkCount: tasks.reduce((sum, task) => sum + (task.hyperlinkTargets?.length || 0), 0), pageTypoAssigned, formatRunCount: tasks.reduce((sum, task) => sum + (task.formatRuns?.length || 0), 0), formatAppliedCount: tasks.reduce((sum, task) => sum + (task.formatAppliedCount || 0), 0), initialViewportExposedAt, initialViewportTaskCount, handoffWorkerDeltaPx: Number(handoffWorkerDeltaPx.toFixed(4)), handoffMoteDeltaPx: Number(handoffMoteDeltaPx.toFixed(4)), activeWorkerBudget: desiredWorkerCount(), pageHeight: document.documentElement.scrollHeight, pageBands: tasks.reduce((bands, task) => (bands.add(task.pageBand), bands), new Set()).size, renderMode: ambientMode ? 'ambient-source-dom' : (incrementalBuildMode ? 'live-overlay' : (finishing ? 'snapshot-settle' : 'blueprint')), finishSnapshotValid, livePageExposed, handoffMode: 'direct-source-dom', morphTransitionCount: 0, rulerVisible, rulerProgress: Number(rulerProgress.toFixed(3)), indexedElements: taskIndex.size, indexedDiscoveryNodes, visibleCandidateCount, paintBandCount: paintBands.size, supervisorCount: supervisors.length, activeSupervisorCount: supervisors.filter((sup) => sup.activeCount > 0).length, supervisorDepth: supervisors.reduce((depth, sup) => Math.max(depth, sup.depth), 0), maxTasks: MAX_TASKS }); },
         get config() { return Object.freeze({ ...config, maxTasks: MAX_TASKS, maxDiscoveryNodes: MAX_DISCOVERY_NODES, speed: speedMultiplier, agentSpeed: AGENT_SPEED_MULTIPLIER, agentVisual: 'glowing-dots', glowIntensity: GLOW_INTENSITY, buildTextColor: BUILD_TEXT_COLOR, textColorPolicy: 'white-base-semantic-phrases-only', agentCount: workers.length, buildPolicy: 'visible-viewport-only', initialViewportExposedAt, initialViewportTaskCount }); },
         on(name, listener) { if (typeof listener !== 'function') return engineApi; const set = eventHandlers.get(name) || new Set(); set.add(listener); eventHandlers.set(name, set); return engineApi; },
         off(name, listener) { const set = eventHandlers.get(name); if (set) { set.delete(listener); if (!set.size) eventHandlers.delete(name); } return engineApi; },

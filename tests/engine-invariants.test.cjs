@@ -7,7 +7,7 @@ const index = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const viewport = fs.readFileSync(path.join(__dirname, 'viewport-first-regression.html'), 'utf8');
 const typing = fs.readFileSync(path.join(__dirname, 'typing-regression.html'), 'utf8');
 
-assert.match(source, /version: '5\.8\.8'/);
+assert.match(source, /version: '5\.8\.9'/);
 assert.match(source, /buildPolicy: 'visible-viewport-only'/);
 assert.match(source, /function isTaskAvailable\(/);
 assert.match(source, /function taskInBuildViewport\(/);
@@ -66,7 +66,7 @@ assert.match(viewport, /visible region/);
 assert.match(typing, /caret/);
 assert.match(typing, /Bold formatting/);
 
-console.log('PASS v5.8.8 hybrid version and v5.8 visible-viewport-only policy');
+console.log('PASS v5.8.9 hybrid version and v5.8 visible-viewport-only policy');
 console.log('PASS duplicate canvas/worker caret suppressed for inline DOM typing');
 console.log('PASS text phrase selection no longer draws a square bounding frame');
 console.log('PASS borderless frame construction guides fade before handoff');
@@ -85,16 +85,16 @@ assert(!source.includes("} else if (kind === 'text') {\n      // The text's inse
 console.log('PASS text agents keep the inline DOM caret as the only insertion bar');
 
 
-assert.match(source, /speed: 1\.75/);
+assert.match(source, /speed: 2\.3/);
 assert.match(source, /typingSpeed: 2\.5/);
-assert.match(source, /agentSpeed: 1\.88/);
+assert.match(source, /agentSpeed: 2\.4/);
 assert.match(source, /const authoredBox = hasClosedBorderFrame\(cs\.borders\)/);
 assert.doesNotMatch(source, /rgba\(218,213,202,\$\{\.035 \+ \.055 \* grow\}\)/);
 assert.match(source, /height: \.82em;/);
 console.log('PASS transparent sections do not create synthetic square fills');
 console.log('PASS frame anchors and dimension rails are limited to authored boxes');
 console.log('PASS absolute caret height follows the source line box');
-console.log('PASS v5.8.8 typing and calibrated worker profiles');
+console.log('PASS v5.8.9 typing and calibrated worker profiles');
 
 assert.match(source, /sourceLayoutBounds/);
 assert.match(source, /fontSizeLocked: true/);
@@ -153,23 +153,25 @@ assert.match(source, /showInspector: false/);
 assert.match(source, /showLiveStatus: false/);
 assert.doesNotMatch(source, /slim task progress rail/);
 assert.doesNotMatch(source, /barW \* local/);
-assert.match(source, /idleFps: 40/);
+assert.match(source, /idleFps: 36/);
 assert.match(source, /workerBudgetMs: smallViewport \? 7\.5 : 8\.5/);
 assert.match(source, /satellites: Array\.from\(\{ length: 4 \}/);
 assert.match(source, /if \(neighbourRadius > 0\)/);
 assert.match(index, /workers: swarmCompactViewport \? 4 : 6/);
-assert.match(index, /maxWorkers: swarmCompactViewport \? 6 : 10/);
+assert.match(index, /maxWorkers: swarmCompactViewport \? 5 : 8/);
 const guideDrawBody = source.slice(source.indexOf('function drawGuides('), source.indexOf('function drawHud('));
 assert.match(source, /const recentGuideTasks = new Set\(\)/);
 assert.match(source, /recentGuideTasks\.add\(task\)/);
 assert.match(source, /recentGuideTasks\.delete\(task\)/);
-assert.match(guideDrawBody, /const guideHistory = \[\.\.\.recentGuideTasks\]/);
+assert.match(guideDrawBody, /const guideHistory = \[\]/);
 assert.match(guideDrawBody, /guideHistory\.sort\(/);
-assert.doesNotMatch(guideDrawBody, /tasks\.filter\(|tasks\.sort\(/);
+assert.match(guideDrawBody, /rulerVisible = true/);
+assert.match(source, /get rulerVisible\(\) \{ return rulerVisible; \}/);
+assert.doesNotMatch(guideDrawBody, /tasks\.filter\(|tasks\.sort\(|visiblePaintTasks/);
 assert.doesNotMatch(source.slice(source.indexOf('function assignTasks('), source.indexOf('function releaseDistantAssignments(')), /workers\.slice\(0, activeBudget\)/);
 console.log('PASS active-guide registry avoids a full task scan and sort on every paint frame');
 console.log('PASS indexed worker assignment avoids a per-frame worker slice allocation');
-console.log('PASS v5.8.8 source-of-truth invariant and immutable scan blueprint');
+console.log('PASS v5.8.9 source-of-truth invariant and immutable scan blueprint');
 console.log('PASS semantic + visual heading recognition and heading diagnostics');
 console.log('PASS source-computed font size is pinned from the first typed glyph');
 console.log('PASS all agent identities are luminous dots; no pointer silhouettes');
@@ -179,6 +181,10 @@ console.log('PASS reduced adaptive worker pool, lower-cost particle rendering, a
 
 
 assert.match(source, /The original website is the source design/);
+assert.match(source, /handoffMode: 'direct-source-dom'/);
+assert.match(source, /morphTransitionCount: 0/);
+assert.doesNotMatch(source, /morphUntil|initialViewportMorph|TASK_MORPH_MS|INITIAL_MORPH_MS|snapshot-crossfade/);
+assert.match(source, /revealDuration = 0/);
 assert.match(source, /Never trade source-site accuracy for/);
 assert.match(source, /signals: task\.visual\.headingSignals \|\| \[\]/);
 assert.match(index, /js\/everisteNoir-engine\.js/);

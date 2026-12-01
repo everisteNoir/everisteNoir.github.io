@@ -1,10 +1,123 @@
-# EveristeNoir Swarm Engine — Consolidated Architecture & Engine Notes (through v5.9.1)
+# EveristeNoir Swarm Engine — ENGINE NOTES
 
-This document consolidates all architecture notes across `v5.5.0` through `v5.9.1`. **Part I** documents the current runtime architecture (`v5.9.0`–`v5.9.1`), and **Part II** preserves the detailed subsystem specifications introduced across `v5.1.0`–`v5.8.0` (viewport-first scheduling, white-first semantic phrase color review, font-wrap fitting, perceptual layout, hierarchical supervisors, and settlement handoff).
+**Selected runtime:** `v5.8.9` · **Baseline:** v5.8.8 · **Implementation:** standalone browser JavaScript
+
+This document places the shipping v5.8.9 architecture first and retains the previous detailed engine notes in the historical appendix below. The current package does not use the v5.9.0–v5.9.1 crossfade/WAAPI handoff path described later in the archival notes.
+
+## 1. Source-of-truth architecture
+
+The original live website is the immutable design authority. The engine scans that DOM and creates a measurement blueprint; it does not design a replacement page, clone/reflow a second layout, or coerce a new layout to match later. The blueprint is a record of measured source geometry, not an alternative design system.
+
+The initial scan captures:
+
+- DOM order, semantic role, parent/frame relationships and repeated-sibling candidates.
+- Computed styles relevant to text, layout, borders, backgrounds, media, clipping and stacking.
+- Exact element rectangles and viewport/document coordinates, including nested scroll context.
+- Per-grapheme DOM Range rectangles, computed font size, line-box and baseline anchors.
+- Existing semantic links, media, controls and authored phrase-emphasis targets.
+
+The source measurements anchor both the rendered reconstruction and the final handoff. A geometry or content mutation may trigger a focused refresh, but the engine must not silently replace the original source layout with an invented blueprint.
+
+## 2. Viewport-frontier scheduler
+
+The task graph is discovered and indexed once. Task availability is gated by the current visible viewport, a small configured margin and dependency readiness. At boot, the browser's restored scroll position is retained; the engine does not scroll the page to force an initial build at the top.
+
+The scheduler favors tasks in the active viewport, then nearby tasks in the scroll direction, while respecting measured parent/master dependencies. It releases unfinished work that leaves the active viewport back into the pending queue with progress preserved. Offscreen unfinished layers stay masked until they enter their own viewport turn. Completed task state is retained when the visitor scrolls away and returns.
+
+The initial viewport handoff waits only for tasks that belong to the restored viewport. An active worker on a distant task cannot block the first reveal. The global DOM index and task graph are not rebuilt on ordinary scrolling.
+
+## 3. Worker pool and movement
+
+The selected integration uses the following values:
+
+| Setting | Desktop | Compact viewport |
+|---|---:|---:|
+| Base workers | 6 | 4 |
+| Maximum workers | 8 | 5 |
+| Detailed agent dots | 8 | 5 |
+| Build speed | 2.3 | 2.3 |
+| Agent speed | 2.4 | 2.4 |
+| Typing speed | 2.5 | 2.5 |
+| Frame budget | 8.5 ms | 7.5 ms |
+| Idle cadence | 36 fps | 36 fps |
+
+The adaptive maximum is lower than v5.8.8. The initial pool was restored to 6 / 4 because lowering it to 5 / 3 reduced first-viewport throughput. The engine still uses frame-pressure feedback to keep the active worker budget within its configured cap. The build and agent multipliers affect geometry work and movement, not the key-level typewriter cadence.
+
+Workers are luminous dots with a colored core, white center and restrained halo. Task tools are separate semantic overlays: rings/crosshairs for boxes, a pen/anchor for lines, and selection/duplicate marks for editing. Workers approach tasks on curved eased routes, dock near the measured source layer, and use target-dominant steering during approach so local flock forces cannot keep them from arriving. Flocking and pointer avoidance remain active during normal movement; idle agents remain in continuous restrained motion.
+
+## 4. Typography and editing fidelity
+
+Text tasks are built from scanned DOM text segments and grapheme-level Range anchors. Each visible glyph uses the source computed font size from its first appearance, including micro-copy below 7px. The source baseline and individual glyph rectangles are retained; post-typing zoom and the synthetic 18px heading entry phase are disabled.
+
+The caret is an inline insertion marker tied to the same text frontier. The normal text path preserves the calibrated typing profile, including character, whitespace and punctuation delays, the short typo/Backspace correction sequence where assigned, the 500ms idle gate and 1060ms hard-blink cycle. Text begins white and upright; bold/italic/decoration and semantic phrase accents are applied in later review phases. Phrase emphasis is scoped to exact DOM ranges and never recolors an entire parent paragraph. Authored semantic anchors can receive a visible link-tool gesture; the original live anchor remains the final interactive link.
+
+Font fitting is measured against the pre-change line map. When the selected face causes a wrapping mismatch, the measured source box is fitted to preserve its original line rhythm; this correction must not reposition the original live DOM.
+
+## 5. On-demand rulers and guide lifecycle
+
+The top/left edge rulers are not a permanent border around the viewport. A guide is registered when a worker begins a measured geometry/alignment task. Rulers ease in over approximately 210ms while active/recent guide tasks exist; snap points and guide lines are drawn relative to those tasks. After the last guide completes, the ruler has a short 520ms history window and a 300ms retraction tail, then becomes fully inactive.
+
+Only the bounded `recentGuideTasks` registry is visited during guide rendering. It is capped at 36 entries; active entries are not evicted. Rendering prunes expired entries, sorts only that bounded set, and draws at most four guide records. It does not scan, filter or sort all thousands of tasks every animation frame. The shared X/Y rulers are not computed from a full `visiblePaintTasks` scan.
+
+At final handoff the guide registry is cleared and `rulerVisible` is set to false. Runtime diagnostics expose `rulerVisible` and `rulerProgress` for regression tests.
+
+## 6. Direct source-DOM handoff (the v5.8.9 fix)
+
+The earlier v5.8 line had an initial blueprint snapshot crossfade and a task-level fade to the source DOM. Those two transitions made the finished page appear to morph back into the original site. They are removed from v5.8.9:
+
+- There is no initial snapshot morph duration and no per-task morph duration.
+- The first viewport exposes the same source root immediately after its visible tasks are complete. The root is not replaced or opacity-animated.
+- After all tasks finish, agents complete their departure phase; the engine then removes the build mask and enters the transparent ambient-source-DOM mode in one paint. It does not fade a cached screenshot over the live DOM.
+- The runtime reports `handoffMode: 'direct-source-dom'`, `morphTransitionCount: 0`, and `revealDuration: 0`.
+- The regression fixture checks that the original root identity is unchanged, computed opacity remains `1`, visibility is `visible`, transition duration is `0s`, and the edge ruler is no longer visible after final handoff.
+
+The source DOM remains responsible for real links, form controls, site scripts and accessibility semantics. The overlay is visual; it does not replace the host application.
+
+## 7. Rendering and lag controls
+
+The v5.8.9 optimization set is intentionally conservative about measured content:
+
+- Base/max worker pools are tuned to `6/8` desktop and `4/5` compact viewports.
+- Geometry task pace and agent travel are raised; typing remains independent.
+- The idle render cadence is lowered to 36fps.
+- An empty neighbor radius skips the flock-neighbor loop during target-dominant approach.
+- The guide renderer works on a bounded 36-task registry instead of a full task graph scan/sort on every paint.
+- Worker assignment uses an indexed loop instead of creating a `workers.slice()` allocation every pass.
+- Progress rails, percentage HUD, inspector and live-status chrome are disabled.
+
+The paired single-run Chromium viewport benchmark in this package recorded 9.77s for v5.8.8 and 9.19s for v5.8.9 to complete the same 17-task initial desktop viewport. Average sampled frame cost was 3.92ms and 3.85ms respectively. This is one sample on the included fixture, not a general performance guarantee; target-site profiling is still required.
+
+## 8. Research and reuse boundary
+
+The supplied `swarm-site-main(1).zip` is a production bundle, not the modular source project. The inspection informed independent implementation of viewport-frontier/dependency scheduling, task-specific curved approach, queue/viewport-aware task selection, limited adaptive worker growth, and flock steering concepts. It did not provide reusable source code or assets; the minified implementation and artwork were not copied.
+
+Other behavioral references documented in the historical source notes include `califa/swarm-site`, `DhvanilPatel/swarm-cursors`, `surfsky/swarm-cursors-js`, `gost1930/cursor-swarm-build` and `yancongya/swarm-builder`. Their code/assets should not be copied unless the relevant license explicitly permits it. The current engine is an independent implementation and preserves its source-DOM-first lifecycle.
+
+## 9. Runtime diagnostics
+
+Useful fields for tests and site-side profiling:
+
+- `EveristeNoirSwarm.metrics.handoffMode`, `morphTransitionCount`, `revealDuration`, `livePageExposed`.
+- `averageFrameMs`, `lastFrameCostMs`, `taskStarts`, `taskCompletions`, `activeCount`, `pendingCount`.
+- `initialViewportTaskCount`, `initialViewportExposedAt`, `refreshCount`, `visibleCandidateCount`, `paintBandCount`.
+- `rulerVisible`, `rulerProgress`, `indexedElements`, `indexedDiscoveryNodes`.
+- `taskStates[].sourceLayoutCaptured`, `sourceAnchorCount`, `typingAnchorErrorPx`, `typingFontSizeLocked`, `typingFrontier`, `caretFrontier`, `formatRuns`, `hyperlinkCount`, `deps` and `state`.
+
+## 10. Compatibility boundaries
+
+The engine is plain JavaScript and can be hosted by static GitHub Pages. It does not require a server, framework, npm package or build process. Closed Shadow DOM and cross-origin iframe internals are unavailable to normal page scripts. Canvas/WebGL drawing commands and protected video frames may not be reconstructable from DOM measurements. Repeated-frame grouping is heuristic and should be opted out with `data-no-swarm-duplicate` if the site has visually similar siblings that are not copies.
 
 ---
 
-# Part I — Current Runtime Architecture (v5.9.0 – v5.9.1)
+# Historical Architecture Appendix
+
+# EveristeNoir Swarm Engine — Historical Architecture Notes (v5.1.0–v5.9.1)
+
+This appendix preserves the earlier architecture material supplied by the user. The v5.9.0–v5.9.1 sections describe an experimental line and are not the runtime selected for this v5.8.9 package. The current architecture and configuration are documented before the historical appendix.
+
+---
+
+# Historical Appendix — Experimental v5.9.0–v5.9.1 Runtime Notes (Not Current)
 
 ## v5.9.1 — Sequential DOM Typing Mirror, Hyperlink Action & Repeated-Frame Copy/Paste
 
@@ -106,7 +219,7 @@ Open Shadow DOM is traversed where accessible. Closed roots, browser-protected p
 
 ---
 
-# Part II — Core Subsystem Specifications & Evolution (v5.1.0 – v5.8.0)
+# Historical Subsystem Specifications & Evolution (v5.1.0 – v5.8.0)
 
 ## v5.8.0 — Viewport-First Build Model, Blueprint-to-DOM Handoff & Word-Inspired Typing
 

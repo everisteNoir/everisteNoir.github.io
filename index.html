@@ -12,11 +12,12 @@
     window.EveristeNoirSwarmConfig = {
       root: '[data-site-shell], main, body',
       buildTextColor: '#FFFFFF',
-      speed: 1.75,
-      agentSpeed: 1.88,
+      version: '5.8.9',
+      speed: 2.3,
+      agentSpeed: 2.4,
       typingSpeed: 2.5,
       workers: swarmCompactViewport ? 4 : 6,
-      maxWorkers: swarmCompactViewport ? 6 : 10,
+      maxWorkers: swarmCompactViewport ? 5 : 8,
       typingFontFamily: 'Arial, sans-serif',
       agentDots: swarmCompactViewport ? 5 : 8,
       agentCursors: swarmCompactViewport ? 5 : 8, // backward-compatible alias
@@ -26,14 +27,14 @@
       maxTasks: 5000,
       maxDiscoveryNodes: 60000,
       workerBudgetMs: swarmCompactViewport ? 7.5 : 8.5,
-      initialViewportMorphMs: 360,
-      taskMorphMs: 190,
+      idleFps: 36,
+      handoffMode: 'direct-source-dom',
       maxAccentPhrasesPerTask: 3,
       glowIntensity: 0.18,
       showHud: false,
       showInspector: false,
       showLiveStatus: false,
-      showGuides: true,
+      showGuides: true, // Edge rulers appear only during active measurement/alignment work.
       continuousIdle: true
     };
     document.documentElement.classList.add('swarm-building');

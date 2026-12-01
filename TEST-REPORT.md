@@ -1,8 +1,10 @@
-# EveristeNoir Swarm Engine — Consolidated Test Report (v3.4.1 – v5.9.1)
+# EveristeNoir Swarm Engine — Consolidated Test Report (v3.4.1 – v5.9.1 plus selected v5.8 maintenance line)
 
 Complete verification and regression history consolidated across all releases from `v3.4.1` through `v5.9.1`.
 
-## Release Verification Summary
+> **Lineage note:** The historical v5.9.0–v5.9.1 reports describe an earlier experimental branch. The selected package in this repository is v5.8.9, based on v5.8.8. Its current verification is appended at the end of this report.
+
+## Historical Release Verification Summary
 
 | Version | Runtime / Environment | Key Suites & Results | Errors |
 |---|---|---|---|
@@ -683,3 +685,74 @@ Both cases retained the original DOM root identity and reported no browser error
 ### Scope note
 
 These are regression checks against the bundled demo and fixtures using Chromium, not a guarantee of pixel-perfect behavior on every third-party site or browser. See `ENGINE-NOTES-v5.9.1.md` for the implementation boundaries.
+
+
+---
+
+# Selected v5.8 Maintenance Branch — Current Package Verification
+
+## v5.8.8 — baseline package
+
+The v5.8.8 package passed JavaScript syntax and invariant checks, plus individually-run Chromium typing, Structure, desktop top/bottom and mobile top/bottom scenarios. Tests retained source-size locking at 104.5px, 66px, 18px, 14px and 6px; 0px maximum anchor error; no detached carets; 5/5 formatting actions; one hyperlink; and no browser errors. The viewport fixtures preserved their initial scroll position and completed-task state while keeping offscreen pending layers masked. These results are included as the selected stable baseline; the exact recorded details are in the v5.8.8 release package.
+
+## v5.8.9 — direct handoff, on-demand ruler and performance tuning
+
+**Environment:** system Chromium, 1280×800 desktop and 390×844 mobile viewports. Each Playwright scenario was run in its own fresh Chromium process. Node invariants and Python syntax checks were run separately. Browser page-error and console-error arrays were empty in every reported scenario.
+
+### Static verification
+
+- PASS — `node --check js/everisteNoir-engine.js`.
+- PASS — `node tests/engine-invariants.test.cjs` (all source-of-truth, viewport, typing, caret, Structure, dots, guide-registry, scheduler-allocation, direct-handoff and compatibility invariants).
+- PASS — `python -m py_compile tests/run-playwright-regressions.py`.
+- PASS — English-only project source/documentation check.
+- PASS — package ZIP integrity check after archive creation.
+
+### Viewport-first matrix
+
+| Scenario | Initial viewport tasks | Initially completed | Offscreen pending/masked | Initial done retained after scroll-back | Refreshes | Sampled average frame |
+|---|---:|---:|---:|---:|---:|---:|
+| Desktop 1280×800, top-first | 17 | 17 | 39 | 17/17 | 1 | 3.53 ms |
+| Desktop 1280×800, bottom-first (Y=1734) | 21 | 22 | 34 | 22/22 | 1 | 4.42 ms |
+| Mobile 390×844, top-first | 19 | 19 | 36 | 19/19 | 1 | 2.67 ms |
+| Mobile 390×844, bottom-first (Y=1528) | 27 | 27 | 28 | 27/27 | 1 | 3.99 ms |
+
+All four scenarios passed independently. Each retained the requested/restored initial scroll position before boot, built the visible frontier first, kept unfinished offscreen tasks masked, performed one incremental viewport refresh when scrolling, and retained all initially completed tasks when returning. The desktop worker pool was 6 base / 8 max; mobile was 4 / 5. No page or console errors were recorded.
+
+### Typography, formatting and hyperlink regression
+
+- PASS — five text tasks captured source layout anchors; maximum anchor error was 0px.
+- PASS — five inline carets were detected; zero detached carets.
+- PASS — the source font size was used from the first glyph: 104.5px, 66px, 18px, 14px and 6px samples matched the source exactly. The 6px micro-label remained 6px; no entry-size enlargement or post-typing zoom occurred.
+- PASS — all five queued format runs were applied.
+- PASS — one semantic hyperlink was detected and its link-tool task was queued.
+- PASS — one typo/correction task was present in the fixture.
+- PASS — all sampled typing profiles remained at `2.5`; increasing general build/agent speed did not speed up typing.
+- PASS — one named Structure heading and one semantic heading were detected; ordinary prose was not misclassified as a heading.
+- No page or console errors.
+
+### Direct source-DOM handoff and ruler lifecycle
+
+The dedicated `handoff-ruler` fixture passed:
+
+- During construction, `rulerVisible=true`, `rulerProgress=1` and one guide task was active/recent.
+- Initial viewport event reported `handoffMode='direct-source-dom'` and `morphTransitionCount=0`.
+- The original root node identity remained unchanged; root opacity was `1`, visibility was `visible`, and its transition duration was `0s`.
+- After the first viewport completed, the ruler retracted to `rulerVisible=false` and `rulerProgress=0` while four offscreen tasks were still pending; it did not wait for the whole document or engine destruction to disappear. The test then scrolled to the remaining frontier and verified final handoff.
+- After final handoff, `finished=true`, `revealing=false`, `revealDuration=0`, `renderMode='ambient-source-dom'`, `rulerVisible=false`, and `morphTransitionCount=0`.
+- No page or console errors.
+
+### Paired build-time sample
+
+A single paired Chromium measurement used the same 1280×800 sample page, same initial viewport and the same 17 initially visible tasks. Time was measured from immediately before engine injection until `metrics.livePageExposed` became true.
+
+| Version | First viewport completion | Average sampled frame cost | Initial worker pool | Build speed / agent speed |
+|---|---:|---:|---:|---:|
+| v5.8.8 | 9.77 s | 3.92 ms | 6 base / 10 max | 1.75 / 1.88 |
+| v5.8.9 | 9.19 s | 3.85 ms | 6 base / 8 max | 2.3 / 2.4 |
+
+The observed sample was approximately 6.0% faster with average frame cost essentially unchanged. This is one paired sample, not a statistically robust benchmark or a guarantee for arbitrary pages. Run a multi-sample benchmark on the target GitHub Pages branch before making broader performance claims.
+
+### Interpretation and limitations
+
+The v5.8.9 fixture suite confirms direct DOM handoff, ruler retraction and preservation of measured text geometry. It does not certify behavior on the live `draft` branch: that branch could not be fetched during this session, and this package has not been committed or deployed. Third-party pages may have different DOM complexity, font-loading behavior, nested scroll containers, overlays or protected media. Validate against the actual target page before merging.
+

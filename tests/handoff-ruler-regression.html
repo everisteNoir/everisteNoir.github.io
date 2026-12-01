@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EveristeNoir v5.8.9 — Direct Handoff and On-Demand Ruler Regression</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: #11110f; color: #f2eee5; }
+    body { font: 16px/1.6 Arial, sans-serif; }
+    .site-shell { width: min(900px, calc(100% - 48px)); margin: 0 auto; padding: 36px 0 64px; }
+    .site-header, .test-card { border: 1px solid #454139; padding: 18px; margin-bottom: 20px; }
+    h1 { margin: 0 0 18px; font: 500 52px/1.05 Georgia, serif; }
+    h2 { margin: 0 0 10px; font: 500 26px/1.2 Georgia, serif; }
+    p { margin: 0 0 14px; max-width: 70ch; color: #d8d2c7; }
+    button { border: 1px solid #b6a58a; background: transparent; color: #f2eee5; padding: 10px 16px; }
+    .eyebrow { font: 11px/1.2 monospace; letter-spacing: .12em; color: #b6a58a; }
+  </style>
+  <script>
+    window.EveristeNoirSwarmConfig = {
+      root: '[data-site-shell]',
+      version: '5.8.9',
+      speed: 1.4,
+      agentSpeed: 1.88,
+      workers: 2,
+      maxWorkers: 2,
+      typingSpeed: 2.5,
+      buildPolicy: 'visible-viewport-only',
+      buildViewportMargin: 0.035,
+      idleFps: 36,
+      showHud: false,
+      showInspector: false,
+      showLiveStatus: false,
+      showGuides: true,
+      continuousIdle: true
+    };
+    document.documentElement.classList.add('swarm-building');
+  </script>
+  <style>
+    html.swarm-building .site-shell { visibility: hidden !important; opacity: 1 !important; transition: none !important; }
+  </style>
+</head>
+<body>
+  <div class="site-shell" data-site-shell>
+    <header class="site-header">
+      <div class="eyebrow">DIRECT HANDOFF FIXTURE / 5.8.9</div>
+    </header>
+    <main>
+      <section class="test-card">
+        <h1 data-cs="type">A source-anchored reconstruction</h1>
+        <p data-cs="words">The original DOM remains the design source. A completed layer returns to its exact measured live element without a crossfade or a second layout.</p>
+        <button data-cs="pop" type="button">Confirm alignment</button>
+      </section>
+      <section class="test-card">
+        <h2>On-demand composition ruler</h2>
+        <p data-cs="words">The top and left rulers should emerge only while the swarm measures or aligns an active visible task, then retract after the final snap.</p>
+      </section>
+      <section class="test-card" style="margin-top: 1200px">
+        <h2>Offscreen work remains queued</h2>
+        <p data-cs="words">This lower section stays pending until the visitor scrolls to it. The edge ruler must retract after the first viewport has no active alignment work, without waiting for the entire page to finish.</p>
+        <button type="button" data-cs="pop">Continue construction</button>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

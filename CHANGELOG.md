@@ -1,8 +1,8 @@
-# EveristeNoir Swarm Engine — Consolidated Changelog (v3.1 – v5.9.1)
+# EveristeNoir Swarm Engine — Complete Changelog (v3.1 – v5.9.1 plus selected v5.8 maintenance line)
 
 ---
 
-Complete release history consolidated from `v3.1` through `v5.9.1`.
+Complete release history preserved from the user-authored `v3.1` through `v5.9.1` documents. The selected v5.8.8–v5.8.9 maintenance branch is appended below.
 
 ---
 
@@ -439,3 +439,29 @@ Complete release history consolidated from `v3.1` through `v5.9.1`.
 - `taskStates` now reports `hyperlinkCount`, hyperlink progress, link-tool stage, `duplicateMaster`, `duplicateIndex`, and `parentId`.
 - `metrics` reports total hyperlink count, hyperlink task count, and repeated frame count.
 - Runtime typing model is reported as `sequential-dom-text-node-reveal-v5`.
+
+
+---
+
+## Release-lineage note — selected v5.8 maintenance branch
+
+The historical v5.9.0 and v5.9.1 entries above record an exploratory branch. The current distributable package deliberately resumes the v5.8 line from the later selected v5.8.8 baseline. v5.8.9 is the shipping package described by the current README and ENGINE NOTES. This is a branch-selection decision, not a renumbering of the earlier v5.9 experiments.
+
+## v5.8.8 — reduced worker pressure and removal of progress chrome
+
+- Reduced adaptive concurrency to 6 base / 10 maximum desktop and 4 base / 6 maximum compact viewport.
+- Reduced scroll/queue fan-out sensitivity, tightened worker frame-time budgets and retired surplus idle workers only after a cooldown; task-owning workers are not interrupted.
+- Reduced decorative satellite detail and skipped redundant neighbor scans during target-dominant approach.
+- Removed the visible task progress rail and hyperlink progress bar, and disabled HUD, inspector and live-status panels.
+- Preserved the immutable source blueprint, source-anchored glyph geometry, exact font-size lock, viewport-only task frontier, typing/caret timing, formatting, semantic phrase-color review, hyperlink action and the live source DOM.
+
+## v5.8.9 — direct source-DOM handoff, on-demand rulers and throughput tuning
+
+- Removed the initial blueprint snapshot morph and per-task fade-to-source transition. The original root DOM is revealed directly; runtime handoff reports `direct-source-dom` and `morphTransitionCount: 0`.
+- Removed the final snapshot-to-live-DOM crossfade. At completion, the source DOM remains the exact same node, visible at opacity 1 with no opacity transition; the transparent ambient field is drawn above it.
+- Reworked edge rulers as on-demand chrome: they slide in for active/recent measurement and alignment tasks, then retract after the short snap-history tail. The renderer reads a bounded recent-guide registry instead of sorting the full task graph every frame.
+- Kept the adaptive worker ceiling below v5.8.8 (8 desktop / 5 compact). Restored base capacity to 6 / 4 after paired viewport testing showed that 5 / 3 reduced first-view throughput; no worker is added beyond the lower maximum.
+- Increased non-typing build pace to 2.3 and agent movement to 2.4. Typing pace remains 2.5 and retains the original key, whitespace, punctuation, idle, caret and formatting schedule.
+- Removed full-task guide scans and the per-assignment worker-array slice allocation. Preserved all DOM measurements, source anchors, task dependencies, hierarchy, exact glyph sizes, semantic emphasis and offscreen masking.
+- Added direct-handoff / ruler lifecycle regression coverage.
+

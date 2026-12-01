@@ -1,4 +1,4 @@
-"""Portable Chromium regression runner for EveristeNoir Swarm Engine v5.8.8.
+"""Portable Chromium regression runner for EveristeNoir Swarm Engine v5.8.9.
 
 Requirements:
   pip install playwright
@@ -11,6 +11,7 @@ Run from the package root:
   python tests/run-playwright-regressions.py --only mobile-bottom
   python tests/run-playwright-regressions.py --only typing
   python tests/run-playwright-regressions.py --only structure
+  python tests/run-playwright-regressions.py --only handoff-ruler
 
 Each scenario gets a fresh Chromium process to isolate canvas/compositor state.
 """
@@ -81,11 +82,14 @@ def viewport_test(playwright, width: int, height: int, start: str) -> dict:
       workerCount: EveristeNoirSwarm.workerCount,
       tasks: EveristeNoirSwarm.taskStates.map(t => ({id:t.id,y:t.y,state:t.state,hidden:t.hiddenByEngine}))
     })''')
-    assert initial['version'] == '5.8.8'
+    assert initial['version'] == '5.8.9'
     assert initial['metrics']['initialViewportTaskCount'] > 0
     assert initial['metrics']['refreshCount'] == 0
+    assert initial['metrics']['handoffMode'] == 'direct-source-dom', initial['metrics']
+    assert initial['metrics']['morphTransitionCount'] == 0, initial['metrics']
+    assert initial['metrics']['revealDuration'] == 0, initial['metrics']
     expected_base = 4 if width < 700 else 6
-    expected_max = 6 if width < 700 else 10
+    expected_max = 5 if width < 700 else 8
     assert initial['workerConfig']['base'] == expected_base, initial
     assert initial['workerConfig']['max'] == expected_max, initial
     assert initial['workerCount'] >= expected_base, initial
@@ -219,7 +223,7 @@ def typing_test(playwright) -> dict:
     assert all(speed and speed >= 2.3 for speed in result['typingSpeedProfiles']), result
     assert result['progressChromeDisabled'], result
     assert result['configuredWorkers'] == (4 if page.viewport_size['width'] < 700 else 6), result
-    assert result['configuredMaxWorkers'] == (6 if page.viewport_size['width'] < 700 else 10), result
+    assert result['configuredMaxWorkers'] == (5 if page.viewport_size['width'] < 700 else 8), result
     assert result['configuredAgentDots'] == (5 if page.viewport_size['width'] < 700 else 8), result
     assert result['configuredAgentSpeed'] >= 1.85, result
     assert result['configuredBuildSpeed'] >= 1.7, result
@@ -290,8 +294,87 @@ def structure_recognition_test(playwright) -> dict:
     return {'textTaskCount': len(result), 'semanticHeadings': len(semantic), 'namedStructureHeadings': len(named), 'ordinaryParagraphs': len(paragraph), 'tasks': result, 'errors': errors}
 
 
-parser = argparse.ArgumentParser(description='Run one or all v5.8.8 Chromium regressions.')
-parser.add_argument('--only', choices=['desktop-top', 'desktop-bottom', 'mobile-top', 'mobile-bottom', 'typing', 'structure', 'all'], default='desktop-bottom')
+def handoff_ruler_test(playwright) -> dict:
+    browser = playwright.chromium.launch(**launch_options())
+    page = browser.new_page(viewport={'width': 1100, 'height': 820})
+    errors: list[str] = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.on('console', lambda message: errors.append(message.text) if message.type == 'error' else None)
+    fixture = (ROOT / 'tests' / 'handoff-ruler-regression.html').read_text(encoding='utf-8')
+    page.set_content(strip_engine_script(fixture), wait_until='load')
+    page.evaluate("""() => {
+      window.__sourceRoot = document.querySelector('[data-site-shell]');
+      window.__revealEvent = null;
+      window.addEventListener('everiste:swarm:viewportreveal', event => window.__revealEvent = event.detail);
+    }""")
+    page.add_script_tag(content=ENGINE)
+    page.wait_for_function('!!window.EveristeNoirSwarm', timeout=10000)
+    page.wait_for_function('EveristeNoirSwarm.rulerVisible === true && window.__revealEvent !== null', timeout=16000)
+    active = page.evaluate("""() => ({
+      version: EveristeNoirSwarm.version,
+      rulerVisible: EveristeNoirSwarm.rulerVisible,
+      rulerProgress: EveristeNoirSwarm.rulerProgress,
+      guideCount: EveristeNoirSwarm.rulerGuideCount,
+      reveal: window.__revealEvent,
+      rootSame: window.__sourceRoot === document.querySelector('[data-site-shell]'),
+      rootOpacity: getComputedStyle(window.__sourceRoot).opacity,
+      rootVisibility: getComputedStyle(window.__sourceRoot).visibility,
+      rootTransition: getComputedStyle(window.__sourceRoot).transitionDuration
+    })""")
+    assert active['rulerVisible'] and active['guideCount'] > 0, active
+    assert active['reveal']['handoffMode'] == 'direct-source-dom', active
+    assert active['reveal']['morphTransitionCount'] == 0, active
+    assert active['rootSame'], active
+    assert active['rootOpacity'] == '1' and active['rootVisibility'] == 'visible', active
+    assert active['rootTransition'] in ('0s', '0s, 0s'), active
+
+    # The guide tail must retract while the page is still in its finish phase;
+    # this distinguishes on-demand rulers from a permanent edge frame or a
+    # ruler that disappears only because the engine was destroyed.
+    page.wait_for_function('EveristeNoirSwarm.rulerVisible === false', timeout=5000)
+    retracted = page.evaluate("""() => ({
+      rulerVisible: EveristeNoirSwarm.rulerVisible,
+      rulerProgress: EveristeNoirSwarm.rulerProgress,
+      finished: EveristeNoirSwarm.finished,
+      livePageExposed: EveristeNoirSwarm.metrics.livePageExposed,
+      handoffMode: EveristeNoirSwarm.metrics.handoffMode,
+      pendingCount: EveristeNoirSwarm.metrics.pendingCount
+    })""")
+    assert not retracted['rulerVisible'] and retracted['rulerProgress'] == 0, retracted
+    assert retracted['livePageExposed'] and not retracted['finished'], retracted
+    assert page.evaluate('EveristeNoirSwarm.metrics.pendingCount > 0'), 'offscreen tasks should still be queued during ruler retraction'
+
+    # Scroll to the remaining viewport frontier and let the entire document
+    # finish only after the first ruler has already retracted.
+    page.evaluate('scrollTo(0, document.documentElement.scrollHeight - innerHeight)')
+    page.wait_for_function('EveristeNoirSwarm.finished === true', timeout=40000)
+    page.wait_for_function('EveristeNoirSwarm.rulerVisible === false', timeout=3000)
+    final = page.evaluate("""() => ({
+      finished: EveristeNoirSwarm.finished,
+      revealing: EveristeNoirSwarm.revealing,
+      revealDuration: EveristeNoirSwarm.metrics.revealDuration,
+      handoffMode: EveristeNoirSwarm.metrics.handoffMode,
+      morphTransitionCount: EveristeNoirSwarm.metrics.morphTransitionCount,
+      renderMode: EveristeNoirSwarm.metrics.renderMode,
+      rulerVisible: EveristeNoirSwarm.rulerVisible,
+      rootSame: window.__sourceRoot === document.querySelector('[data-site-shell]'),
+      rootOpacity: getComputedStyle(window.__sourceRoot).opacity,
+      rootVisibility: getComputedStyle(window.__sourceRoot).visibility
+    })""")
+    assert final['finished'] and not final['revealing'], final
+    assert final['revealDuration'] == 0, final
+    assert final['handoffMode'] == 'direct-source-dom' and final['morphTransitionCount'] == 0, final
+    assert final['renderMode'] == 'ambient-source-dom', final
+    assert not final['rulerVisible'], final
+    assert final['rootSame'] and final['rootOpacity'] == '1' and final['rootVisibility'] == 'visible', final
+    assert not errors, errors
+    page.close()
+    browser.close()
+    return {'duringBuild': active, 'afterRulerRetraction': retracted, 'afterHandoff': final, 'errors': errors}
+
+
+parser = argparse.ArgumentParser(description='Run one or all v5.8.9 Chromium regressions.')
+parser.add_argument('--only', choices=['desktop-top', 'desktop-bottom', 'mobile-top', 'mobile-bottom', 'typing', 'structure', 'handoff-ruler', 'all'], default='desktop-bottom')
 args = parser.parse_args()
 
 with sync_playwright() as playwright:
@@ -301,7 +384,8 @@ with sync_playwright() as playwright:
       'mobileTopFirst': lambda: viewport_test(playwright, 390, 844, 'top'),
       'mobileBottomFirst': lambda: viewport_test(playwright, 390, 844, 'bottom'),
       'wordLikeTyping': lambda: typing_test(playwright),
-      'structureRecognition': lambda: structure_recognition_test(playwright)
+      'structureRecognition': lambda: structure_recognition_test(playwright),
+      'handoffAndRuler': lambda: handoff_ruler_test(playwright)
     }
     selected = {
       'desktop-top': ['desktopTopFirst'],
@@ -310,9 +394,10 @@ with sync_playwright() as playwright:
       'mobile-bottom': ['mobileBottomFirst'],
       'typing': ['wordLikeTyping'],
       'structure': ['structureRecognition'],
+      'handoff-ruler': ['handoffAndRuler'],
       'all': list(cases)
     }[args.only]
-    report = {'engine': '5.8.8'}
+    report = {'engine': '5.8.9'}
     for name in selected:
       print(f'Running {name}…', flush=True)
       report[name] = cases[name]()

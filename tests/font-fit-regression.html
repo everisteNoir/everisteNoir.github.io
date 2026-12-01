@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EveristeNoir v6.0.15 — Font readiness and glyph-fit regression</title>
+<style>
+html,body{margin:0;min-height:100%;background:#111;color:#fff;font:16px/1.5 Arial,sans-serif}
+body{padding:48px 5vw}
+main{width:min(900px,90vw);margin:auto;font-family:Inter,sans-serif}
+h1{font:400 64px/1.04 "Noto Serif", serif;letter-spacing:-.035em;font-kerning:normal;font-variant-ligatures:common-ligatures;font-feature-settings:"kern" 1,"liga" 1;margin:0 0 28px}
+strong{font-family:"Noto Serif",serif;font-weight:800;font-synthesis:none}
+em{font-family:"Noto Sans",sans-serif;font-style:italic;font-weight:500;letter-spacing:.012em}
+p{font:400 18px/1.65 Inter,sans-serif;max-width:760px}
+.spacer{height:1800px}
+</style>
+<script>
+window.EveristeNoirSwarmConfig={root:'main',workers:2,maxWorkers:2,speed:0.82,agentSpeed:1.1,typingSpeed:1.3,buildTextColor:'#fff',showHud:false,showInspector:false,showLiveStatus:false,showGuides:true,continuousIdle:true,buildPolicy:'visible-viewport-only',buildViewportMargin:.02,workerBudgetMs:7.5,typingFontFamily:'site-default'};
+</script>
+</head>
+<body>
+<main data-site-shell>
+<h1 id="font-fit-heading">office affinity: efficient glyph shaping and AVATAR <strong id="font-fit-bold">bold faces remain crisp</strong> with <em id="font-fit-italic">italic details and optical spacing</em> after the font commit.</h1>
+<p id="font-fit-prose">The font transaction must wait for a ready face, type in the content-root default family, visibly select the authored run, then apply the requested custom family and style in one measured operation. Existing glyph nodes must be refitted before they become visible again. If a visitor scrolls away near the midpoint, the same task resumes at its saved character frontier rather than restarting.</p>
+<div class="spacer"></div>
+</main>
+</body>
+</html>

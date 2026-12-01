@@ -1,8 +1,8 @@
-# EveristeNoir Swarm Engine — Consolidated Test Report (v3.4.1 – v6.0.13)
+# EveristeNoir Swarm Engine — Consolidated Test Report (v3.4.1 – v6.0.15)
 
-Historical verification from `v3.4.1` through `v5.9.1`, the selected v5.8 maintenance line and the current v6.0.13 DOM-native release.
+Historical verification from `v3.4.1` through `v5.9.1`, the selected v5.8 maintenance line and the current v6.0.15 DOM-native release.
 
-> **Lineage note:** The historical v5.9.0–v5.9.1 reports describe an earlier experimental branch. The v5.8.8–v5.8.9 maintenance line is retained as an archive. The selected package is now v6.0.13; the v6.0.3 record is retained and the newest verification is appended below.
+> **Lineage note:** The historical v5.9.0–v5.9.1 reports describe an earlier experimental branch. The v5.8.8–v5.8.9 maintenance line is retained as an archive. The selected package is now v6.0.15; the v6.0.3 record is retained and the newest verification is appended below.
 
 ## Historical Release Verification Summary
 
@@ -1268,3 +1268,62 @@ Text-task checkpoints were taken around 47–49% normalized progress rather than
 ## Verification boundary
 
 The 18 automated browser scenarios ran in Chromium. Blink and Gecko cases exercise their renderer-specific branches through user-agent routing; Safari cases select the AppleWebKit branch through a Safari user-agent and include the real portfolio CSS, but they do not certify native Safari/WebKit rasterization or compositing. Native Safari/macOS/iOS testing is still required on the target device. The source, syntax, invariants and fixtures pass locally; no GitHub commit or deployment was performed.
+
+
+## Current Package Verification — v6.0.14 Font Readiness and Glyph-Fit Regression
+
+- `FontFaceSet.check()` readiness is covered for system fonts and explicit loaded faces.
+- Typing writes the glyph text before width measurement; replacement glyphs are remeasured before the next paint.
+- WebKit-UA fallback tests verify visible glyphs, selection background, committed custom face, source Range fit error and unchanged source text-node identity.
+- Chromium/Blink and desktop Gecko regressions are rerun against this exact package. Safari-UA tests run inside Chromium and are explicitly not reported as a native Safari pass.
+
+
+## Current Package Verification — v6.0.15 WebKit Mask, Selection and Font Commit
+
+### Static checks
+
+- `node --check js/everisteNoir-engine.js` — PASS.
+- `node tests/engine-invariants.test.cjs` — PASS (22 invariant checks).
+- `python -m py_compile tests/run-playwright-regressions.py` — PASS.
+
+### Isolated browser regression matrix
+
+All 19 scenarios below were run separately against the exact v6.0.15 source in Chromium 144. They all PASS with zero page errors/console errors:
+
+| Scenario | Result | Verified behavior |
+|---|---|---|
+| Source DOM | PASS | Original root/text nodes/media identity retained; source masking active; no text clone or canvas page paint |
+| Source elements/media | PASS | Original frame/image nodes reveal in place with zero geometry delta |
+| Typing + hyperlink | PASS | 5/5 native text tasks, caret, 6/6 format runs and committed `link-attached`; original href unchanged |
+| Typography sequence | PASS | Content-root Trebuchet MS while typing; Georgia, bold 700 and italic applied only after visible selection |
+| Copy/paste | PASS | Master/target DOM identity and geometry unchanged; canvas paints tool marks only |
+| Desktop top/bottom | PASS | 17/17 and 23/23 completed tasks retained after scroll |
+| Mobile top/bottom | PASS | 19/19 and 29/29 completed tasks retained after scroll |
+| Structure | PASS | Semantic headings, visual headings and ordinary paragraphs correctly separated |
+| Ruler | PASS | Edge scales appear during measurement and retract after snap |
+| Dynamic lifecycle | PASS | 11 initial tasks → 15 after DOM insertion → ambient; pause/resume/destroy retain original DOM and links |
+| Safari-UA typing | PASS (UA path) | WebKit glyph fallback visible; source owner masked; format runs committed; source nodes/links unchanged |
+| Safari-UA production shell | PASS (UA path) | Production CSS, Manrope content-root font, 56 glyphs, 0 px measured anchor error, original site shell identity preserved |
+| Blink suspend/resume | PASS | Two midpoint cycles preserve progress and grapheme frontier; no character replay |
+| Gecko-UA suspend/resume | PASS (UA path) | Two midpoint cycles preserve progress and native Range/caret frontier |
+| WebKit-UA suspend/resume | PASS (UA path) | Two midpoint cycles retain the same glyph DOM node; 0 px measured glyph drift |
+| Frame suspend/resume | PASS | Frame task suspends at 0.473 and resumes from 0.473 before advancing to 0.506 |
+| Font-fit/selection/handoff | PASS (UA path) | 52 glyphs selected into 2 line rectangles; custom font fit error 0 px; source/overlay handoff is single-layer |
+
+### Root causes and corrections
+
+1. **Double-painted source text on WebKit:** the glyph fallback bypassed the shared style installer. The source text stayed visible beneath the overlay. `applySourceTextMask()` now installs the visibility stylesheet before either renderer path, so source text is hidden only while its measured overlay is present and is restored once at handoff.
+2. **WebKit selection:** selected graphemes now produce continuous line-merged selection rectangles under the glyphs. The measured WebKit font-fit fixture selects 52 glyphs into 2 rectangles and follows the same wrapper scroll projection.
+3. **False task reset during scroll:** task identity canonicalizes engine-owned mask/typography values (including `64px` versus numeric `64`) so a self-authored style mutation does not rebuild the graph or restart a partially typed task. Genuine author content changes remain observed.
+4. **Custom-font glyph clipping/late detail growth:** the existing glyph node receives current text and the full FontFace/OpenType descriptor before measurement. It is refitted to the immutable source Range box/baseline before the next visible frame. The selected Noto Serif glyph fixture reports 0 px fit error and a 0 s transition.
+
+### Midpoint continuation evidence
+
+- Blink: suspend at 0.471 / 407 visible graphemes; second cycle preserves 0.473 / 410. Values freeze offscreen and resume from saved progress/frontier.
+- Gecko-UA route: suspend at 0.471 / 400; second cycle 0.476 / 403. Resume fields match before progression continues.
+- WebKit-UA route: first suspend at 0.482 / 411; second at 0.484 / 414. Same glyph DOM object retained; measured drift is 0 px after both returns.
+- Frame: suspend at 0.473; resume from 0.473 and advance to 0.506.
+
+### Boundaries
+
+Safari and Gecko browser routes in this run are user-agent-selected branches inside Chromium, not native Safari/WebKit or native Firefox executables. The Safari fixtures include the portfolio's production CSS/site shell and verify source mask, glyph fallback, selection, font commit and scroll checkpoints, but real Safari rasterization/compositing still needs a final run on the target Safari version/device. The test runner can intermittently emit EPIPE/timeouts when compositor-heavy cases are batched; each of the 19 passing cases was run in an independent process. No GitHub commit or deployment was performed.

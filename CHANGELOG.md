@@ -764,3 +764,39 @@ No new Markdown documentation file was created. The existing project documents w
 - The batch runner can produce environment-level EPIPE/timeouts when compositor-heavy cases share a process. All 18 scenarios passed in independent processes.
 
 No new Markdown file was created; only the five existing project documents were updated. The package has not been committed or deployed to GitHub.
+
+
+## v6.0.14 — Stable font readiness and source-range glyph fitting
+
+- Fixed font readiness for platform/system font families by using `FontFaceSet.check()` and only requiring a loaded `FontFace` when the family is explicitly registered in the document font set.
+- Applied the full authored font descriptor as one transaction before measuring a glyph.
+- Refit the existing glyph node against its immutable source Range width and baseline after font/weight/style/feature changes.
+- Moved text/typo replacement before geometry measurement so the renderer never positions a stale-width glyph and then reveals its corrected shape in a later frame.
+- Preserved the v6 source-DOM invariants, exact offscreen resume, WebKit glyph selection layer and dustless agents.
+
+
+## v6.0.15 — WebKit source-mask, selection and font-shape correction
+
+### Fixed
+- Install the shared source-text visibility stylesheet before either text-rendering path is activated. WebKit's DOM-glyph fallback previously bypassed the helper that installed this stylesheet, allowing original DOM text to remain visible underneath the temporary glyph overlay. The source is now masked for the complete typing/selection/format transaction and restored once at handoff.
+- Render WebKit format selection as merged per-line rectangles based on original Range geometry. The selection layer sits beneath glyphs and follows the same compositor wrapper projection.
+- Normalize engine-authored typography/mask values in task signatures, including equivalent CSSOM unit forms, so scroll-band discovery does not mistake an engine-owned style change for an author edit and reset a partially typed task.
+- Apply custom fonts atomically: wait for FontFaceSet readiness, apply the full OpenType style descriptor, write current glyph content before measuring, and refit the existing glyph node to its immutable source Range width/baseline before the next visible frame.
+
+### Preserved
+- Exact offscreen suspend/resume near the 50% progress point on text and frame tasks; frozen progress/frontier; same WebKit glyph node and source position across repeated scroll-away/return cycles.
+- Site-default white/regular/upright typing followed by visible selection and authored font, bold, italic, decoration and color application.
+- Source-DOM identity, original text nodes and media, hyperlink editor, repeated-frame copy tool, viewport-first scheduling, rulers and dustless crisp-dot agents.
+- No page clone, cloned text tree, canvas page-content paint, page snapshot, root fade/morph or additional documentation file.
+
+### Verification
+- JavaScript syntax, Python runner compile and 22 invariant checks — PASS.
+- 19 isolated Chromium scenarios — PASS: source DOM, source elements/media, typing, typography, copy/paste, desktop top/bottom, mobile top/bottom, Structure, ruler, dynamic lifecycle, Safari-UA typing, Safari-UA production shell, Blink suspend/resume, Gecko-UA suspend/resume, WebKit-UA suspend/resume, frame suspend/resume and font-fit/selection/handoff.
+- WebKit-UA font-fit regression: 52 selected graphemes merge into 2 line rectangles; source owner remains transparent during overlay; Noto Serif commit fits the selected source anchor with 0 px measured error and 0 s transition; final handoff leaves the original source text visible with no glyph overlay.
+- WebKit-UA production portfolio: content-root Manrope, 56 visible glyphs, source Range anchor error 0 px, original shell/header/hero/heading/text-node/link identity preserved, zero canvas page paints and no JavaScript errors.
+- Midpoint tests: Blink 0.471/407, Gecko 0.471/400, WebKit 0.482/411 at first suspension; exact saved progress/frontier freeze offscreen and resume without replay. WebKit retains the same glyph object with 0 px measured drift over two cycles. Frame task resumes from 0.473 and advances to 0.506.
+- Desktop/mobile completed-task retention: 17/17, 23/23, 19/19, 29/29; dynamic page grows from 11 to 15 tasks and returns to ambient with original DOM identity.
+- Safari/Gecko user-agent routes execute inside Chromium; native Safari/WebKit and native Firefox executables are unavailable in this environment. Real Safari acceptance is still required.
+- All 19 browser scenarios were run in separate processes because the batch runner can intermittently report environment-level EPIPE/timeouts when multiple compositor-heavy cases share a process.
+
+Only the five existing Markdown project files were updated; no new `.md` file was created. This package has not been committed or deployed to GitHub.

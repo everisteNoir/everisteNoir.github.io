@@ -1,8 +1,8 @@
 # EveristeNoir Swarm Engine — ENGINE NOTES
 
-**Selected runtime:** `v6.0.13` · **Architecture:** source-DOM-native in-place reveal · **Implementation:** standalone browser JavaScript
+**Selected runtime:** `v6.0.15` · **Architecture:** source-DOM-native in-place reveal · **Implementation:** standalone browser JavaScript
 
-The v6.0.13 release removes secondary dust/satellite/trail particles and adds exact offscreen suspend/resume while retaining WebKit source-anchored glyph nodes. It builds on the v6.0.10 visible source-Range selection chrome and the v6.0.9 WebKit-specific, source-Range-anchored DOM-glyph fallback for browsers where CSS Custom Highlight exposes ranges but fails to paint some text structures. Chromium/Blink and desktop Firefox/Gecko retain the existing CSS Highlight path. Both paths preserve the site-default font typing → visible selection → authored font/bold/italic sequence, original text nodes and hyperlink stages. It preserves v6.0.8 root-default typography/hyperlink diagnostics, v6.0.7 geometry retention, v6.0.5 repeated-frame copy gestures and v6.0.4 ruler/clip/mask behavior. The historical v3–v5 subsystem notes are retained after this current architecture section. They are not instructions to re-enable the previous clone/canvas renderer.
+The v6.0.13 baseline removed secondary dust/satellite/trail particles and adds exact offscreen suspend/resume while retaining WebKit source-anchored glyph nodes. It builds on the v6.0.10 visible source-Range selection chrome and the v6.0.9 WebKit-specific, source-Range-anchored DOM-glyph fallback for browsers where CSS Custom Highlight exposes ranges but fails to paint some text structures. Chromium/Blink and desktop Firefox/Gecko retain the existing CSS Highlight path. Both paths preserve the site-default font typing → visible selection → authored font/bold/italic sequence, original text nodes and hyperlink stages. It preserves v6.0.8 root-default typography/hyperlink diagnostics, v6.0.7 geometry retention, v6.0.5 repeated-frame copy gestures and v6.0.4 ruler/clip/mask behavior. v6.0.15 additionally installs the source-text mask for the WebKit glyph route, adds line-merged WebKit selection chrome, normalizes engine-owned typography mutations in task signatures, and refits glyphs atomically after font readiness. The historical v3–v5 subsystem notes are retained after this current architecture section. They are not instructions to re-enable the previous clone/canvas renderer.
 
 ## 1. The original website is the renderer
 
@@ -182,7 +182,7 @@ Each Chromium scenario should run in its own process. Fixture passes are not a s
 
 ## 17. Repository and deployment status
 
-This v6.0.13 package was built locally from the source available in this session and the supplied `swarm-site` reference archive. The user's GitHub `draft` branch could not be fetched or modified here. The package has not been committed or deployed to GitHub Pages.
+This v6.0.15 package was built locally from the source available in this session and the supplied `swarm-site` reference archive. The user's GitHub `draft` branch could not be fetched or modified here. The package has not been committed or deployed to GitHub Pages.
 
 ## 21. Exact offscreen suspend/resume and source-anchor retention (v6.0.13)
 
@@ -716,3 +716,33 @@ For ordinary window scrolling, WebKit source-anchored glyphs are stored in the c
 Sticky elements and elements inside actual nested scroll containers keep the `dynamic-range` path: their live Range rectangles genuinely change with the nested scroll/positioning context, so the engine updates only those task anchors from measured source geometry. The `scrollProjectionMode` diagnostic makes the selected strategy visible in `taskStates`.
 
 When new graphemes appear after a scroll, `sourceAnchorRect()` subtracts the mirror's captured base scroll rather than the current scroll. The new glyph is therefore positioned in the same immutable local coordinate system as all prior glyphs and receives the wrapper transform exactly once. The inline task caret uses that same anchor helper.
+
+
+## 25. Font readiness and glyph-fit transaction (v6.0.14)
+
+The original text nodes and Range boxes remain authoritative. The renderer writes the current grapheme into its existing glyph span before measuring. The style transaction applies the complete authored face descriptor (family, size, weight, style, stretch, kerning, ligatures, numeric/feature/variation settings, optical sizing, synthesis, size adjustment, spacing, rendering and direction) before measuring the browser's actual span advance. The same node is then fitted to the scanned source Range anchor and baseline. Text corrections and backspaces trigger the same remeasurement before paint.
+
+`FontFaceSet.check()` is the readiness gate for platform/system fonts. If a family has explicit `FontFace` entries, the matching face must also be loaded. This prevents a false-not-ready state for system fonts and avoids late fallback-to-custom substitutions during typing. No glyph clone, page snapshot, or crossfade is introduced.
+
+
+## 26. WebKit source-mask, selection and font-shape transaction (v6.0.15)
+
+### Source masking and handoff
+
+`applySourceTextMask(task)` installs the global layer-visibility stylesheet before selecting either the Custom Highlight path or the WebKit DOM-glyph fallback. This is required because the WebKit renderer bypasses `CSS.highlights`; without the shared stylesheet, source text would remain visible under the temporary glyph layer. The live source owner is masked for the full typing/selection/format sequence. At handoff, glyphs and temporary masks are removed and the original DOM text is revealed once. Source text nodes are never replaced.
+
+### WebKit selection geometry
+
+`updateWebKitGlyphSelection()` reads immutable source Range rectangles for the active format run, groups adjacent graphemes by visual line and merges them into a small number of continuous rectangles. The rectangles are children of the same scroll-projected wrapper as the source-anchored glyphs, but their selection layer is painted below the glyph layer. This avoids individual per-character highlight artifacts and makes the selection track the glyphs through document scroll. Selection rectangles are temporary tool chrome; they never replace or reflow source text.
+
+### Task identity and self-authored style changes
+
+The source task signature canonicalizes size/spacing metrics and uses captured author typography where the engine applies temporary masks or typing styles. CSSOM values such as `64px` and numeric `64` are treated as equivalent. A font or mask transaction authored by the engine must not create a false content mutation, rebuild the task graph, destroy the typing renderer or replay completed characters. Actual changes to source text, author attributes, child structure and meaningful layout remain observable.
+
+### Atomic custom-font commit
+
+The font transaction waits for `FontFaceSet` readiness, applies the complete face descriptor (family, size, weight, style, stretch, kerning, ligatures, numeric and variation features, optical sizing, synthesis, size adjustment, spacing, rendering and direction), writes the current glyph text before measurement, then refits the same glyph node to the immutable source Range width and baseline. The committed glyph is revealed only after the new metrics are measured. There is no fallback/custom crossfade, no second glyph and no frame in which the original source text and glyph overlay are both visible.
+
+### Verification boundary
+
+The v6.0.15 Safari fixtures select the AppleWebKit path via Safari user-agent routing inside Chromium, including production portfolio CSS. They verify source masking, selection geometry, font fit, task continuation and DOM identity. They are not a native Safari/WebKit rasterization test; acceptance on the target Safari version/device remains necessary.

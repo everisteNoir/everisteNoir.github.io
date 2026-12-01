@@ -1,13 +1,13 @@
 # EveristeNoir Swarm Engine — Project Index
 
-**Selected package:** `v6.0.13`
+**Selected package:** `v6.0.15`
 
 Project documentation is split into four maintained files:
 
 - [`README.md`](README.md) — project overview, integration instructions, production configuration and test commands.
-- [`CHANGELOG.md`](CHANGELOG.md) — full release history from v3.1 through v6.0.13, including the experimental v5.9.x line and the selected v6 DOM-native line.
+- [`CHANGELOG.md`](CHANGELOG.md) — full release history from v3.1 through v6.0.15, including the experimental v5.9.x line and the selected v6 DOM-native line.
 - [`ENGINE-NOTES.md`](ENGINE-NOTES.md) — current source-DOM architecture, renderer boundary, scheduler, ruler, performance rules and historical notes.
-- [`TEST-REPORT.md`](TEST-REPORT.md) — consolidated historical verification and v6.0.13 regression evidence, including dynamic DOM discovery and pause/resume/destroy lifecycle.
+- [`TEST-REPORT.md`](TEST-REPORT.md) — consolidated historical verification and v6.0.15 regression evidence, including dynamic DOM discovery and pause/resume/destroy lifecycle.
 
 ## Non-negotiable project rules
 
@@ -28,7 +28,7 @@ All project source, comments, tests, diagnostics and documentation are written i
 
 ## Release and deployment status
 
-The v6.0.13 package is a locally verified package built in this working session. The GitHub `draft` branch has not been fetched, modified, committed or deployed here. Integrate and compare against the live branch before publishing.
+The v6.0.15 package is a locally verified package built in this working session. The GitHub `draft` branch has not been fetched, modified, committed or deployed here. Integrate and compare against the live branch before publishing.
 
 
 ## v6.0.12 acceptance invariants
@@ -48,9 +48,23 @@ The v6.0.13 package is a locally verified package built in this working session.
 - Agent visuals contain only crisp primary point cores and compact active-tool reticles. Diffuse glow sprites, satellites, dust, ambient motes, detached sparks, trails and inter-particle links are absent.
 
 
-## v6.0.13 scroll-projection invariant
+## v6.0.14 scroll-projection invariant
 
 - For ordinary document scrolling, WebKit glyph and caret nodes stay at immutable local source coordinates; one wrapper transform applies the scroll delta. No per-glyph `left/top` rewriting occurs on normal window scroll. In-view 48 px scroll regression must return the same glyph to its original rectangle.
 - A glyph created while the visitor is already scrolled uses the mirror's base scroll offset, so it does not receive the offset twice.
 - Sticky/nested-scroll content uses the explicit `dynamic-range` path and continues to rely on measured source Range geometry.
 - Offscreen suspension preserves the same mirror and resumes its exact source frontier; no task is replayed from zero.
+
+## v6.0.14 typography invariant
+
+A glyph is never measured before its current text and complete font descriptor are applied. Font readiness is checked against the browser FontFaceSet; explicit web fonts must be loaded, while available platform/system fonts do not require a synthetic FontFace entry. After a style commit the existing glyph node is refit to the immutable source Range geometry before the next visible frame.
+
+
+## v6.0.15 acceptance invariants
+
+- WebKit glyph fallback always installs the source-text mask before a glyph is shown; source text and glyph overlay must never paint simultaneously. The original source text node remains unchanged and is revealed exactly once at handoff.
+- WebKit selection is painted as continuous line-grouped rectangles derived from source Range anchors, below the glyph layer and inside the same scroll-projected wrapper.
+- Font commit is atomic: wait for the intended font, apply the full OpenType descriptor, measure the current glyph content, refit the same glyph node to its immutable source anchor/baseline, and do not crossfade or create replacement glyphs.
+- Engine-authored mask and typography mutations are normalized in task signatures; they must not trigger a false blueprint refresh or reset text progress. Genuine author content/layout mutations remain observable.
+- Offscreen tasks freeze exact progress and text/caret frontiers. WebKit preserves the existing glyph node; Blink/Gecko preserve their source Range frontier. Returning resumes from the saved checkpoint.
+- The five existing Markdown documents are maintained in place; no additional `.md` files are part of this release.

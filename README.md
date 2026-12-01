@@ -1,4 +1,4 @@
-# EveristeNoir Swarm Engine v6.0.13
+# EveristeNoir Swarm Engine v6.0.15
 
 A standalone swarm-driven page-construction engine for static websites and GitHub Pages. Unlike snapshot-based rebuilders, v6 renders the **original website in place**: the scanned DOM, text nodes, media elements and authored CSS remain the page. Agents progressively reveal those same objects; the canvas only renders the primary agent dots, compact active-tool marks, edge rulers and temporary selection/copy marks; secondary dust, satellite particles and trails are removed.
 
@@ -18,13 +18,13 @@ A standalone swarm-driven page-construction engine for static websites and GitHu
 ```text
 README.md                   Integration guide and current release overview
 PROJECT.md                  Project index and non-negotiable rules
-CHANGELOG.md                Complete history from v3.1 through v6.0.13
+CHANGELOG.md                Complete history from v3.1 through v6.0.15
 ENGINE-NOTES.md              Current architecture and historical notes
 TEST-REPORT.md               Consolidated verification history
 index.html                   Sample integration page
 css/style.css                Sample page styles
 js/main.js                   Sample page interactions
-js/everisteNoir-engine.js     v6.0.13 engine
+js/everisteNoir-engine.js     v6.0.15 engine
 previews/                    Source-DOM, typography, copy-tool and ruler captures
 tests/                       Node invariants and Chromium regression fixtures
 ```
@@ -48,7 +48,7 @@ For a clean first paint, add the `swarm-dom-boot` class to the `<html>` element 
     const compact = window.matchMedia('(max-width: 700px)').matches;
     window.EveristeNoirSwarmConfig = {
       root: '[data-site-shell], main, body',
-      version: '6.0.13',
+      version: '6.0.15',
       typingFontFamily: 'site-default',
       buildPolicy: 'visible-viewport-only',
       buildViewportMargin: 0.035,
@@ -90,17 +90,17 @@ Use a stable root such as `[data-site-shell]` when possible. Keep exactly one en
 
 The initial worker pool stays at 6/4 to avoid throughput loss from an earlier 5/3 experiment. The adaptive ceiling remains lower than v5.8.8's 10/6. Typing speed is independent from geometric build speed. Particle count controls only the primary agents; no dust/satellite count is maintained.
 
-## Offscreen suspend / exact resume (v6.0.13)
+## Offscreen suspend / exact resume (v6.0.14)
 
 An agent that leaves the visible build viewport is suspended, not discarded. The task saves the exact normalized progress and text/caret frontier, freezes while offscreen, and resumes from those saved values when it returns. WebKit keeps the same DOM glyph nodes and source anchors mounted but hidden; the overlay is shown again without recreating glyphs from the new scroll position. Frame/media tasks use the same rule. A task at 50% therefore resumes at 50%, not from zero.
 
 The engine emits `everiste:swarm:tasksuspend` and `everiste:swarm:taskresume`. Use `metrics.suspendedTaskCount`, `taskSuspendCount`, `taskResumeCount` and the per-task fields `suspendedProgress`, `suspendedSourceVisibleCount`, `resumeFromProgress`, `resumeFromVisibleCount`, `suspendCount`, `resumeCount`, `wasSuspended` and `typingMirrorRetained` to inspect the transition.
 
-## Agent appearance (v6.0.13)
+## Agent appearance (v6.0.14)
 
 Secondary dust, satellite dots, orbit particles, ambient motes, trailing particles and inter-particle links have been removed. The main agents remain small crisp luminous dots without diffuse halos. Compact reticles/rings appear only during actual tool work such as selection, measurement, alignment and copy/paste. Ambient agents continue their subtle motion without a cloud of particles around them. `metrics.dustParticleCount` and `ambientMoteCount` remain zero.
 
-## Typography sequence (v6.0.13)
+## Typography sequence (v6.0.14)
 
 1. The engine resolves `typingFontFamily: 'site-default'` from the computed `font-family` on the configured content `root`. If the root inherits its typeface, this naturally resolves to the site's body font. For a `ShadowRoot`, the host element is used. An explicit `typingFontFamily` still overrides this behavior.
 2. During typing, the original text owners temporarily use that site-default family with `font-weight: 400`, `font-style: normal` and normal font variants. Source font size, line-height, letter spacing, original DOM nodes and element dimensions are not replaced by a cloned text layer.
@@ -110,7 +110,7 @@ Secondary dust, satellite dots, orbit particles, ambient motes, trailing particl
 
 This is deliberately an editor-like sequence, not a permanent conversion of the website's typography to Arial. The dedicated fixture deliberately uses Arial on `body` and Trebuchet MS on the configured content root. It verifies that typing and the pre-commit selections use Trebuchet MS, then the original Georgia, bold 700 and italic styles return to their respective source owners.
 
-## Safari / WebKit text compatibility (v6.0.13)
+## Safari / WebKit text compatibility (v6.0.14)
 
 Some WebKit versions expose `CSS.highlights` but fail to paint particular ranges in nested inline, flex and anonymous text-box structures. The source text is intentionally masked during construction, so a missing highlight can look like missing text. v6.0.9+ routes WebKit rendering engines through `webkit-dom-glyph-fallback`: each revealed grapheme is represented by a temporary `aria-hidden` span positioned from the original DOM `Range` geometry. The span uses the configured content-root font, source font size and baseline; it follows the same character/typo/caret timeline. It is not a cloned page or copied text tree, and is removed when the original text owner is restored.
 
@@ -220,13 +220,30 @@ CSS Custom Highlight is used by Blink/Gecko for native text Range reveal. WebKit
 
 ## Release lineage and deployment status
 
-The v5.9.0–v5.9.1 entries are an archived exploratory branch. The v5.8.8–v5.8.9 records describe the selected v5.8 maintenance path. v6.0.0 introduced source-DOM-native rendering; v6.0.1–v6.0.3 hardened text style, caret/selection geometry and the render loop; v6.0.4 composes reveal masks with authored clipping and uses viewport-edge scales for alignment; v6.0.5 adds a canvas-only master-to-target copy gesture for repeated sibling frames while revealing the original target DOM in place. v6.0.6 adds the site-default typing and native authored-format selection pass. v6.0.7 removes resolved geometry from DOM-native content signatures, so font-induced grid reflow is remeasured without replaying completed source tasks. v6.0.8 resolves the default typeface from the configured content root (including a ShadowRoot host) and exposes/verifies the complete hyperlink editor action through the committed `link-attached` stage. v6.0.9 bypasses WebKit Custom Highlight painting for typing and uses source-Range-anchored glyph spans. v6.0.10 adds the missing WebKit selection rectangles beneath those glyphs and verifies that selected format runs visibly paint before authored font/bold/italic commit. v6.0.13 removes secondary dust, satellites, trails and diffuse glow sprites; adds exact offscreen task suspension/resumption; and projects the WebKit glyph layer through one compositor wrapper transform during ordinary document scrolling. Progress and text frontier freeze while hidden, the existing WebKit glyph node is retained, and work resumes at the saved position without restarting.
+The v5.9.0–v5.9.1 entries are an archived exploratory branch. The v5.8.8–v5.8.9 records describe the selected v5.8 maintenance path. v6.0.0 introduced source-DOM-native rendering; v6.0.1–v6.0.3 hardened text style, caret/selection geometry and the render loop; v6.0.4 composes reveal masks with authored clipping and uses viewport-edge scales for alignment; v6.0.5 adds a canvas-only master-to-target copy gesture for repeated sibling frames while revealing the original target DOM in place. v6.0.6 adds the site-default typing and native authored-format selection pass. v6.0.7 removes resolved geometry from DOM-native content signatures, so font-induced grid reflow is remeasured without replaying completed source tasks. v6.0.8 resolves the default typeface from the configured content root (including a ShadowRoot host) and exposes/verifies the complete hyperlink editor action through the committed `link-attached` stage. v6.0.9 bypasses WebKit Custom Highlight painting for typing and uses source-Range-anchored glyph spans. v6.0.10 adds the missing WebKit selection rectangles beneath those glyphs and verifies that selected format runs visibly paint before authored font/bold/italic commit. v6.0.14 removes secondary dust, satellites, trails and diffuse glow sprites; adds exact offscreen task suspension/resumption; and projects the WebKit glyph layer through one compositor wrapper transform during ordinary document scrolling. v6.0.15 fixes source-text masking on the WebKit glyph path, paints line-merged selection rectangles beneath the glyphs, normalizes engine-authored typography signatures to prevent false task resets, and commits custom-font shaping only after the existing glyph is refitted to its source Range. Progress and text frontier freeze while hidden, the existing WebKit glyph node is retained, and work resumes at the saved position without restarting.
 
-This package was built locally from the v6 working source and the supplied `swarm-site-main(1).zip` reference. The current GitHub `draft` branch could not be fetched or edited in this session; this package has **not** been committed or deployed to GitHub Pages. Compare with the live branch before merging.
+This v6.0.15 package was built locally from the v6 working source and the supplied `swarm-site-main(1).zip` reference. The current GitHub `draft` branch could not be fetched or edited in this session; this package has **not** been committed or deployed to GitHub Pages. Compare with the live branch before merging.
 
 
-## Mid-task continuation and simplified agent appearance (v6.0.13)
+## Mid-task continuation and simplified agent appearance (v6.0.14)
 
 An offscreen task is a suspended state, not a restart. The regression now deliberately waits until a text or frame task is at or above 47% progress before scrolling away. It records the exact normalized task progress, visible grapheme count, typing/caret frontiers and renderer identity; verifies that all values remain frozen offscreen; then verifies that the same task resumes from the saved checkpoint and advances beyond it. WebKit must return the same glyph DOM object at the same source-anchored position (maximum measured drift 1.5 px); Blink/Gecko retain their native source Range/highlight frontier and source caret.
 
 Agent rendering is simplified to crisp point cores. Diffuse radial glow sprites and their canvas cache have been removed, as have secondary dust, satellites, ambient motes, detached sparks, trails and inter-particle links. Compact tool reticles remain only while the agent is measuring, aligning, selecting or copying. `metrics.dustParticleCount`, `ambientMoteCount` and `metrics.diffuseGlowCount` are zero.
+
+
+## v6.0.14 font-shape and WebKit glyph fitting
+
+- Font readiness is resolved through `FontFaceSet.check()` plus matching loaded `FontFace` objects. Platform/system families are accepted when the browser confirms them ready, instead of waiting forever for a registered face that does not exist.
+- Glyph text is written before any width measurement; typo/backspace replacement remeasures the same glyph node before the next paint.
+- Font-family, weight, style, variation, ligature, numeric, optical-sizing and font-size-adjust properties are applied as one style transaction. The same glyph node is measured in the committed face and fitted to its source Range anchor before it is revealed again.
+- A font commit does not create an additional glyph or crossfade a fallback glyph over the custom glyph.
+
+
+## v6.0.15 WebKit source mask, selection and font commit
+
+- The source-text visibility stylesheet is installed for both renderer paths. The WebKit glyph fallback no longer leaves the original live text visible underneath its overlay; original text is transparent only while a measured glyph fallback is mounted and is restored at the single source-DOM handoff.
+- WebKit format selection is represented by merged per-line rectangles derived from original Range anchors. The selection layer shares the glyph wrapper's scroll projection and is painted below the glyphs, avoiding per-character highlight gaps and selection drift.
+- Engine-authored typography changes are normalized out of task identity signatures, including equivalent CSSOM unit representations. This prevents scroll-band discovery from mistaking the engine's own source mask/font transaction for an author DOM change and resetting a partially typed task.
+- Custom font commit waits for FontFaceSet readiness, applies the complete OpenType descriptor, writes current glyph content before measuring, refits the existing glyph node to the source Range width/baseline, and reveals the updated shape without a clone or crossfade.
+- The dedicated WebKit-UA regression verifies the hidden source owner, visible glyph overlay, merged selection, font commit, exact source anchor, and one-time source-DOM handoff. Native Safari still requires confirmation on a real Safari/WebKit runtime.

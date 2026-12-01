@@ -1,5 +1,5 @@
 /*
- * EVERISTENOIR — DOM-native in-place swarm builder (v6.0.13)
+ * EVERISTENOIR — DOM-native in-place swarm builder (v6.0.15)
  *
  * Original implementation based on public descriptions and observed behavior
  * of self-building-page projects. No source code, cursor artwork, or assets are
@@ -43,7 +43,7 @@
     showAgentLabels: false,
     showTaskLabels: false,
     continuousIdle: true,
-    version: '6.0.13',
+    version: '6.0.15',
     // Follow the configured website content root's computed face unless explicitly overridden.
     typingFontFamily: 'site-default',
     typingSpeed: 2.5,
@@ -56,7 +56,7 @@
     buildViewportMargin: 0.035
   }, window.EveristeNoirSwarmConfig || {});
 
-  // v6.0.13 is intentionally DOM-native: never paint a second copy of page content.
+  // v6.0.15 is intentionally DOM-native: never paint a second copy of page content.
   const SOURCE_DOM_MODE = true;
   const SOURCE_TEXT_HIGHLIGHT_SUPPORTED = typeof window.Highlight === 'function'
     && !!window.CSS?.highlights && typeof window.CSS.highlights.set === 'function';
@@ -228,14 +228,21 @@
     set('font-family', family);
     set('font-weight', weight);
     set('font-style', fontStyle);
+    set('font-size-adjust', formatted ? (style.fontSizeAdjust || 'none') : 'none');
     set('font-variant', formatted ? (style.fontVariant || 'normal') : 'normal');
     set('font-variant-caps', formatted ? (style.fontVariantCaps || 'normal') : 'normal');
+    set('font-variant-ligatures', formatted ? (style.fontVariantLigatures || 'normal') : 'none');
+    set('font-variant-numeric', formatted ? (style.fontVariantNumeric || 'normal') : 'normal');
     set('font-stretch', formatted ? (style.fontStretch || 'normal') : 'normal');
     set('font-kerning', formatted ? (style.fontKerning || 'auto') : 'auto');
     set('font-optical-sizing', formatted ? (style.fontOpticalSizing || 'auto') : 'auto');
     set('font-variation-settings', formatted ? (style.fontVariationSettings || 'normal') : 'normal');
     set('font-feature-settings', formatted ? (style.fontFeatureSettings || 'normal') : 'normal');
     set('font-synthesis', formatted ? (style.fontSynthesis || 'weight style small-caps') : 'none');
+    set('letter-spacing', formatted ? (style.letterSpacing ?? '0px') : '0px');
+    set('word-spacing', formatted ? (style.wordSpacing ?? '0px') : '0px');
+    set('text-transform', formatted ? (style.textTransform || 'none') : 'none');
+    set('text-rendering', formatted ? (style.textRendering || 'auto') : 'auto');
     record.typographyMode = formatted ? 'formatted' : 'typing';
     return true;
   }
@@ -277,6 +284,7 @@
     const originalStyle = {
       family: computed.family || computed.fontFamily || liveComputed.fontFamily,
       fontSize: computed.fontSize || liveComputed.fontSize,
+      fontSizeAdjust: computed.fontSizeAdjust || liveComputed.fontSizeAdjust || 'none',
       weight: computed.weight || computed.fontWeight || liveComputed.fontWeight,
       fontStyle: computed.fontStyle || liveComputed.fontStyle,
       color,
@@ -545,6 +553,12 @@
 
   function applySourceTextMask(task) {
     if (!SOURCE_DOM_MODE || task?.kind !== 'text' || !task.parts?.length) return false;
+    // The source text mask is required for both render paths. WebKit does not
+    // use CSS Custom Highlights for typing, but its real source text must still
+    // stay transparent while the measured DOM glyph overlay is active. Without
+    // this shared mask the two renderers overlap and look like clipped/doubled
+    // strokes during font changes and selection.
+    ensureLayerVisibilityStyle();
     if (USE_SOURCE_RANGE_TYPING && !ensureSourceTypingHighlight()) return false;
     if (task.sourceTextOwners?.length) return true;
     const ownerStyles = new Map();
@@ -1066,9 +1080,17 @@
     typingCss = document.createElement('style');
     typingCss.textContent = `
       /* WebKit-only source-anchored glyph fallback; never a cloned page tree. */
+      .noir-typing-selection-layer { position:absolute !important; inset:0 !important;
+        overflow:visible !important; pointer-events:none !important; z-index:1 !important; }
+      .noir-typing-selection-rect { position:absolute !important; display:block !important;
+        box-sizing:border-box !important; margin:0 !important; padding:0 !important;
+        border:0 !important; border-radius:2px !important; pointer-events:none !important;
+        background:rgba(91,132,170,.82) !important; }
       .noir-typing-glyph { position:absolute !important; display:inline-block !important;
         box-sizing:content-box !important; margin:0 !important; padding:0 !important;
-        border:0 !important; background:transparent !important; pointer-events:none !important; }
+        border:0 !important; background-color:transparent !important; background-clip:padding-box;
+        overflow:visible !important; clip-path:none !important; contain:none !important;
+        pointer-events:none !important; z-index:2 !important; -webkit-font-smoothing:antialiased; }
       /* The insertion caret is shared by source-range and glyph fallback paths. */
       .noir-typing-caret { display:block !important; box-sizing:content-box !important;
         width:0 !important; min-width:0 !important; max-width:0 !important;
@@ -1111,11 +1133,17 @@
   function canvasFontMetrics(text, fontPx, style = {}, familyOverride = '') {
     const size = Math.max(.1, Number(fontPx) || 16);
     const family = familyOverride || style.family || 'Arial, sans-serif';
-    const weight = familyOverride ? '400' : (style.weight || '400');
-    const fontStyle = familyOverride ? 'normal' : (style.fontStyle || 'normal');
+    const weight = style.weight || '400';
+    const fontStyle = style.fontStyle || 'normal';
     try {
       ctx.save();
       ctx.font = `${fontStyle} ${weight} ${size}px ${family}`;
+      if ('fontKerning' in ctx) ctx.fontKerning = style.fontKerning || 'auto';
+      if ('letterSpacing' in ctx) ctx.letterSpacing = `${Number(style.letterSpacing) || 0}px`;
+      if ('wordSpacing' in ctx) ctx.wordSpacing = `${Number(style.wordSpacing) || 0}px`;
+      if ('fontStretch' in ctx && style.fontStretch) ctx.fontStretch = canvasStretchValue(style.fontStretch);
+      if ('fontVariantCaps' in ctx) ctx.fontVariantCaps = style.fontVariantCaps || 'normal';
+      if ('textRendering' in ctx && style.textRendering) ctx.textRendering = style.textRendering;
       const metrics = ctx.measureText(text || 'Mg');
       ctx.restore();
       return {
@@ -1139,9 +1167,9 @@
     return (anchor?.y || 0) + leading + metrics.ascent;
   }
 
-  function inputBaselineOffset(fontPx) {
+  function inputBaselineOffset(fontPx, style = {}, familyOverride = '') {
     const size = Math.max(.1, Number(fontPx) || 16);
-    const metrics = canvasFontMetrics('Mg', size, {}, SITE_DEFAULT_FONT_FAMILY);
+    const metrics = canvasFontMetrics('Mg', size, style, familyOverride || style.family || SITE_DEFAULT_FONT_FAMILY);
     return (size - (metrics.ascent + metrics.descent)) * .5 + metrics.ascent;
   }
 
@@ -1149,20 +1177,47 @@
     if (!task || !mirror || !entry?.el?.isConnected) return;
     const anchor = sourceAnchorRect(task, mirror, entry.index);
     if (!anchor) return;
-    // The first visible glyph uses the source computed font size. There is no
-    // miniature typing phase and no post-typing zoom animation.
-    const fontPx = Math.max(.1, Number(entry.fontSize) || 16);
-    const baseline = sourceBaselineY(task.parts[entry.index], anchor);
-    const top = baseline - inputBaselineOffset(fontPx);
+    const part = task.parts[entry.index];
+    const node = entry.el;
+    const fontPx = Math.max(.1, Number(entry.fontSize) || Number(part?.style?.fontSize) || 16);
+    const renderStyle = entry.renderStyle || {
+      family: SITE_DEFAULT_FONT_FAMILY, weight: '400', fontStyle: 'normal',
+      fontKerning: 'auto', letterSpacing: 0, wordSpacing: 0
+    };
+    // Re-measure with the actual browser font after every face/weight/style
+    // change. The old fallback-face scale was retained after font commit, which
+    // made some glyphs look cut and then acquire extra strokes once WebKit/font
+    // fallback settled. No transition is used: one measured geometry commit.
+    node.style.transform = 'none';
+    const naturalWidth = Math.max(0, node.getBoundingClientRect().width || 0);
+    const fallbackWidth = measureSourceGlyphAdvance(part, renderStyle);
+    const measuredWidth = naturalWidth > .05 ? naturalWidth : fallbackWidth;
+    const scaleX = anchor.w > .05 && measuredWidth > .05
+      ? clamp(anchor.w / measuredWidth, .05, 20) : 1;
+    const baseline = sourceBaselineY(part, anchor);
+    const top = baseline - inputBaselineOffset(fontPx, renderStyle, renderStyle.family);
     entry.baselineY = baseline;
     entry.currentFontPx = fontPx;
-    entry.el.style.left = `${anchor.x}px`;
-    entry.el.style.top = `${top}px`;
-    entry.el.style.fontSize = `${fontPx}px`;
-    entry.el.style.lineHeight = `${fontPx}px`;
-    entry.el.style.height = `${fontPx}px`;
-    mirror.baselineErrorPx = Math.max(mirror.baselineErrorPx || 0,
-      Math.abs((top + inputBaselineOffset(fontPx)) - baseline));
+    entry.fitX = scaleX;
+    entry.naturalWidth = measuredWidth;
+    node.style.left = `${anchor.x}px`;
+    node.style.top = `${top}px`;
+    node.style.fontSize = `${fontPx}px`;
+    node.style.lineHeight = `${fontPx}px`;
+    node.style.height = `${fontPx}px`;
+    node.style.transformOrigin = 'left center';
+    node.style.transform = `scaleX(${scaleX})`;
+    node.dataset.noirAnchorWidth = String(anchor.w);
+    node.dataset.noirNaturalWidth = String(measuredWidth);
+    node.dataset.noirFitScale = String(scaleX);
+    node.dataset.noirFitFamily = String(renderStyle.family || SITE_DEFAULT_FONT_FAMILY);
+    const finalWidth = node.getBoundingClientRect().width;
+    entry.fitErrorPx = Math.abs(finalWidth - anchor.w);
+    mirror.anchorErrorPx = Math.max(mirror.anchorErrorPx || 0,
+      Math.abs(node.getBoundingClientRect().left - anchor.x));
+    mirror.maxGlyphFitErrorPx = Math.max(mirror.maxGlyphFitErrorPx || 0, entry.fitErrorPx || 0);
+    mirror.geometryRefitCount = (mirror.geometryRefitCount || 0) + 1;
+    entry.needsGeometryFit = false;
   }
 
   function countSourceTextLines(anchorRects, fontSize = 16) {
@@ -1209,56 +1264,126 @@
     return raw;
   }
 
-  function measureSourceGlyphAdvance(part) {
+  function measureSourceGlyphAdvance(part, styleOverride = null) {
+    const style = styleOverride || part?.style || {};
     const size = Math.max(.1, Number(part?.style?.fontSize) || 16);
     const text = sourceGlyphText(part);
     if (!text || /^\s+$/u.test(text)) return 0;
-    return Math.max(.1, canvasFontMetrics(text, size, {}, SITE_DEFAULT_FONT_FAMILY).width);
+    const family = style.family || style.fontFamily || SITE_DEFAULT_FONT_FAMILY;
+    const cacheKey = [family, style.weight || '400', style.fontStyle || 'normal', size,
+      style.fontStretch || 'normal', style.fontKerning || 'auto', style.letterSpacing || 0,
+      style.wordSpacing || 0, style.fontVariant || 'normal', style.fontVariantCaps || 'normal', text].join('|');
+    const cached = glyphMetricCache.get(cacheKey);
+    if (cached != null) return cached;
+    const width = canvasFontMetrics(text, size, { ...style, family }).width;
+    const safe = Math.max(.1, width || 0);
+    if (glyphMetricCache.size > 6000) glyphMetricCache.clear();
+    glyphMetricCache.set(cacheKey, safe);
+    return safe;
+  }
+
+  function typingGlyphStyleForPart(task, index) {
+    const part = task.parts[index];
+    const authored = part?.style || {};
+    const run = formatRunForPart(task, index);
+    const formatted = !!run?.applied;
+    const requestedFamily = authored.family || authored.fontFamily || SITE_DEFAULT_FONT_FAMILY;
+    const familyNeedsLoad = normalizeFontFamily(requestedFamily) !== normalizeFontFamily(SITE_DEFAULT_FONT_FAMILY);
+    // A late webfont must never replace a visible fallback mid-glyph. Hold the
+    // site-default face until the coordinated FontFaceSet transaction confirms
+    // the authored face; then refit the same glyph node in place.
+    const family = formatted && (!familyNeedsLoad || task.fontReady)
+      ? requestedFamily : SITE_DEFAULT_FONT_FAMILY;
+    const colorReview = reviewForPart(task, index);
+    const color = formatted
+      ? (textPartRenderColor(task, index) || authored.color || BUILD_TEXT_COLOR)
+      : (textPartRenderColor(task, index) || BUILD_TEXT_COLOR);
+    const formatSelected = !!(run?.selected && !run?.applied);
+    const colorSelected = !!(colorReview?.active && colorReview.stage === 'selecting-text');
+    return {
+      family,
+      weight: formatted ? (authored.weight || '400') : '400',
+      fontStyle: formatted ? (authored.fontStyle || 'normal') : 'normal',
+      fontVariant: formatted ? (authored.fontVariant || 'normal') : 'normal',
+      fontVariantCaps: formatted ? (authored.fontVariantCaps || 'normal') : 'normal',
+      fontVariantLigatures: formatted ? (authored.fontVariantLigatures || 'normal') : 'none',
+      fontVariantNumeric: formatted ? (authored.fontVariantNumeric || 'normal') : 'normal',
+      fontStretch: formatted ? (authored.fontStretch || 'normal') : 'normal',
+      fontKerning: formatted ? (authored.fontKerning || 'auto') : 'auto',
+      fontOpticalSizing: formatted ? (authored.fontOpticalSizing || 'auto') : 'auto',
+      fontVariationSettings: formatted ? (authored.fontVariationSettings || 'normal') : 'normal',
+      fontFeatureSettings: formatted ? (authored.fontFeatureSettings || 'normal') : 'normal',
+      fontSynthesis: formatted ? (authored.fontSynthesis || 'weight style small-caps') : 'none',
+      fontSizeAdjust: formatted ? (authored.fontSizeAdjust || 'none') : 'none',
+      fontSize: Number(authored.fontSize) || 16,
+      color,
+      textDecoration: formatted ? (authored.textDecoration || 'none') : 'none',
+      textShadow: formatted ? (authored.textShadow || 'none') : 'none',
+      letterSpacing: formatted ? (authored.letterSpacing ?? 0) : 0,
+      wordSpacing: formatted ? (authored.wordSpacing ?? 0) : 0,
+      textRendering: formatted ? (authored.textRendering || 'auto') : 'auto',
+      textTransform: authored.textTransform || 'none',
+      direction: authored.direction || 'ltr',
+      writingMode: authored.writingMode || 'horizontal-tb',
+      textOrientation: authored.textOrientation || 'mixed',
+      unicodeBidi: authored.unicodeBidi || 'normal',
+      selectionColor: colorSelected ? 'rgba(70, 112, 151, .58)'
+        : formatSelected ? 'rgba(82, 128, 170, .74)' : 'transparent',
+      selectionActive: colorSelected || formatSelected,
+      formatted,
+      formatRun: run || null
+    };
   }
 
   function applyTypingGlyphStyle(task, index, node, entry) {
-    if (!task || !node || !entry) return;
-    const part = task.parts[index];
-    const authored = part?.style || {};
-    const formatRun = formatRunForPart(task, index);
-    const formatted = !!formatRun?.applied;
-    // The neutral typing phase is always the content root's default face,
-    // white, regular and upright. Authored styling is restored only after the
-    // matching format-run selection has committed.
-    const style = formatted ? authored : {};
-    const family = formatted
-      ? (style.family || style.fontFamily || SITE_DEFAULT_FONT_FAMILY)
-      : SITE_DEFAULT_FONT_FAMILY;
-    const weight = formatted ? (style.weight || style.fontWeight || '400') : '400';
-    const fontStyle = formatted ? (style.fontStyle || 'normal') : 'normal';
-    const color = formatted ? (textPartRenderColor(task, index) || style.color || BUILD_TEXT_COLOR)
-      : (textPartRenderColor(task, index) || BUILD_TEXT_COLOR);
-    const textDecoration = formatted ? (style.textDecoration || 'none') : 'none';
-    const textShadow = formatted ? (style.textShadow || 'none') : 'none';
-    const letterSpacing = formatted ? (style.letterSpacing || '0px') : '0px';
-    const wordSpacing = formatted ? (style.wordSpacing || '0px') : '0px';
-    const fontVariant = formatted ? (style.fontVariant || 'normal') : 'normal';
-    const fontKerning = formatted ? (style.fontKerning || 'auto') : 'auto';
-    const fontSynthesis = formatted ? (style.fontSynthesis || 'weight style small-caps') : 'none';
-    const styleKey = [family, weight, fontStyle, color, textDecoration, textShadow,
-      letterSpacing, wordSpacing, fontVariant, fontKerning, fontSynthesis].join('|');
-    if (entry.styleKey === styleKey) return;
+    if (!task || !node || !entry) return false;
+    const style = typingGlyphStyleForPart(task, index);
+    const styleKey = [style.family, style.weight, style.fontStyle, style.color,
+      style.textDecoration, style.textShadow, style.letterSpacing, style.wordSpacing,
+      style.fontVariant, style.fontVariantCaps, style.fontVariantLigatures,
+      style.fontVariantNumeric, style.fontStretch, style.fontKerning,
+      style.fontOpticalSizing, style.fontVariationSettings, style.fontFeatureSettings,
+      style.fontSynthesis, style.fontSizeAdjust, style.textRendering, style.textTransform,
+      style.direction, style.writingMode, style.textOrientation, style.unicodeBidi,
+      style.selectionColor].join('|');
+    if (entry.styleKey === styleKey) return false;
     Object.assign(node.style, {
-      color,
-      webkitTextFillColor: color,
-      fontFamily: family,
-      fontWeight: weight,
-      fontStyle,
-      fontVariant,
-      fontKerning,
-      letterSpacing,
-      wordSpacing,
-      textDecoration,
-      textDecorationColor: color,
-      textShadow,
-      fontSynthesis
+      color: style.color,
+      webkitTextFillColor: style.color,
+      fontFamily: style.family,
+      fontWeight: style.weight,
+      fontStyle: style.fontStyle,
+      fontVariant: style.fontVariant,
+      fontVariantCaps: style.fontVariantCaps,
+      fontVariantLigatures: style.fontVariantLigatures,
+      fontVariantNumeric: style.fontVariantNumeric,
+      fontStretch: style.fontStretch,
+      fontKerning: style.fontKerning,
+      fontOpticalSizing: style.fontOpticalSizing,
+      fontVariationSettings: style.fontVariationSettings,
+      fontFeatureSettings: style.fontFeatureSettings,
+      fontSynthesis: style.fontSynthesis,
+      fontSizeAdjust: style.fontSizeAdjust,
+      letterSpacing: `${Number(style.letterSpacing) || 0}px`,
+      wordSpacing: `${Number(style.wordSpacing) || 0}px`,
+      textDecoration: style.textDecoration,
+      textDecorationColor: style.color,
+      textShadow: style.textShadow,
+      textRendering: style.textRendering,
+      textTransform: 'none',
+      direction: style.direction,
+      writingMode: style.writingMode,
+      textOrientation: style.textOrientation,
+      unicodeBidi: style.unicodeBidi,
+      backgroundColor: USE_WEBKIT_GLYPH_FALLBACK ? 'transparent' : style.selectionColor,
+      borderRadius: '0px',
+      backgroundClip: 'padding-box'
     });
     entry.styleKey = styleKey;
+    entry.renderStyle = style;
+    entry.needsGeometryFit = true;
+    entry.styleTransitionCount = (entry.styleTransitionCount || 0) + 1;
+    return true;
   }
 
   function createTypingGlyph(task, mirror, index, text = null) {
@@ -1266,15 +1391,15 @@
     const anchor = sourceAnchorRect(task, mirror, index);
     if (!part || !anchor) return null;
     let node = mirror.glyphNodes[index];
+    const requestedText = text == null ? sourceGlyphText(part) : String(text);
     if (!node) {
       node = document.createElement('span');
       node.className = 'noir-typing-glyph';
       node.setAttribute('aria-hidden', 'true');
       node.dataset.noirSourceIndex = String(index);
       const fontSize = Math.max(.1, Number(part.style?.fontSize) || 16);
-      const advance = measureSourceGlyphAdvance(part);
-      const fitX = anchor.w > .1 && advance > .1 ? clamp(anchor.w / advance, .35, 3) : 1;
-      const entry = { el: node, fontSize, index, fitX, baselineY: 0, currentFontPx: fontSize };
+      const entry = { el: node, fontSize, index, fitX: 1, baselineY: 0, currentFontPx: fontSize,
+        renderStyle: null, styleKey: '', needsGeometryFit: true, fitErrorPx: 0, measuredText: requestedText };
       Object.assign(node.style, {
         position: 'absolute', display: 'inline-block', boxSizing: 'content-box',
         left: `${anchor.x}px`, top: `${anchor.y}px`,
@@ -1286,12 +1411,14 @@
         textDecoration: 'none', textShadow: 'none',
         letterSpacing: '0px', wordSpacing: '0px',
         whiteSpace: 'pre', textTransform: 'none', visibility: 'visible',
-        pointerEvents: 'none', transform: `scaleX(${fitX})`, transformOrigin: 'left center'
+        pointerEvents: 'none', zIndex: '2', overflow: 'visible', transform: 'none', transformOrigin: 'left center'
       });
       node.dataset.sourceFontSize = String(fontSize);
       node.dataset.fontSizeLocked = 'true';
       node.dataset.sourceHeading = String(task.visual?.heading === true);
-      node.textContent = text == null ? sourceGlyphText(part) : String(text);
+      // Set text before style and geometry measurement. WebKit can otherwise
+      // measure an empty inline-block, then reveal a wider glyph after commit.
+      node.textContent = requestedText;
       applyTypingGlyphStyle(task, index, node, entry);
       mirror.wrapper.append(node);
       mirror.glyphNodes[index] = node;
@@ -1304,17 +1431,20 @@
         renderedFontPx,
         sourceIndex: index
       });
-      const actualBox = node.getBoundingClientRect();
-      mirror.anchorErrorPx = Math.max(mirror.anchorErrorPx || 0,
-        Math.abs(actualBox.left - anchor.x));
     } else {
       const entry = mirror.glyphEntryByIndex.get(index);
       if (entry) {
-        positionTypingGlyph(task, mirror, entry);
-        applyTypingGlyphStyle(task, index, node, entry);
+        if (node.textContent !== requestedText) {
+          node.textContent = requestedText;
+          entry.measuredText = requestedText;
+          entry.needsGeometryFit = true;
+        }
+        const changed = applyTypingGlyphStyle(task, index, node, entry);
+        if (changed || entry.needsGeometryFit) positionTypingGlyph(task, mirror, entry);
+      } else {
+        node.textContent = requestedText;
       }
     }
-    node.textContent = text == null ? sourceGlyphText(part) : String(text);
     return node;
   }
 
@@ -1366,12 +1496,18 @@
 
     const wrapper = document.createElement('div');
     wrapper.className = 'noir-typing-wrap';
+    wrapper.dataset.noirTaskId = String(task.id || '');
+    wrapper.dataset.noirSourceElementId = String(task.el?.id || '');
     wrapper.setAttribute('aria-hidden', 'true');
     Object.assign(wrapper.style, {
       position: 'absolute', left: '0', top: '0', width: '100%', height: '100%',
       transform: 'translate3d(0px, 0px, 0px)', transformOrigin: '0 0'
     });
     wrapper.style.setProperty('--noir-typing-font', SITE_DEFAULT_FONT_FAMILY);
+    const selectionLayer = document.createElement('div');
+    selectionLayer.className = 'noir-typing-selection-layer';
+    selectionLayer.setAttribute('aria-hidden', 'true');
+    wrapper.append(selectionLayer);
     const maxFont = Math.max(8, ...task.parts.map((part) => Number(part.style?.fontSize) || 16));
     const hierarchy = task.visual?.headingConfidence != null
       ? { confidence: task.visual.headingConfidence, isHeading: !!task.visual.heading, signals: task.visual.headingSignals || [] }
@@ -1386,7 +1522,8 @@
     task.typingUsedInlineDOM = true;
     task.typingFontAudit = new Map();
     task.typingMirror = {
-      wrapper, clone: null, map: new Map(), cloneNodes: [], partsByNode: new Map(), linkPairs: [],
+      wrapper, selectionLayer, selectionRectNodes: [], selectionRectSignature: '',
+      clone: null, map: new Map(), cloneNodes: [], partsByNode: new Map(), linkPairs: [],
       caret: null, glyphNodes: new Array(task.parts.length).fill(null), glyphEntries: [], glyphEntryByIndex: new Map(),
       anchorRects, sourceAnchored: true, sourceLayoutCapturedAt: now(),
       baseScrollX: scrollX, baseScrollY: scrollY,
@@ -1413,7 +1550,7 @@
       lastInputToken: -1, lastInputAt: now(), lastPositionAt: 0, lastScrollX: NaN, lastScrollY: NaN, lastStateKey: '',
       caretState: 'typing', ended: false,
       plainText: task.parts.map((part) => part.text).join(''),
-      anchorErrorPx: 0, baselineErrorPx: 0
+      anchorErrorPx: 0, baselineErrorPx: 0, maxGlyphFitErrorPx: 0, geometryRefitCount: 0
     };
     return task.typingMirror;
   }
@@ -1506,7 +1643,9 @@
     for (let index = 0; index < visibleCount; index++) {
       const node = mirror.glyphNodes[index];
       const entry = mirror.glyphEntryByIndex.get(index);
-      if (node && entry) applyTypingGlyphStyle(task, index, node, entry);
+      if (node && entry && applyTypingGlyphStyle(task, index, node, entry)) {
+        positionTypingGlyph(task, mirror, entry);
+      }
     }
 
     // Keep all already-created glyphs pinned to the source scan coordinates.
@@ -1570,6 +1709,8 @@
       sourceLayoutCaptured: !!mirror.sourceAnchored,
       sourceAnchorCount: mirror.fontFit?.anchoredGlyphCount || 0,
       anchorErrorPx: Number((mirror.anchorErrorPx || 0).toFixed(3)),
+      maxGlyphFitErrorPx: Number((mirror.maxGlyphFitErrorPx || 0).toFixed(3)),
+      geometryRefitCount: mirror.geometryRefitCount || 0,
       fontSizeLocked: !!mirror.fontFit?.fontSizeLocked,
       fontSizeMode: mirror.fontFit?.fontSizeMode || null,
       firstGlyphFontPx: mirror.glyphEntries?.[0]?.currentFontPx || null,
@@ -1819,6 +1960,7 @@
     const fontSize = parseFloat(read('fontSize', 'fontSize', '16px')) || 16;
     return {
       family, fallback: 'Arial, sans-serif', fontSize,
+      fontSizeAdjust: read('fontSizeAdjust', 'fontSizeAdjust', 'none'),
       weight: read('weight', 'fontWeight', '400'),
       fontStyle: read('fontStyle', 'fontStyle', 'normal'),
       color: textColorOriginals.get(parent) || read('color', 'color', palette.ink),
@@ -2167,6 +2309,19 @@
   function taskSignature(el, kind) {
     if (kind === 'text') {
       const s = el.textContent || '';
+      // Computed CSSOM dimensions are strings ("64px", "-2.24px"), while
+      // textStyle()/sourceTextOwnerRecords keep the same values as numbers
+      // (64, -2.24). Canonicalize both representations before comparing a
+      // task signature; otherwise the engine's own first typing mask causes
+      // a false content mutation, destroys the glyph mirror and restarts text.
+      const canonicalPx = (value) => {
+        const raw = String(value ?? '').trim();
+        if (!raw || raw.toLowerCase() === 'normal') return raw.toLowerCase();
+        const number = Number.parseFloat(raw);
+        return Number.isFinite(number) ? `${Number(number.toFixed(3))}px` : raw;
+      };
+      const canonicalStyleValue = (key, value) =>
+        ['fontSize','letterSpacing','wordSpacing'].includes(key) ? canonicalPx(value) : String(value ?? '');
       const st = textStyle(el);
       // Inspect only text-bearing nodes, not every descendant element. This is
       // bounded so a single rich-text block cannot monopolise a refresh pass.
@@ -2181,9 +2336,10 @@
         const c = getComputedStyle(parent);
         const authored = sourceTextOwnerRecords.get(parent)?.originalStyle || null;
         const value = (key, cssKey) => authored?.[key] ?? c[cssKey];
-        inlineStyles.push(`${value('family','fontFamily')}/${value('fontSize','fontSize')}/${value('weight','fontWeight')}/${textColorOriginals.get(parent) || authored?.color || c.color}/${value('fontStyle','fontStyle')}/${value('fontStretch','fontStretch')}/${value('fontKerning','fontKerning')}/${value('letterSpacing','letterSpacing')}/${value('wordSpacing','wordSpacing')}/${value('fontVariant','fontVariant')}/${value('fontVariantCaps','fontVariantCaps')}/${value('fontVariantLigatures','fontVariantLigatures')}/${value('fontVariantNumeric','fontVariantNumeric')}/${value('direction','direction')}/${value('writingMode','writingMode')}/${value('textOrientation','textOrientation')}/${value('textDecoration','textDecorationLine')}/${value('textTransform','textTransform')}`);
+        const canonical = (key, cssKey) => canonicalStyleValue(key, value(key, cssKey));
+        inlineStyles.push(`${canonical('family','fontFamily')}/${canonical('fontSize','fontSize')}/${canonical('weight','fontWeight')}/${textColorOriginals.get(parent) || authored?.color || c.color}/${canonical('fontStyle','fontStyle')}/${canonical('fontStretch','fontStretch')}/${canonical('fontKerning','fontKerning')}/${canonical('letterSpacing','letterSpacing')}/${canonical('wordSpacing','wordSpacing')}/${canonical('fontVariant','fontVariant')}/${canonical('fontVariantCaps','fontVariantCaps')}/${canonical('fontVariantLigatures','fontVariantLigatures')}/${canonical('fontVariantNumeric','fontVariantNumeric')}/${canonical('direction','direction')}/${canonical('writingMode','writingMode')}/${canonical('textOrientation','textOrientation')}/${canonical('textDecoration','textDecorationLine')}/${canonical('textTransform','textTransform')}`);
       }
-      return `${s}|${st.family}|${st.fontSize}|${st.weight}|${textColorOriginals.get(el) || st.color}|${st.lineHeight}|${st.letterSpacing}|${st.wordSpacing}|${st.textTransform}|${st.fontStyle}|${st.textDecoration}|${st.fontVariant}|${st.fontVariantCaps}|${st.fontVariantLigatures}|${st.fontVariantNumeric}|${st.fontSynthesis}|${st.fontStretch}|${st.fontKerning}|${st.fontOpticalSizing}|${st.fontVariationSettings}|${st.fontFeatureSettings}|${st.direction}|${st.writingMode}|${st.textOrientation}|${st.textAlign}|${st.textIndent}|${st.unicodeBidi}|${inlineStyles.join(';')}|${buildHint(el)}|${el.getAttribute('data-swarm-text') || ''}`;
+      return `${s}|${st.family}|${canonicalPx(st.fontSize)}|${st.weight}|${textColorOriginals.get(el) || st.color}|${st.lineHeight}|${canonicalPx(st.letterSpacing)}|${canonicalPx(st.wordSpacing)}|${st.textTransform}|${st.fontStyle}|${st.textDecoration}|${st.fontVariant}|${st.fontVariantCaps}|${st.fontVariantLigatures}|${st.fontVariantNumeric}|${st.fontSynthesis}|${st.fontStretch}|${st.fontKerning}|${st.fontOpticalSizing}|${st.fontVariationSettings}|${st.fontFeatureSettings}|${st.direction}|${st.writingMode}|${st.textOrientation}|${st.textAlign}|${st.textIndent}|${st.unicodeBidi}|${inlineStyles.join(';')}|${buildHint(el)}|${el.getAttribute('data-swarm-text') || ''}`;
     }
     const cs = getComputedStyle(el);
     const r = el.getBoundingClientRect();
@@ -4675,7 +4831,7 @@
   }
 
   function drawFinishSparks() {
-    // v6.0.13 intentionally has no secondary dust/spark field.
+    // v6.0.15 has no secondary dust/spark field and uses a shared WebKit source-text mask.
   }
 
   function seedAmbientField(t = now()) {
@@ -6049,43 +6205,106 @@
     ctx.restore();
   }
 
+  function updateWebKitGlyphSelection(task, mirror, renderTime = now()) {
+    if (!USE_WEBKIT_GLYPH_FALLBACK || !task || !mirror?.selectionLayer) return 0;
+    const visibleCount = clamp(task.sourceVisibleCount || 0, 0, task.parts?.length || 0);
+    const selections = [];
+    if (task.selectionFlashUntil && renderTime <= task.selectionFlashUntil) {
+      selections.push({ start: 0, end: visibleCount, color: 'rgba(91,132,170,.82)' });
+    }
+    const formatRun = (task.formatRuns || []).find((run) => run.selected && !run.applied);
+    if (formatRun) selections.push({ start: formatRun.startIndex, end: formatRun.endIndex, color: 'rgba(91,132,170,.82)' });
+    const colorReview = task.colorReview;
+    if (colorReview?.active && colorReview.stage === 'selecting-text') {
+      selections.push({ start: colorReview.startIndex, end: colorReview.endIndex, color: 'rgba(70,112,151,.72)' });
+    }
+    const items = [];
+    for (const selection of selections) {
+      const start = clamp(Math.floor(selection.start), 0, visibleCount);
+      const end = clamp(Math.ceil(selection.end), start, visibleCount);
+      for (let index = start; index < end; index++) {
+        const entry = mirror.glyphEntryByIndex.get(index);
+        if (!entry?.el?.isConnected || entry.el.style.visibility === 'hidden') continue;
+        const anchor = sourceAnchorRect(task, mirror, index);
+        if (!anchor || anchor.w <= .05 || anchor.h <= .05) continue;
+        items.push({ index, x: anchor.x, y: anchor.y, w: anchor.w, h: anchor.h, color: selection.color });
+      }
+    }
+    // Convert the source glyph Range boxes into a small number of continuous
+    // line rectangles. Painting one block per character creates seams and
+    // uneven highlight heights in WebKit, especially around ligatures/spaces.
+    items.sort((a, b) => a.y - b.y || a.x - b.x || a.index - b.index);
+    const rows = [];
+    for (const item of items) {
+      const center = item.y + item.h * .5;
+      const tolerance = Math.max(2, item.h * .24);
+      let row = rows.find((candidate) => Math.abs(candidate.center - center) <= Math.max(tolerance, candidate.tolerance));
+      if (!row) {
+        row = { center, tolerance, boxes: [] };
+        rows.push(row);
+      }
+      row.boxes.push(item);
+      row.center = (row.center * (row.boxes.length - 1) + center) / row.boxes.length;
+      row.tolerance = Math.max(row.tolerance, tolerance);
+    }
+    const rects = [];
+    for (const row of rows) {
+      row.boxes.sort((a, b) => a.x - b.x || a.index - b.index);
+      let merged = null;
+      for (const box of row.boxes) {
+        const top = box.y + box.h * .07;
+        const bottom = box.y + box.h * .93;
+        const gap = Math.max(2.5, box.h * .28);
+        if (merged && box.x <= merged.right + gap && box.color === merged.color) {
+          merged.right = Math.max(merged.right, box.x + box.w);
+          merged.top = Math.min(merged.top, top);
+          merged.bottom = Math.max(merged.bottom, bottom);
+        } else {
+          if (merged) rects.push(merged);
+          merged = { left: box.x, right: box.x + box.w, top, bottom, color: box.color };
+        }
+      }
+      if (merged) rects.push(merged);
+    }
+    const signature = rects.map((r) => [r.left,r.top,r.right,r.bottom,r.color].map((v) =>
+      typeof v === 'number' ? v.toFixed(2) : v).join(',')).join('|');
+    if (signature !== mirror.selectionRectSignature) {
+      mirror.selectionRectSignature = signature;
+      for (let i = 0; i < rects.length; i++) {
+        let node = mirror.selectionRectNodes[i];
+        if (!node) {
+          node = document.createElement('span');
+          node.className = 'noir-typing-selection-rect';
+          node.setAttribute('aria-hidden', 'true');
+          mirror.selectionLayer.append(node);
+          mirror.selectionRectNodes[i] = node;
+        }
+        const rect = rects[i];
+        Object.assign(node.style, {
+          left: `${rect.left}px`, top: `${rect.top}px`,
+          width: `${Math.max(0, rect.right - rect.left)}px`,
+          height: `${Math.max(1, rect.bottom - rect.top)}px`,
+          backgroundColor: rect.color, visibility: 'visible'
+        });
+      }
+      for (let i = rects.length; i < mirror.selectionRectNodes.length; i++) {
+        mirror.selectionRectNodes[i].style.visibility = 'hidden';
+      }
+    }
+    task.sourceFormatSelectionPaintCount = rects.length;
+    return rects.length;
+  }
+
   function drawSourceDomTextSelection(task) {
     if (!USE_WEBKIT_GLYPH_FALLBACK || !task || task.kind !== 'text') return 0;
-    const run = (task.formatRuns || []).find((entry) => entry.selected && !entry.applied);
-    const colorReview = task.colorReview?.active && task.colorReview.stage === 'selecting-text'
-      ? task.colorReview : null;
-    const start = run?.startIndex ?? colorReview?.startIndex;
-    const end = run?.endIndex ?? colorReview?.endIndex;
-    if (!Number.isInteger(start) || !Number.isInteger(end) || end <= start) {
-      task.sourceFormatSelectionPaintCount = 0;
-      return 0;
-    }
-
-    // WebKit source text is painted by measured DOM glyph spans above this
-    // canvas. Draw only temporary editor selection chrome underneath those
-    // spans; the canvas never paints the page glyphs themselves.
-    let painted = 0;
-    ctx.save();
-    if (task.clipRect) {
-      const clip = worldToScreen(task.clipRect);
-      ctx.beginPath(); ctx.rect(clip.x, clip.y, clip.w, clip.h); ctx.clip();
-    }
-    ctx.fillStyle = colorReview ? 'rgba(70, 112, 151, .48)' : 'rgba(82, 128, 170, .68)';
-    for (let index = start; index < Math.min(end, task.sourceVisibleCount ?? task.parts.length); index++) {
-      const part = task.parts[index];
-      const rect = part?.rect || part?.fallbackRect;
-      if (!rect || rect.w <= 0 || rect.h <= 0) continue;
-      const screen = worldToScreen(rect);
-      if (screen.w <= 0 || screen.h <= 0 || !inside(screen)) continue;
-      const insetY = Math.min(screen.h * .1, 1.2);
-      ctx.fillRect(screen.x - .25, screen.y + insetY,
-        Math.max(.8, screen.w + .5), Math.max(1, screen.h - insetY * 2));
-      painted++;
-    }
-    ctx.restore();
-    task.sourceFormatSelectionPaintCount = painted;
-    sourceFormatSelectionPaintCount += painted;
-    return painted;
+    const mirror = task.typingMirror;
+    if (!mirror) { task.sourceFormatSelectionPaintCount = 0; return 0; }
+    // Selection is an independent, merged DOM layer under the source-anchored
+    // glyphs. It follows exactly the same wrapper transform, unlike canvas
+    // rectangles which can lag a scroll/compositor frame in Safari.
+    const count = updateWebKitGlyphSelection(task, mirror, now());
+    sourceFormatSelectionPaintCount += count;
+    return count;
   }
 
   function drawSourceDomTaskMark(task) {
@@ -6818,9 +7037,33 @@
     return `${style.fontStyle || 'normal'} ${style.weight || '400'} ${Math.max(10, style.fontSize || 16)}px ${style.family}`;
   }
 
-  function hasLoadedFontFace(family) {
+  function fontFacesForFamily(family) {
     const target = normalizeFontName(family);
-    return [...(document.fonts || [])].some((face) => normalizeFontName(face.family) === target && face.status === 'loaded');
+    return [...(document.fonts || [])].filter((face) => normalizeFontName(face.family) === target);
+  }
+
+  function fontDescriptorIsReady(descriptor, family, sample = 'BESbswy AaBbCc', loadedFaces = null) {
+    if (!document.fonts?.check) return false;
+    let checked = false;
+    try { checked = document.fonts.check(descriptor, sample || 'BESbswy'); } catch (_) { return false; }
+    if (!checked) return false;
+
+    const declaredFaces = fontFacesForFamily(family);
+    // FontFaceSet.check() is the authoritative readiness test for platform
+    // fonts and system families that do not have an explicit @font-face entry.
+    // Requiring a FontFace object for those families incorrectly held the
+    // fallback face forever and caused a late, visibly clipped font swap.
+    if (!declaredFaces.length) return true;
+
+    const returned = Array.isArray(loadedFaces) ? loadedFaces : [];
+    const loadedCandidates = (returned.length ? returned : declaredFaces)
+      .filter((face) => normalizeFontName(face.family) === normalizeFontName(family)
+        && face.status === 'loaded');
+    return loadedCandidates.length > 0;
+  }
+
+  function hasLoadedFontFace(family) {
+    return fontFacesForFamily(family).some((face) => face.status === 'loaded');
   }
 
   function settleTaskFont(task, ready) {
@@ -6878,18 +7121,17 @@
 
     const requests = [...groups.entries()].map(([descriptor, group]) => {
       const sample = `${group.text.slice(0, 120) || 'BESbswy'} AaBbCcDdEeFfGgWwYy`;
-      if (hasLoadedFontFace(group.family) && document.fonts.check(descriptor, sample)) {
+      if (fontDescriptorIsReady(descriptor, group.family, sample)) {
         return Promise.resolve([descriptor, true]);
       }
       let promise = fontPromises.get(descriptor);
       if (!promise) {
         promise = document.fonts.load(descriptor, sample)
-          .then((faces) => faces.some((face) => normalizeFontName(face.family) === group.family && face.status === 'loaded'))
+          .then((faces) => fontDescriptorIsReady(descriptor, group.family, sample, faces))
           .catch(() => false);
         fontPromises.set(descriptor, promise);
       }
-      return promise.then((loaded) => [descriptor,
-        !!loaded && hasLoadedFontFace(group.family) && document.fonts.check(descriptor, sample)]);
+      return promise.then((ready) => [descriptor, !!ready && fontDescriptorIsReady(descriptor, group.family, sample)]);
     });
 
     let timeoutId = 0;
@@ -6951,7 +7193,7 @@
       if (task.kind !== 'text' || !task.parts.length) continue;
       const ready = task.parts.every((part) => {
         const descriptor = part.fontLoadKey || fontDescriptor(part.style);
-        return hasLoadedFontFace(firstFontFamily(part.style.family)) && document.fonts.check(descriptor, task.el.textContent || 'BESbswy');
+        return fontDescriptorIsReady(descriptor, firstFontFamily(part.style.family), task.el.textContent || 'BESbswy');
       });
       if (!ready) continue;
       const wasReady = task.fontReady;
@@ -7352,7 +7594,7 @@
         } catch (_) {}
       }
       engineApi = {
-        get version() { return '6.0.13'; },
+        get version() { return '6.0.15'; },
         get state() { return phaseName(); },
         get progress() { return tasks.length ? completed / tasks.length : 1; },
         get taskCount() { return tasks.length; },
@@ -7375,7 +7617,7 @@
         get overlayConnected() { return !!overlayHost?.isConnected; },
         get layerKinds() { return tasks.reduce((out, task) => (out[task.kind] = (out[task.kind] || 0) + 1, out), {}); },
         get buildModes() { return tasks.reduce((out, task) => (out[task.buildMode] = (out[task.buildMode] || 0) + 1, out), {}); },
-        get taskStates() { return tasks.map((task) => ({ id: task.id, elementId: task.el?.id || null, kind: task.kind, mode: task.buildMode, y: Math.round(task.docRect.y), state: task.state, progress: Number(task.progress.toFixed(3)), suspendedProgress: task.suspendedProgress == null ? null : Number(task.suspendedProgress.toFixed(3)), suspendedSourceVisibleCount: task.suspendedSourceVisibleCount || 0, suspendedTypingFrontier: task.suspendedTypingFrontier ? { ...task.suspendedTypingFrontier } : null, resumeFromProgress: task.resumeFromProgress == null ? null : Number(task.resumeFromProgress.toFixed(3)), resumeFromVisibleCount: task.resumeFromVisibleCount || 0, wasSuspended: !!task.wasSuspended, suspendCount: task.suspendCount || 0, resumeCount: task.resumeCount || 0, typingMirrorRetained: !!task.typingMirror, typingScrollProjection: task.typingMirror?.scrollProjectionMode || null, hiddenByEngine: !!task.layerHiddenByEngine, sourceMaskMode: task.sourceMaskMode || (task.sourceTextOwners?.length ? 'source-range' : null), sourceVisibleCount: task.sourceVisibleCount || 0, sourceOwnerTypography: task.sourceTextOwners?.map(owner => sourceTextOwnerRecords.get(owner)?.typographyMode || null) || [], sourceFormattedOwnerCount: task.sourceFormattedOwnerCount || 0, sourceTypographyCommitted: !!task.sourceTypographyCommitted, sourceFormatSelected: USE_WEBKIT_GLYPH_FALLBACK ? !!task.formatRuns?.some(run => run.selected && !run.applied) : !!task.sourceFormatSelectionRange, sourceFormatSelectionPaintCount: task.sourceFormatSelectionPaintCount || 0, duration: task.duration, typingFraction: task.typingFraction || null, typingPhase: task.typingPhase || null, typingModel: SOURCE_DOM_MODE ? (USE_WEBKIT_GLYPH_FALLBACK ? 'webkit-source-anchored-glyph-fallback' : 'source-dom-range') : (task.typingUsedInlineDOM ? 'source-anchored-dom-glyphs' : 'canvas-fallback'), typingCaretInline: SOURCE_DOM_MODE ? (!USE_WEBKIT_GLYPH_FALLBACK && !!task.sourceCaret?.isConnected) : !!task.typingMirror?.caret?.isConnected, typingCaretAnchored: !!(task.sourceCaret?.isConnected || task.typingMirror?.caret?.isConnected), typingCaretRenderMode: SOURCE_DOM_MODE && USE_WEBKIT_GLYPH_FALLBACK ? 'absolute-source-anchor' : 'inline-range', typingFontFit: task.typingMirror?.fontFit ? { ...task.typingMirror.fontFit, baselineErrorPx: Number((task.typingMirror?.baselineErrorPx || 0).toFixed(3)) } : (task.typingDiagnostics?.fontFit || null), sourceLayoutCaptured: !!(task.typingMirror?.sourceAnchored || task.typingDiagnostics?.sourceLayoutCaptured), sourceAnchorCount: task.typingMirror?.fontFit?.anchoredGlyphCount || task.typingDiagnostics?.sourceAnchorCount || 0, typingAnchorErrorPx: Number((task.typingMirror?.anchorErrorPx ?? task.typingDiagnostics?.anchorErrorPx ?? 0).toFixed(3)), typingFontGrowProgress: 0, typingFontScale: task.typingMirror ? 1 : (task.typingDiagnostics ? 1 : null), typingFontSizeLocked: !!(task.typingMirror?.fontFit?.fontSizeLocked || task.typingDiagnostics?.fontSizeLocked), typingFontSizeMode: task.typingMirror?.fontFit?.fontSizeMode || task.typingDiagnostics?.fontSizeMode || null, typingFirstGlyphFontPx: task.typingMirror?.glyphEntries?.[0]?.currentFontPx || task.typingDiagnostics?.firstGlyphFontPx || null, typingCaretWasInline: !!(task.sourceCaret?.isConnected || task.typingMirror?.caret?.isConnected || task.typingDiagnostics?.caretWasInline), typingFontAudit: task.typingFontAudit ? [...task.typingFontAudit.values()].map((sample) => ({ ...sample })) : [], typingCaretBlinking: !!(task.sourceCaret?.classList?.contains('is-blinking') || task.typingMirror?.caret?.classList?.contains('is-blinking')), typingCaretState: task.sourceCaret ? (task.sourceCaret.classList.contains('is-blinking') ? 'blinking' : 'active') : (task.typingMirror?.caretState || null), typingCaretIdleMs: task.sourceCaret ? Math.max(0, Math.round(now() - (task.sourceCaretLastInputAt || now()))) : (task.typingMirror ? Math.max(0, Math.round(now() - task.typingMirror.lastInputAt)) : 0), typingProfile: task.charTimeline?.profile ? { paceProfile: task.charTimeline.profile.paceProfile, scriptMs: task.charTimeline.total, typoCount: task.charTimeline.profile.mistakeCount, schedule: task.textPhaseSchedule ? { ...task.textPhaseSchedule } : null, audit: { ...(task.charTimeline.profile.audit || {}) } } : null, typingAction: task.typingAction ? { ...task.typingAction } : null, typingFrontier: task.typingFrontier ? { index: task.typingFrontier.index, fraction: Number(task.typingFrontier.fraction.toFixed(3)), complete: task.typingFrontier.complete } : null, caretFrontier: task.caretFrontier ? { index: task.caretFrontier.index, fraction: Number(task.caretFrontier.fraction.toFixed(3)) } : null, typoCount: task.typoCount || 0, formatRuns: (task.formatRuns || []).map((run) => ({ startIndex: run.startIndex, endIndex: run.endIndex, flags: [...run.flags], stage: run.stage, active: !!run.active, selected: !!run.selected, applied: !!run.applied })), linkReview: task.linkReview ? { targetIndex: task.linkReview.targetIndex, stage: task.linkReview.stage, progress: Number((task.linkReview.progress || 0).toFixed(3)), display: task.linkReview.display, committed: !!task.linkReview.committed } : null, formatAppliedCount: task.formatAppliedCount || 0, deps: task.dependencies?.length || 0, duplicateMasterElementId: task.groupMaster?.el?.id || null, duplicateIndex: task.duplicateIndex || 0, copyToolStage: task.copyToolStage || null, copyToolProgress: task.copyToolProgress ?? null, priority: task.priority, visual: task.visual ? { ...task.visual } : null, regionId: task.regionId, supervisorId: task.supervisorId, pageBand: task.pageBand, longPage: task.longPage, clipRect: task.clipRect ? { ...task.clipRect } : null, layout: task.layout ? { ...task.layout } : null, fontReady: !!task.fontReady, fontSettled: !!task.fontSettled, fontApplied: !!task.fontApplied, fontAppliedAt: task.fontAppliedAt || 0, fontWrapFit: task.fontWrapFit ? { ...task.fontWrapFit } : null, fontWrapMotion: task.fontWrapMotion ? { mode: task.fontWrapMotion.mode, played: !!task.fontWrapMotion.played, progress: task.fontWrapMotion.played ? Number(clamp((now() - task.fontWrapMotion.startedAt) / task.fontWrapMotion.duration).toFixed(3)) : 0 } : null, colorReview: task.colorReview ? { targetText: task.colorReview.targetText, startIndex: task.colorReview.startIndex, endIndex: task.colorReview.endIndex, stage: task.colorReview.stage, active: !!task.colorReview.active, selected: !!task.colorReview.selected, progress: Number((task.colorReview.progress || 0).toFixed(3)), previewColor: task.colorReview.previewColor, chosenColor: task.colorReview.bestColor, applied: !!task.colorReview.applied, preserved: !!task.colorReview.preserved, contrastBefore: task.colorReview.contrastBefore, contrastAfter: task.colorReview.contrastAfter, options: task.colorReview.options.map((entry) => ({ color: entry.color, label: entry.label, contrast: Number(entry.contrast.toFixed(2)) })) } : null, colorReviews: (task.colorReviews || []).map((review) => ({ targetText: review.targetText, startIndex: review.startIndex, endIndex: review.endIndex, explicit: !!review.explicit, forceAccent: !!review.forceAccent, baseColor: review.baseColor, stage: review.stage, active: !!review.active, selected: !!review.selected, applied: !!review.applied, bestColor: review.bestColor, preserved: !!review.preserved, contrastBefore: review.contrastBefore, contrastAfter: review.contrastAfter })) })); },
+        get taskStates() { return tasks.map((task) => ({ id: task.id, elementId: task.el?.id || null, kind: task.kind, mode: task.buildMode, y: Math.round(task.docRect.y), state: task.state, progress: Number(task.progress.toFixed(3)), suspendedProgress: task.suspendedProgress == null ? null : Number(task.suspendedProgress.toFixed(3)), suspendedSourceVisibleCount: task.suspendedSourceVisibleCount || 0, suspendedTypingFrontier: task.suspendedTypingFrontier ? { ...task.suspendedTypingFrontier } : null, resumeFromProgress: task.resumeFromProgress == null ? null : Number(task.resumeFromProgress.toFixed(3)), resumeFromVisibleCount: task.resumeFromVisibleCount || 0, wasSuspended: !!task.wasSuspended, suspendCount: task.suspendCount || 0, resumeCount: task.resumeCount || 0, typingMirrorRetained: !!task.typingMirror, typingScrollProjection: task.typingMirror?.scrollProjectionMode || null, hiddenByEngine: !!task.layerHiddenByEngine, sourceMaskMode: task.sourceMaskMode || (task.sourceTextOwners?.length ? 'source-range' : null), sourceVisibleCount: task.sourceVisibleCount || 0, sourceOwnerTypography: task.sourceTextOwners?.map(owner => sourceTextOwnerRecords.get(owner)?.typographyMode || null) || [], sourceFormattedOwnerCount: task.sourceFormattedOwnerCount || 0, sourceTypographyCommitted: !!task.sourceTypographyCommitted, sourceFormatSelected: USE_WEBKIT_GLYPH_FALLBACK ? !!task.formatRuns?.some(run => run.selected && !run.applied) : !!task.sourceFormatSelectionRange, sourceFormatSelectionPaintCount: task.sourceFormatSelectionPaintCount || 0, duration: task.duration, typingFraction: task.typingFraction || null, typingPhase: task.typingPhase || null, typingModel: SOURCE_DOM_MODE ? (USE_WEBKIT_GLYPH_FALLBACK ? 'webkit-source-anchored-glyph-fallback' : 'source-dom-range') : (task.typingUsedInlineDOM ? 'source-anchored-dom-glyphs' : 'canvas-fallback'), typingCaretInline: SOURCE_DOM_MODE ? (!USE_WEBKIT_GLYPH_FALLBACK && !!task.sourceCaret?.isConnected) : !!task.typingMirror?.caret?.isConnected, typingCaretAnchored: !!(task.sourceCaret?.isConnected || task.typingMirror?.caret?.isConnected), typingCaretRenderMode: SOURCE_DOM_MODE && USE_WEBKIT_GLYPH_FALLBACK ? 'absolute-source-anchor' : 'inline-range', typingFontFit: task.typingMirror?.fontFit ? { ...task.typingMirror.fontFit, baselineErrorPx: Number((task.typingMirror?.baselineErrorPx || 0).toFixed(3)) } : (task.typingDiagnostics?.fontFit || null), sourceLayoutCaptured: !!(task.typingMirror?.sourceAnchored || task.typingDiagnostics?.sourceLayoutCaptured), sourceAnchorCount: task.typingMirror?.fontFit?.anchoredGlyphCount || task.typingDiagnostics?.sourceAnchorCount || 0, typingAnchorErrorPx: Number((task.typingMirror?.anchorErrorPx ?? task.typingDiagnostics?.anchorErrorPx ?? 0).toFixed(3)), typingGlyphFitErrorPx: Number((task.typingMirror?.maxGlyphFitErrorPx ?? task.typingDiagnostics?.maxGlyphFitErrorPx ?? 0).toFixed(3)), typingGlyphGeometryRefits: task.typingMirror?.geometryRefitCount || task.typingDiagnostics?.geometryRefitCount || 0, typingSelectedGlyphCount: task.typingMirror?.glyphEntries?.filter(entry => entry.el?.isConnected && entry.renderStyle?.selectionActive).length || 0, typingSelectionRectCount: task.typingMirror?.selectionRectNodes?.filter(node => node.isConnected && node.style.visibility !== 'hidden').length || 0, typingFontGrowProgress: 0, typingFontScale: task.typingMirror ? 1 : (task.typingDiagnostics ? 1 : null), typingFontSizeLocked: !!(task.typingMirror?.fontFit?.fontSizeLocked || task.typingDiagnostics?.fontSizeLocked), typingFontSizeMode: task.typingMirror?.fontFit?.fontSizeMode || task.typingDiagnostics?.fontSizeMode || null, typingFirstGlyphFontPx: task.typingMirror?.glyphEntries?.[0]?.currentFontPx || task.typingDiagnostics?.firstGlyphFontPx || null, typingCaretWasInline: !!(task.sourceCaret?.isConnected || task.typingMirror?.caret?.isConnected || task.typingDiagnostics?.caretWasInline), typingFontAudit: task.typingFontAudit ? [...task.typingFontAudit.values()].map((sample) => ({ ...sample })) : [], typingCaretBlinking: !!(task.sourceCaret?.classList?.contains('is-blinking') || task.typingMirror?.caret?.classList?.contains('is-blinking')), typingCaretState: task.sourceCaret ? (task.sourceCaret.classList.contains('is-blinking') ? 'blinking' : 'active') : (task.typingMirror?.caretState || null), typingCaretIdleMs: task.sourceCaret ? Math.max(0, Math.round(now() - (task.sourceCaretLastInputAt || now()))) : (task.typingMirror ? Math.max(0, Math.round(now() - task.typingMirror.lastInputAt)) : 0), typingProfile: task.charTimeline?.profile ? { paceProfile: task.charTimeline.profile.paceProfile, scriptMs: task.charTimeline.total, typoCount: task.charTimeline.profile.mistakeCount, schedule: task.textPhaseSchedule ? { ...task.textPhaseSchedule } : null, audit: { ...(task.charTimeline.profile.audit || {}) } } : null, typingAction: task.typingAction ? { ...task.typingAction } : null, typingFrontier: task.typingFrontier ? { index: task.typingFrontier.index, fraction: Number(task.typingFrontier.fraction.toFixed(3)), complete: task.typingFrontier.complete } : null, caretFrontier: task.caretFrontier ? { index: task.caretFrontier.index, fraction: Number(task.caretFrontier.fraction.toFixed(3)) } : null, typoCount: task.typoCount || 0, formatRuns: (task.formatRuns || []).map((run) => ({ startIndex: run.startIndex, endIndex: run.endIndex, flags: [...run.flags], stage: run.stage, active: !!run.active, selected: !!run.selected, applied: !!run.applied })), linkReview: task.linkReview ? { targetIndex: task.linkReview.targetIndex, stage: task.linkReview.stage, progress: Number((task.linkReview.progress || 0).toFixed(3)), display: task.linkReview.display, committed: !!task.linkReview.committed } : null, formatAppliedCount: task.formatAppliedCount || 0, deps: task.dependencies?.length || 0, duplicateMasterElementId: task.groupMaster?.el?.id || null, duplicateIndex: task.duplicateIndex || 0, copyToolStage: task.copyToolStage || null, copyToolProgress: task.copyToolProgress ?? null, priority: task.priority, visual: task.visual ? { ...task.visual } : null, regionId: task.regionId, supervisorId: task.supervisorId, pageBand: task.pageBand, longPage: task.longPage, clipRect: task.clipRect ? { ...task.clipRect } : null, layout: task.layout ? { ...task.layout } : null, fontReady: !!task.fontReady, fontSettled: !!task.fontSettled, fontApplied: !!task.fontApplied, fontAppliedAt: task.fontAppliedAt || 0, fontWrapFit: task.fontWrapFit ? { ...task.fontWrapFit } : null, fontWrapMotion: task.fontWrapMotion ? { mode: task.fontWrapMotion.mode, played: !!task.fontWrapMotion.played, progress: task.fontWrapMotion.played ? Number(clamp((now() - task.fontWrapMotion.startedAt) / task.fontWrapMotion.duration).toFixed(3)) : 0 } : null, colorReview: task.colorReview ? { targetText: task.colorReview.targetText, startIndex: task.colorReview.startIndex, endIndex: task.colorReview.endIndex, stage: task.colorReview.stage, active: !!task.colorReview.active, selected: !!task.colorReview.selected, progress: Number((task.colorReview.progress || 0).toFixed(3)), previewColor: task.colorReview.previewColor, chosenColor: task.colorReview.bestColor, applied: !!task.colorReview.applied, preserved: !!task.colorReview.preserved, contrastBefore: task.colorReview.contrastBefore, contrastAfter: task.colorReview.contrastAfter, options: task.colorReview.options.map((entry) => ({ color: entry.color, label: entry.label, contrast: Number(entry.contrast.toFixed(2)) })) } : null, colorReviews: (task.colorReviews || []).map((review) => ({ targetText: review.targetText, startIndex: review.startIndex, endIndex: review.endIndex, explicit: !!review.explicit, forceAccent: !!review.forceAccent, baseColor: review.baseColor, stage: review.stage, active: !!review.active, selected: !!review.selected, applied: !!review.applied, bestColor: review.bestColor, preserved: !!review.preserved, contrastBefore: review.contrastBefore, contrastAfter: review.contrastAfter })) })); },
         get agents() { return workers.map((worker) => ({ id: worker.id, role: worker.role, activeRole: worker.activeRole || worker.role, personality: worker.personality, state: worker.state, editStage: worker.editStage || null, supervisorId: worker.supervisorId, x: Number(worker.x.toFixed(2)), y: Number(worker.y.toFixed(2)), targetX: worker.target ? Number(worker.target.x.toFixed(2)) : null, targetY: worker.target ? Number(worker.target.y.toFixed(2)) : null, approachProgress: Number((worker.approachProgress || 0).toFixed(3)), approachDuration: worker.approachDuration || 0, task: worker.task?.id || null, speed: Number(Math.hypot(worker.vx, worker.vy).toFixed(2)) })); },
         get motes() { const source = handoffMotes.length ? handoffMotes : ambientMotes; return source.map((mote, id) => ({ id, x: Number(mote.x.toFixed(2)), y: Number(mote.y.toFixed(2)), color: mote.color })); },
         get supervisors() { return supervisors.map((sup) => ({ id: sup.id, parentId: sup.parentId, childIds: [...sup.childIds], depth: sup.depth, label: sup.label, status: sup.status, taskCount: sup.taskCount, directTaskCount: sup.directTaskCount, pendingCount: sup.pendingCount, activeCount: sup.activeCount, doneCount: sup.doneCount, workerIds: [...sup.workerIds], priority: sup.priority, maxSalience: Number((sup.maxSalience || 0).toFixed(2)), visualRoles: { ...(sup.visualRoles || {}) }, layout: { ...sup.layout }, bounds: sup.bounds ? { ...sup.bounds } : null })); },

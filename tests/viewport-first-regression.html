@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>EveristeNoir v6.0.13 — viewport-first regression</title>
+  <title>EveristeNoir v6.0.15 — viewport-first regression</title>
   <style>
     :root { color-scheme: dark; background:#11110f; color:#fff; font:16px/1.6 Manrope,Arial,sans-serif; }
     * { box-sizing:border-box; }
@@ -40,7 +40,7 @@
   <script src="../js/everisteNoir-engine.js" defer></script>
 </head>
 <body>
-  <div class="test-bar" id="status">v6.0.13 · loading engine…</div>
+  <div class="test-bar" id="status">v6.0.15 · loading engine…</div>
   <main class="site-shell" data-site-shell>
     <section id="top">
       <span class="index">00 / INTRODUCTION</span>
@@ -77,7 +77,7 @@
     const status = document.getElementById('status');
     const report = () => {
       const e = window.EveristeNoirSwarm;
-      if (!e) { status.textContent = 'v6.0.13 · waiting for engine'; return; }
+      if (!e) { status.textContent = 'v6.0.15 · waiting for engine'; return; }
       const m = e.metrics;
       status.textContent = `v${e.version} · ${e.state} · y=${Math.round(scrollY)} · done=${m.completed}/${m.taskCount} · active=${m.activeCount} · pending=${m.pendingCount} · refresh=${m.refreshCount}`;
     };

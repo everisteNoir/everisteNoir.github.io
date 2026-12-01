@@ -1,4 +1,4 @@
-"""Chromium regression runner for the DOM-native EveristeNoir Swarm Engine v6.0.13, including the Safari-UA fallback path.
+"""Chromium regression runner for the DOM-native EveristeNoir Swarm Engine v6.0.15, including the Safari-UA fallback path.
 
 Requirements:
   pip install playwright
@@ -37,6 +37,7 @@ SOURCE_FIXTURE = (ROOT / 'tests' / 'source-dom-regression.html').read_text(encod
 COPY_FIXTURE = (ROOT / 'tests' / 'copy-paste-regression.html').read_text(encoding='utf-8')
 DYNAMIC_FIXTURE = (ROOT / 'tests' / 'dynamic-lifecycle-regression.html').read_text(encoding='utf-8')
 SUSPEND_RESUME_FIXTURE = (ROOT / 'tests' / 'suspend-resume-regression.html').read_text(encoding='utf-8')
+FONT_FIT_FIXTURE = (ROOT / 'tests' / 'font-fit-regression.html').read_text(encoding='utf-8')
 
 
 def launch_options() -> dict:
@@ -96,7 +97,7 @@ def viewport_test(playwright, width: int, height: int, start: str) -> dict:
       workerCount: EveristeNoirSwarm.workerCount,
       tasks: EveristeNoirSwarm.taskStates.map(t => ({id:t.id,y:t.y,state:t.state,hidden:t.hiddenByEngine,mask:t.sourceMaskMode}))
     })''')
-    assert initial['version'] == '6.0.13', initial
+    assert initial['version'] == '6.0.15', initial
     assert initial['metrics']['sourceDomMode'] is True, initial
     assert initial['metrics']['handoffMode'] == 'source-dom-in-place', initial
     assert initial['metrics']['copyRenderCount'] == 0 and initial['metrics']['morphTransitionCount'] == 0, initial
@@ -286,7 +287,7 @@ def source_dom_test(playwright) -> dict:
         tasks: EveristeNoirSwarm.taskStates.filter(t => t.state === 'active').map(t => ({kind:t.kind, id:t.id, mask:t.sourceMaskMode, textVisible:t.sourceVisibleCount}))
       };
     }''')
-    assert first['version'] == '6.0.13' and first['sourceDomMode'], first
+    assert first['version'] == '6.0.15' and first['sourceDomMode'], first
     assert first['highlightSupported'] and first['highlightCount'] > 0 and first['highlightedText'], first
     assert first['sourceOwnerStyleCount'] > 0, first
     # Typing is intentionally neutral: white, regular, upright, and set in
@@ -519,7 +520,7 @@ def native_typography_test(playwright) -> dict:
     errors = attach_errors(page)
     page.set_content(NATIVE_TYPOGRAPHY_FIXTURE, wait_until='load')
     page.add_script_tag(content=ENGINE)
-    page.wait_for_function("window.EveristeNoirSwarm?.version === '6.0.13'", timeout=10000)
+    page.wait_for_function("window.EveristeNoirSwarm?.version === '6.0.15'", timeout=10000)
     page.wait_for_function('''() => {
       const highlight = CSS.highlights?.get('everisteNoirSourceTyping');
       return !!highlight && highlight.size > 0
@@ -637,7 +638,7 @@ def copy_paste_tool_test(playwright) -> dict:
       };
     }""")
     page.add_script_tag(content=ENGINE)
-    page.wait_for_function("!!window.EveristeNoirSwarm && EveristeNoirSwarm.version === '6.0.13'", timeout=10000)
+    page.wait_for_function("!!window.EveristeNoirSwarm && EveristeNoirSwarm.version === '6.0.15'", timeout=10000)
     page.wait_for_function("""() => {
       const task = EveristeNoirSwarm.taskStates.find(t => t.elementId === 'copy-target' && t.kind === 'frame');
       return task && task.duplicateMasterElementId === 'copy-master' && task.duplicateIndex === 1
@@ -749,7 +750,7 @@ def dynamic_lifecycle_test(playwright) -> dict:
       agents: EveristeNoirSwarm.agents.map(a => ({x:a.x,y:a.y})),
       motes: EveristeNoirSwarm.motes.map(m => ({x:m.x,y:m.y}))
     })''')
-    assert initial['version'] == '6.0.13' and initial['state'] == 'ambient', initial
+    assert initial['version'] == '6.0.15' and initial['state'] == 'ambient', initial
     assert initial['taskCount'] > 0 and initial['completedCount'] == initial['taskCount'], initial
     assert initial['ambientMoteCount'] == 0 and initial['motes'] == [] and initial['agents'] and initial['overlayConnected'], initial
     assert initial['renderMode'] == 'ambient-agents-only', initial
@@ -1010,7 +1011,7 @@ def safari_glyph_fallback_test(playwright) -> dict:
         sourceText: document.querySelector('h1').textContent
       };
     }''')
-    assert during['version'] == '6.0.13', during
+    assert during['version'] == '6.0.15', during
     assert during['mode'] == 'webkit-dom-glyph-fallback', during
     assert during['taskModel'] == 'webkit-source-anchored-glyph-fallback', during
     assert during['glyphCount'] > 0 and during['visibleGlyphCount'] > 0, during
@@ -1074,6 +1075,188 @@ def safari_glyph_fallback_test(playwright) -> dict:
     return {'duringSafariUaFallback': during, 'formatSelection': selection, 'afterCommit': final, 'errors': errors,
             'note': 'Safari user-agent path executed in Chromium; real WebKit runtime still requires Safari validation.'}
 
+
+
+def font_fit_transaction_test(playwright) -> dict:
+    # Safari-UA WebKit fallback: font load -> source-default typing -> visible
+    # selection -> atomic custom-font commit and width/baseline refit.
+    browser = playwright.chromium.launch(**launch_options())
+    safari_ua = ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
+                 'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15')
+    page = browser.new_page(viewport={'width': 1100, 'height': 780}, user_agent=safari_ua)
+    errors = attach_errors(page)
+    page.set_content(FONT_FIT_FIXTURE, wait_until='load')
+    page.evaluate('''() => {
+      const heading = document.querySelector('#font-fit-heading');
+      window.__fontFitRefs = { heading, textNode: heading.firstChild, originalText: heading.textContent };
+    }''')
+    page.add_script_tag(content=ENGINE)
+    page.wait_for_function("window.EveristeNoirSwarm?.version === '6.0.15'", timeout=10000)
+    page.wait_for_function('''() => EveristeNoirSwarm.metrics.typingCompatibilityMode === 'webkit-dom-glyph-fallback'
+      && EveristeNoirSwarm.fontReadyCount > 0
+      && EveristeNoirSwarm.taskStates.some(task => task.elementId === 'font-fit-heading'
+        && task.kind === 'text' && task.state === 'active' && task.sourceVisibleCount >= 8
+        && task.typingMirrorRetained)''', timeout=30000)
+
+    before_scroll = page.evaluate('''() => {
+      const task = EveristeNoirSwarm.taskStates.find(item => item.elementId === 'font-fit-heading' && item.kind === 'text');
+      const shadow = document.querySelector('.noir-swarm-overlay-host')?.shadowRoot;
+      const wrapper = shadow?.querySelector('.noir-typing-wrap[data-noir-source-element-id="font-fit-heading"]');
+      const glyphs = [...(wrapper?.querySelectorAll('.noir-typing-glyph') || [])];
+      const sample = glyphs.find(node => node.textContent);
+      window.__fontFitSample = sample || null;
+      const mainFont = getComputedStyle(document.querySelector('main')).fontFamily;
+      const owner = document.querySelector('#font-fit-heading [data-everiste-source-text-mask]')
+        || document.querySelector('#font-fit-heading');
+      return { progress: task.progress, visible: task.sourceVisibleCount,
+        glyphCount: glyphs.length, defaultFont: mainFont,
+        sourceMaskColor: owner ? getComputedStyle(owner).color : null,
+        sourceMaskFill: owner ? getComputedStyle(owner).webkitTextFillColor : null,
+        sampleFont: sample ? getComputedStyle(sample).fontFamily : null,
+        sampleWeight: sample ? getComputedStyle(sample).fontWeight : null,
+        sampleStyle: sample ? getComputedStyle(sample).fontStyle : null };
+    }''')
+    assert before_scroll['progress'] > 0 and before_scroll['visible'] >= 8, before_scroll
+    assert before_scroll['glyphCount'] > 0 and before_scroll['sampleFont'] == before_scroll['defaultFont'], before_scroll
+    assert before_scroll['sourceMaskColor'] == 'rgba(0, 0, 0, 0)' and before_scroll['sourceMaskFill'] == 'rgba(0, 0, 0, 0)', before_scroll
+    assert before_scroll['sampleWeight'] == '400' and before_scroll['sampleStyle'] == 'normal', before_scroll
+
+    # Suspend the live text owner offscreen and verify the same glyph node and
+    # exact character frontier survive the full viewport departure.
+    page.evaluate('scrollTo(0, document.documentElement.scrollHeight - innerHeight)')
+    page.wait_for_function('''() => {
+      const task = EveristeNoirSwarm.taskStates.find(item => item.elementId === 'font-fit-heading' && item.kind === 'text');
+      return !!task && task.state === 'pending' && task.wasSuspended && task.typingMirrorRetained;
+    }''', timeout=12000)
+    suspended = page.evaluate('''() => {
+      const task = EveristeNoirSwarm.taskStates.find(item => item.elementId === 'font-fit-heading' && item.kind === 'text');
+      return { progress: task.suspendedProgress, visible: task.suspendedSourceVisibleCount,
+        retained: task.typingMirrorRetained, suspendCount: task.suspendCount };
+    }''')
+    page.wait_for_timeout(260)
+    frozen = page.evaluate('''() => {
+      const task = EveristeNoirSwarm.taskStates.find(item => item.elementId === 'font-fit-heading' && item.kind === 'text');
+      return { progress: task.suspendedProgress, visible: task.suspendedSourceVisibleCount,
+        currentProgress: task.progress, currentVisible: task.sourceVisibleCount };
+    }''')
+    assert abs(frozen['progress'] - suspended['progress']) < .0005, {'suspended': suspended, 'frozen': frozen}
+    assert frozen['visible'] == suspended['visible'], {'suspended': suspended, 'frozen': frozen}
+
+    page.evaluate('(saved) => { window.__suspendedFontProgress = saved.progress; window.__suspendedFontVisible = saved.visible; }', suspended)
+    page.evaluate('scrollTo(0, 0)')
+    page.wait_for_function('''() => {
+      const task = EveristeNoirSwarm.taskStates.find(item => item.elementId === 'font-fit-heading' && item.kind === 'text');
+      return !!task && task.state === 'active' && task.resumeCount > 0
+        && Math.abs(task.resumeFromProgress - window.__suspendedFontProgress) < .001;
+    }''', timeout=15000)
+    resumed = page.evaluate('''() => {
+      const task = EveristeNoirSwarm.taskStates.find(item => item.elementId === 'font-fit-heading' && item.kind === 'text');
+      return { resumeFrom: task.resumeFromProgress, resumeVisible: task.resumeFromVisibleCount,
+        progress: task.progress, visible: task.sourceVisibleCount, resumeCount: task.resumeCount,
+        sameGlyph: !!window.__fontFitSample && window.__fontFitSample.isConnected };
+    }''')
+    assert abs(resumed['resumeFrom'] - suspended['progress']) < .001, {'suspended': suspended, 'resumed': resumed}
+    assert resumed['resumeVisible'] == suspended['visible'] and resumed['sameGlyph'], resumed
+
+    page.wait_for_function('''() => {
+      const task = EveristeNoirSwarm.taskStates.find(item => item.elementId === 'font-fit-heading' && item.kind === 'text');
+      return !!task && task.state === 'active' && (task.formatRuns || []).some(run => run.selected && !run.applied);
+    }''', timeout=70000)
+    selection = page.evaluate('''() => {
+      const task = EveristeNoirSwarm.taskStates.find(item => item.elementId === 'font-fit-heading' && item.kind === 'text');
+      const run = task.formatRuns.find(item => item.selected && !item.applied);
+      const shadow = document.querySelector('.noir-swarm-overlay-host')?.shadowRoot;
+      const wrapper = shadow?.querySelector('.noir-typing-wrap[data-noir-source-element-id="font-fit-heading"]');
+      const nodes = [...(wrapper?.querySelectorAll('.noir-typing-glyph') || [])];
+      const selected = nodes.filter(node => {
+        const index = Number(node.dataset.noirSourceIndex);
+        return index >= run.startIndex && index < run.endIndex && getComputedStyle(node).visibility === 'visible';
+      });
+      const painted = [...(wrapper?.querySelectorAll('.noir-typing-selection-rect') || [])]
+        .filter(node => getComputedStyle(node).visibility === 'visible'
+          && Number.parseFloat(getComputedStyle(node).width) > 0
+          && Number.parseFloat(getComputedStyle(node).height) > 0);
+      const sourceOwner = document.querySelector('#font-fit-heading [data-everiste-source-text-mask]')
+        || document.querySelector('#font-fit-heading');
+      const first = selected[0] || null;
+      window.__fontFitCommitTarget = first;
+      window.__fontFitCommitIndex = first ? Number(first.dataset.noirSourceIndex) : -1;
+      window.__fontFitRunStart = run.startIndex;
+      window.__fontFitRunEnd = run.endIndex;
+      return { run: { start: run.startIndex, end: run.endIndex, flags: run.flags },
+        selectedGlyphs: selected.length, paintedSelectionRects: painted.length,
+        sourceMaskColor: sourceOwner ? getComputedStyle(sourceOwner).color : null,
+        sourceMaskFill: sourceOwner ? getComputedStyle(sourceOwner).webkitTextFillColor : null,
+        selectedText: selected.map(node => node.textContent).join(''),
+        family: first ? getComputedStyle(first).fontFamily : null,
+        weight: first ? getComputedStyle(first).fontWeight : null,
+        style: first ? getComputedStyle(first).fontStyle : null,
+        background: first ? getComputedStyle(first).backgroundColor : null };
+    }''')
+    assert selection['selectedGlyphs'] > 0 and selection['paintedSelectionRects'] > 0, selection
+    assert selection['sourceMaskColor'] == 'rgba(0, 0, 0, 0)' and selection['sourceMaskFill'] == 'rgba(0, 0, 0, 0)', selection
+    assert selection['family'] == before_scroll['defaultFont'], selection
+    assert selection['weight'] == '400' and selection['style'] == 'normal', selection
+    page.screenshot(path=str(ROOT / 'previews' / 'safari-font-selection.png'))
+
+    page.wait_for_function('''() => {
+      const task = EveristeNoirSwarm.taskStates.find(item => item.elementId === 'font-fit-heading' && item.kind === 'text');
+      const run = task?.formatRuns.find(item => item.startIndex === window.__fontFitRunStart && item.endIndex === window.__fontFitRunEnd);
+      const node = window.__fontFitCommitTarget;
+      return !!task && task.state === 'active' && !!run?.applied && !!node?.isConnected
+        && /Noto Serif/.test(getComputedStyle(node).fontFamily)
+        && Number(node.dataset.noirNaturalWidth) > 0 && Number.isFinite(Number(node.dataset.noirFitScale));
+    }''', timeout=70000)
+    committed = page.evaluate('''() => {
+      const task = EveristeNoirSwarm.taskStates.find(item => item.elementId === 'font-fit-heading' && item.kind === 'text');
+      const node = window.__fontFitCommitTarget;
+      const rect = node.getBoundingClientRect();
+      const anchor = Number(node.dataset.noirAnchorWidth);
+      const computed = getComputedStyle(node);
+      return { sameNode: node.isConnected && node === document.querySelector('.noir-swarm-overlay-host')?.shadowRoot
+          ?.querySelector(`.noir-typing-glyph[data-noir-source-index="${window.__fontFitCommitIndex}"]`),
+        family: computed.fontFamily, weight: computed.fontWeight, style: computed.fontStyle,
+        fontFeatureSettings: computed.fontFeatureSettings, ligatures: computed.fontVariantLigatures,
+        naturalWidth: Number(node.dataset.noirNaturalWidth), anchorWidth: anchor,
+        renderedWidth: rect.width, fitError: Math.abs(rect.width - anchor),
+        fitScale: Number(node.dataset.noirFitScale), transitionDuration: computed.transitionDuration,
+        taskFitError: task.typingGlyphFitErrorPx, fontReadyCount: EveristeNoirSwarm.fontReadyCount,
+        headingNodeSame: document.querySelector('#font-fit-heading') === window.__fontFitRefs.heading,
+        textNodeSame: document.querySelector('#font-fit-heading').firstChild === window.__fontFitRefs.textNode };
+    }''')
+    assert committed['sameNode'] and committed['headingNodeSame'] and committed['textNodeSame'], committed
+    assert 'Noto Serif' in committed['family'], committed
+    assert committed['naturalWidth'] > 0 and committed['anchorWidth'] > 0 and committed['fitScale'] > 0, committed
+    assert committed['fitError'] <= 1.0, committed
+    assert committed['transitionDuration'] == '0s', committed
+    assert committed['fontReadyCount'] > 0, committed
+    assert not errors, errors
+    page.screenshot(path=str(ROOT / 'previews' / 'font-fit-commit.png'))
+    page.wait_for_function('''() => {
+      const task = EveristeNoirSwarm.taskStates.find(item => item.elementId === 'font-fit-heading' && item.kind === 'text');
+      const shadow = document.querySelector('.noir-swarm-overlay-host')?.shadowRoot;
+      return !!task && task.state === 'done' && !task.typingMirrorRetained
+        && !document.querySelector('#font-fit-heading [data-everiste-source-text-mask]')
+        && !shadow?.querySelector('.noir-typing-wrap[data-noir-source-element-id="font-fit-heading"]');
+    }''', timeout=45000)
+    handoff = page.evaluate('''() => ({
+      sourceVisible: getComputedStyle(document.querySelector('#font-fit-heading')).color !== 'rgba(0, 0, 0, 0)',
+      maskCount: document.querySelectorAll('#font-fit-heading [data-everiste-source-text-mask]').length,
+      overlayCount: document.querySelector('.noir-swarm-overlay-host')?.shadowRoot
+        ?.querySelectorAll('.noir-typing-wrap[data-noir-source-element-id="font-fit-heading"]').length || 0,
+      text: document.querySelector('#font-fit-heading').textContent,
+      headingNodeSame: document.querySelector('#font-fit-heading') === window.__fontFitRefs.heading,
+      textNodeSame: document.querySelector('#font-fit-heading').firstChild === window.__fontFitRefs.textNode
+    })''')
+    assert handoff['sourceVisible'] and handoff['maskCount'] == 0 and handoff['overlayCount'] == 0, handoff
+    assert handoff['headingNodeSame'] and handoff['textNodeSame'], handoff
+    assert 'office affinity' in handoff['text'] and 'optical spacing' in handoff['text'], handoff
+    page.screenshot(path=str(ROOT / 'previews' / 'font-fit-final-handoff.png'))
+    page.close(); browser.close()
+    return {'typing': before_scroll, 'suspended': suspended, 'frozen': frozen,
+            'resumed': resumed, 'selection': selection, 'fontCommit': committed,
+            'finalHandoff': handoff, 'errors': errors,
+            'note': 'Safari user-agent path executed in Chromium; native WebKit must still be verified in Safari.'}
 
 def safari_production_shell_test(playwright) -> dict:
     # Exercises the complete portfolio fixture under its production CSS,
@@ -1145,7 +1328,7 @@ def safari_production_shell_test(playwright) -> dict:
         averageFrameMs: EveristeNoirSwarm.metrics.averageFrameMs
       };
     }''')
-    assert during['version'] == '6.0.13', during
+    assert during['version'] == '6.0.15', during
     assert during['mode'] == 'webkit-dom-glyph-fallback', during
     assert during['glyphCount'] > 0 and during['visibleGlyphCount'] > 0, during
     assert during['caretCount'] > 0, during
@@ -1179,7 +1362,7 @@ def suspend_resume_test(playwright, engine_path: str = 'blink') -> dict:
     page.set_content(SUSPEND_RESUME_FIXTURE, wait_until='load')
     page.evaluate("window.__resumeSourceNode = document.querySelector('#resume-long-text').firstChild")
     page.add_script_tag(content=ENGINE)
-    page.wait_for_function("!!window.EveristeNoirSwarm && EveristeNoirSwarm.version === '6.0.13'", timeout=10000)
+    page.wait_for_function("!!window.EveristeNoirSwarm && EveristeNoirSwarm.version === '6.0.15'", timeout=10000)
 
     page.wait_for_function('''() => {
       const task = EveristeNoirSwarm.taskStates.find(t => t.elementId === 'resume-long-text' && t.kind === 'text');
@@ -1375,7 +1558,7 @@ def suspend_resume_frame_test(playwright) -> dict:
     page.set_content(html, wait_until='load')
     page.evaluate("window.__frameNode = document.querySelector('#resume-frame')")
     page.add_script_tag(content=ENGINE)
-    page.wait_for_function("!!window.EveristeNoirSwarm && EveristeNoirSwarm.version === '6.0.13'", timeout=10000)
+    page.wait_for_function("!!window.EveristeNoirSwarm && EveristeNoirSwarm.version === '6.0.15'", timeout=10000)
     page.wait_for_function("""() => {
       const task=EveristeNoirSwarm.taskStates.find(t=>t.elementId==='resume-frame'&&t.kind==='frame');
       return task&&task.state==='active'&&task.progress>.47&&task.progress<.95;
@@ -1415,8 +1598,8 @@ def suspend_resume_frame_test(playwright) -> dict:
     return {'beforeScroll':before,'suspended':suspended,'frozenOffscreen':frozen,'resumed':resumed,'errors':errors}
 
 
-parser = argparse.ArgumentParser(description='Run DOM-native v6.0.13 Chromium regressions and Safari-UA fallback checks.')
-parser.add_argument('--only', choices=['source-dom','source-elements','typing','typography','copy-paste','desktop-top','desktop-bottom','mobile-top','mobile-bottom','structure','ruler','dynamic-lifecycle','safari-typing','safari-site','suspend-resume','suspend-resume-gecko','suspend-resume-webkit','suspend-resume-frame','all'], default='source-dom')
+parser = argparse.ArgumentParser(description='Run DOM-native v6.0.15 Chromium regressions and Safari-UA fallback checks.')
+parser.add_argument('--only', choices=['source-dom','source-elements','typing','typography','copy-paste','desktop-top','desktop-bottom','mobile-top','mobile-bottom','structure','ruler','dynamic-lifecycle','safari-typing','safari-site','suspend-resume','suspend-resume-gecko','suspend-resume-webkit','suspend-resume-frame','font-fit','all'], default='source-dom')
 args = parser.parse_args()
 
 with sync_playwright() as playwright:
@@ -1438,7 +1621,8 @@ with sync_playwright() as playwright:
       'suspendResumeBlink': lambda: suspend_resume_test(playwright, 'blink'),
       'suspendResumeGeckoUA': lambda: suspend_resume_test(playwright, 'gecko'),
       'suspendResumeWebKitUA': lambda: suspend_resume_test(playwright, 'webkit'),
-      'suspendResumeFrame': lambda: suspend_resume_frame_test(playwright)
+      'suspendResumeFrame': lambda: suspend_resume_frame_test(playwright),
+      'fontFitAndWebKitResume': lambda: font_fit_transaction_test(playwright)
     }
     selected = {
       'source-dom':['sourceDomInPlace'], 'source-elements':['sourceElementsInPlace'], 'typing':['wordLikeNativeTyping'], 'typography':['nativeTypographySequence'],
@@ -1447,9 +1631,9 @@ with sync_playwright() as playwright:
       'mobile-top':['mobileTopFirst'], 'mobile-bottom':['mobileBottomFirst'],
       'structure':['structureRecognition'], 'ruler':['onDemandRuler'], 'dynamic-lifecycle':['dynamicDomAndAmbientLifecycle'], 'safari-typing':['safariGlyphFallback'], 'safari-site':['safariProductionSiteShell'],
       'suspend-resume':['suspendResumeBlink'], 'suspend-resume-gecko':['suspendResumeGeckoUA'],
-      'suspend-resume-webkit':['suspendResumeWebKitUA'], 'suspend-resume-frame':['suspendResumeFrame'], 'all':list(cases)
+      'suspend-resume-webkit':['suspendResumeWebKitUA'], 'suspend-resume-frame':['suspendResumeFrame'], 'font-fit':['fontFitAndWebKitResume'], 'all':list(cases)
     }[args.only]
-    report = {'engine':'6.0.13'}
+    report = {'engine':'6.0.15'}
     for name in selected:
       print(f'Running {name}…', flush=True)
       report[name] = cases[name]()

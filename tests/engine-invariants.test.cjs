@@ -6,8 +6,8 @@ const source = fs.readFileSync(path.join(root, 'js', 'everisteNoir-engine.js'), 
 const index = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const runner = fs.readFileSync(path.join(__dirname, 'run-playwright-regressions.py'), 'utf8');
 
-assert.match(source, /version: '6\.0\.5'/);
-assert.match(source, /get version\(\) \{ return '6\.0\.5'; \}/);
+assert.match(source, /version: '6\.0\.8'/);
+assert.match(source, /get version\(\) \{ return '6\.0\.8'; \}/);
 assert.match(source, /const SOURCE_DOM_MODE = true/);
 assert.match(source, /buildPolicy: 'visible-viewport-only'/);
 assert.match(source, /function ensureSourceTaskRule\(task, mode = 'clip-path'\)/);
@@ -23,7 +23,10 @@ assert.match(source.slice(discoveryStart, discoveryEnd), /if \(explicit === 'sha
 assert.match(source, /function updateSourceTextReveal\(/);
 assert.match(source, /new window\.Highlight\(\)/);
 assert.match(source, /sourceTypingHighlight\.add\(range\)/);
-assert.match(source, /text-decoration-color:\$\{decoration\}!important;text-shadow:\$\{shadow\}!important/);
+assert.match(source, /highlightRule\.style\.setProperty\('color', BUILD_TEXT_COLOR/);
+assert.match(source, /setOwnerTypographyRule\(ownerRule, 'typing'\)/);
+assert.match(source, /const typographyRoot = root\?\.nodeType === Node\.DOCUMENT_FRAGMENT_NODE \? root\.host : root/);
+assert.match(source, /task\.linkReview \? \{ targetIndex: task\.linkReview\.targetIndex/);
 assert.match(source, /copyRenderCount: 0/);
 assert.match(source, /sourceCaretLayout = \{ left: caretLeft, top: caretTop, height: caretHeight \}/);
 assert.match(source, /rulerLastNeedAt/);
@@ -100,7 +103,7 @@ const hyperlinkStart = source.indexOf('function drawHyperlinkAction(');
 const hyperlinkEnd = source.indexOf('function collectHyperlinkTargets(', hyperlinkStart);
 assert.doesNotMatch(source.slice(hyperlinkStart, hyperlinkEnd), /getBoundingClientRect/);
 
-assert.match(index, /version: '6\.0\.5'/);
+assert.match(index, /version: '6\.0\.8'/);
 assert.match(index, /classList\.add\('swarm-dom-boot'\)/);
 assert.match(index, /swarm-dom-boot \.site-shell > \*/);
 assert.doesNotMatch(index, /classList\.add\('swarm-building'\)/);
@@ -117,7 +120,7 @@ assert.match(runner, /metricsRulerMode/);
 assert.match(runner, /clippedTask/);
 assert.match(runner, /sourceMaskMode.*mask-image/);
 
-console.log('PASS v6.0.5 is a source-DOM-native renderer, not a canvas page replica');
+console.log('PASS v6.0.8 is a source-DOM-native renderer, not a canvas page replica');
 console.log('PASS repeated sibling frames use a measured, canvas-only copy-tool gesture and reveal the original target in place');
 console.log('PASS authored clip-path is composed with a separate mask-image reveal without replacing the source clip');
 console.log('PASS viewport-edge ruler anchors are cached outside the frame loop');
@@ -129,3 +132,19 @@ console.log('PASS viewport-first dependency scheduling and restored-scroll handl
 console.log('PASS on-demand edge ruler and batched stylesheet compaction');
 console.log('PASS source layout is never font-fit reflowed');
 console.log('PASS no reduced-motion preference handling');
+
+assert.match(source, /typingFontFamily: 'site-default'/);
+assert.match(source, /function resolveTypingFontFamily\(/);
+assert.match(source, /function setOwnerTypographyRule\(/);
+assert.match(source, /font-family', family/);
+assert.match(source, /function applySourceTextFormatting\(/);
+assert.match(source, /function updateSourceFormatSelection\(/);
+assert.match(source, /everisteNoirSourceFormatSelection/);
+assert.match(source, /flags.push\('FONT'\)/);
+console.log('PASS v6.0.8 types in the site default font, then selects and applies authored font/bold/italic styles on the original DOM');
+
+assert.match(source, /if \(d > 2\.5 && !SOURCE_DOM_MODE/);
+assert.match(source, /SOURCE_DOM_MODE \? '' : cs\.gridTemplateRows/);
+assert.match(source, /SOURCE_DOM_MODE \? '' : r\.width\.toFixed\(1\)/);
+assert.match(source, /task\.sourceTypographyCommitted = true/);
+console.log('PASS v6.0.8 measures DOM reflow without restarting completed layers after authored typography commits');

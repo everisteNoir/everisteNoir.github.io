@@ -1,4 +1,4 @@
-"""Chromium regression runner for the DOM-native EveristeNoir Swarm Engine v6.0.5.
+"""Chromium regression runner for the DOM-native EveristeNoir Swarm Engine v6.0.8.
 
 Requirements:
   pip install playwright
@@ -14,6 +14,7 @@ Run from the package root:
   python tests/run-playwright-regressions.py --only mobile-bottom
   python tests/run-playwright-regressions.py --only structure
   python tests/run-playwright-regressions.py --only ruler
+  python tests/run-playwright-regressions.py --only dynamic-lifecycle
 
 Each scenario gets a fresh Chromium process to isolate canvas/compositor state.
 """
@@ -30,9 +31,11 @@ ENGINE = (ROOT / 'js' / 'everisteNoir-engine.js').read_text(encoding='utf-8')
 INDEX = (ROOT / 'index.html').read_text(encoding='utf-8')
 CSS = (ROOT / 'css' / 'style.css').read_text(encoding='utf-8')
 TYPING_FIXTURE = (ROOT / 'tests' / 'typing-regression.html').read_text(encoding='utf-8')
+NATIVE_TYPOGRAPHY_FIXTURE = (ROOT / 'tests' / 'typography-native-regression.html').read_text(encoding='utf-8')
 STRUCTURE_FIXTURE = (ROOT / 'tests' / 'structure-recognition-regression.html').read_text(encoding='utf-8')
 SOURCE_FIXTURE = (ROOT / 'tests' / 'source-dom-regression.html').read_text(encoding='utf-8')
 COPY_FIXTURE = (ROOT / 'tests' / 'copy-paste-regression.html').read_text(encoding='utf-8')
+DYNAMIC_FIXTURE = (ROOT / 'tests' / 'dynamic-lifecycle-regression.html').read_text(encoding='utf-8')
 
 
 def launch_options() -> dict:
@@ -92,7 +95,7 @@ def viewport_test(playwright, width: int, height: int, start: str) -> dict:
       workerCount: EveristeNoirSwarm.workerCount,
       tasks: EveristeNoirSwarm.taskStates.map(t => ({id:t.id,y:t.y,state:t.state,hidden:t.hiddenByEngine,mask:t.sourceMaskMode}))
     })''')
-    assert initial['version'] == '6.0.5', initial
+    assert initial['version'] == '6.0.8', initial
     assert initial['metrics']['sourceDomMode'] is True, initial
     assert initial['metrics']['handoffMode'] == 'source-dom-in-place', initial
     assert initial['metrics']['copyRenderCount'] == 0 and initial['metrics']['morphTransitionCount'] == 0, initial
@@ -127,8 +130,15 @@ def viewport_test(playwright, width: int, height: int, start: str) -> dict:
       states: EveristeNoirSwarm.taskStates.map(t => ({id:t.id,state:t.state})) })''')
     revisit_states = {t['id']: t['state'] for t in revisit['states']}
     retained_done = sum(1 for task_id in initial_done_ids if revisit_states.get(task_id) == 'done')
+    regressed_ids = [task_id for task_id in initial_done_ids if revisit_states.get(task_id) != 'done']
+    regressed_details = page.evaluate('''(ids) => ids.map(id => {
+      const t = EveristeNoirSwarm.taskStates.find(task => task.id === id);
+      return t ? {id:t.id,elementId:t.elementId,kind:t.kind,state:t.state,progress:t.progress,
+        sourceTypographyCommitted:t.sourceTypographyCommitted,sourceFormattedOwnerCount:t.sourceFormattedOwnerCount,
+        sourceOwnerTypography:t.sourceOwnerTypography,formatRuns:t.formatRuns,hidden:t.hiddenByEngine} : {id,missing:true};
+    })''', regressed_ids)
     assert revisit['refreshCount'] == 1, revisit
-    assert retained_done == len(initial_done_ids), f'completed tasks regressed: {retained_done}/{len(initial_done_ids)}'
+    assert retained_done == len(initial_done_ids), {'retained':retained_done,'initial':len(initial_done_ids),'regressed':regressed_details,'metrics':after_scroll['metrics']}
     assert not errors, errors
     result = {
       'viewport': f'{width}x{height}', 'start': start, 'initialScrollY': initial_scroll,
@@ -151,9 +161,10 @@ def source_dom_test(playwright) -> dict:
     errors = attach_errors(page)
     page.set_content(SOURCE_FIXTURE, wait_until='load')
     page.evaluate('''() => {
+      const heading = document.querySelector('#source-heading');
       window.__sourceRefs = {
         root: document.querySelector('[data-site-shell]'),
-        heading: document.querySelector('#source-heading'),
+        heading,
         textNode: document.querySelector('#source-heading em').firstChild,
         frame: document.querySelector('#source-frame'),
         image: document.querySelector('#source-image'),
@@ -167,6 +178,16 @@ def source_dom_test(playwright) -> dict:
         copyColor: getComputedStyle(document.querySelector('#source-copy')).color,
         copyTextShadow: getComputedStyle(document.querySelector('#source-copy')).textShadow,
         linkColor: getComputedStyle(document.querySelector('#source-link')).color,
+        bodyFont: getComputedStyle(document.body).fontFamily,
+        headingTypingFont: getComputedStyle(heading).fontFamily,
+        headingTypingWeight: getComputedStyle(heading).fontWeight,
+        headingTypingStyle: getComputedStyle(heading).fontStyle,
+        headingEmTypingFont: getComputedStyle(heading.querySelector('em')).fontFamily,
+        headingEmTypingWeight: getComputedStyle(heading.querySelector('em')).fontWeight,
+        headingEmTypingStyle: getComputedStyle(heading.querySelector('em')).fontStyle,
+        copyTypingFont: getComputedStyle(document.querySelector('#source-copy')).fontFamily,
+        copyTypingWeight: getComputedStyle(document.querySelector('#source-copy')).fontWeight,
+        copyTypingStyle: getComputedStyle(document.querySelector('#source-copy')).fontStyle,
         imageCount: document.images.length,
         rootRect: (() => { const r=document.querySelector('[data-site-shell]').getBoundingClientRect(); return [r.x,r.y,r.width,r.height]; })(),
         headingRect: (() => { const r=document.querySelector('#source-heading').getBoundingClientRect(); return [r.x,r.y,r.width,r.height]; })(),
@@ -209,6 +230,16 @@ def source_dom_test(playwright) -> dict:
         copyColor: refs.copyColor,
         copyTextShadow: refs.copyTextShadow,
         linkColor: refs.linkColor,
+        bodyFont: getComputedStyle(document.body).fontFamily,
+        headingTypingFont: getComputedStyle(heading).fontFamily,
+        headingTypingWeight: getComputedStyle(heading).fontWeight,
+        headingTypingStyle: getComputedStyle(heading).fontStyle,
+        headingEmTypingFont: getComputedStyle(heading.querySelector('em')).fontFamily,
+        headingEmTypingWeight: getComputedStyle(heading.querySelector('em')).fontWeight,
+        headingEmTypingStyle: getComputedStyle(heading.querySelector('em')).fontStyle,
+        copyTypingFont: getComputedStyle(document.querySelector('#source-copy')).fontFamily,
+        copyTypingWeight: getComputedStyle(document.querySelector('#source-copy')).fontWeight,
+        copyTypingStyle: getComputedStyle(document.querySelector('#source-copy')).fontStyle,
         headingHighlightColor: getComputedStyle(heading.querySelector('em'), '::highlight(everisteNoirSourceTyping)').color,
         copyHighlightColor: getComputedStyle(document.querySelector('#source-copy'), '::highlight(everisteNoirSourceTyping)').color,
         copyHighlightTextShadow: getComputedStyle(document.querySelector('#source-copy'), '::highlight(everisteNoirSourceTyping)').textShadow,
@@ -254,12 +285,20 @@ def source_dom_test(playwright) -> dict:
         tasks: EveristeNoirSwarm.taskStates.filter(t => t.state === 'active').map(t => ({kind:t.kind, id:t.id, mask:t.sourceMaskMode, textVisible:t.sourceVisibleCount}))
       };
     }''')
-    assert first['version'] == '6.0.5' and first['sourceDomMode'], first
+    assert first['version'] == '6.0.8' and first['sourceDomMode'], first
     assert first['highlightSupported'] and first['highlightCount'] > 0 and first['highlightedText'], first
     assert first['sourceOwnerStyleCount'] > 0, first
-    assert first['headingHighlightColor'] == first['headingColor'], first
-    assert first['copyHighlightColor'] == first['copyColor'], first
-    assert first['copyHighlightTextShadow'] == first['copyTextShadow'], first
+    # Typing is intentionally neutral: white, regular, upright, and set in
+    # the site's computed default face. Authored formatting is restored only
+    # in the later visible selection/apply phase.
+    assert first['headingHighlightColor'] == 'rgb(255, 255, 255)', first
+    assert first['copyHighlightColor'] == 'rgb(255, 255, 255)', first
+    assert first['copyHighlightTextShadow'] == 'none', first
+    assert first['headingTypingFont'] == first['bodyFont'], first
+    assert first['headingEmTypingFont'] == first['bodyFont'], first
+    assert first['copyTypingFont'] == first['bodyFont'], first
+    assert first['headingTypingWeight'] == first['headingEmTypingWeight'] == first['copyTypingWeight'] == '400', first
+    assert first['headingTypingStyle'] == first['headingEmTypingStyle'] == first['copyTypingStyle'] == 'normal', first
     assert first['sourceCaretCount'] > 0 and first['sourceTextMaskCount'] > 0, first
     assert first['sameRoot'] and first['sameHeading'] and first['sameTextNode'] and first['sameFrame'] and first['sameImage'] and first['sameClippedElement'] and first['sameMaskOwnedElement'], first
     assert first['textUnchanged'] and first['imageCountUnchanged'], first
@@ -427,8 +466,9 @@ def typing_test(playwright) -> dict:
         formatsApplied: EveristeNoirSwarm.metrics.formatAppliedCount,
         hyperlinksQueued: EveristeNoirSwarm.metrics.hyperlinkCount,
         hyperlinkTasks: EveristeNoirSwarm.metrics.hyperlinkTaskCount,
+        sourceHrefs: [...document.querySelectorAll('a[href]')].map(a => a.getAttribute('href')),
         workerCount: EveristeNoirSwarm.workerCount,
-        sourceFontMode: 'original-computed-font-preserved',
+        sourceFontMode: 'site-default-during-typing-then-authored-format',
         copyRenderCount: EveristeNoirSwarm.metrics.copyRenderCount,
         sourceCanvasContentPaintCount: EveristeNoirSwarm.metrics.sourceCanvasContentPaintCount,
         handoffMode: EveristeNoirSwarm.metrics.handoffMode
@@ -441,8 +481,8 @@ def typing_test(playwright) -> dict:
     assert result['sourceTextUnchanged'], result
     assert result['hyperlinksQueued'] > 0 and result['hyperlinkTasks'] > 0, result
     assert result['copyRenderCount'] == 0 and result['handoffMode'] == 'source-dom-in-place', result
-    # The true source font is preserved; the engine does not temporarily
-    # reflow the original DOM to imitate a second Arial layout.
+    # The source DOM is typed in the site's default face first. Authored font
+    # family and emphasis return only after their explicit selection/apply pass.
     page.wait_for_function('''() => {
       const text = EveristeNoirSwarm.taskStates.filter(t => t.kind === 'text');
       const formats = EveristeNoirSwarm.metrics.formatRunCount;
@@ -450,8 +490,11 @@ def typing_test(playwright) -> dict:
       const pending = text.reduce((n,t)=>n+(t.formatRuns||[]).filter(r=>!r.applied).length,0);
       return text.length > 0 && text.every(t => t.state === 'done') && formats > 0 && applied >= formats && pending === 0;
     }''', timeout=90000)
+    page.wait_for_function("EveristeNoirSwarm.taskStates.some(t => t.linkReview?.stage === 'link-attached' && t.linkReview.committed)", timeout=25000)
     final = page.evaluate('''() => ({
       textTasksDone: EveristeNoirSwarm.taskStates.filter(t=>t.kind==='text').every(t=>t.state==='done'),
+      linkReviews: EveristeNoirSwarm.taskStates.filter(t=>t.linkReview).map(t=>t.linkReview),
+      sourceHrefs: [...document.querySelectorAll('a[href]')].map(a => a.getAttribute('href')),
       formatsQueued: EveristeNoirSwarm.metrics.formatRunCount,
       formatsApplied: EveristeNoirSwarm.metrics.formatAppliedCount,
       formatPending: EveristeNoirSwarm.taskStates.reduce((n,t)=>n+(t.formatRuns||[]).filter(r=>!r.applied).length,0),
@@ -461,10 +504,121 @@ def typing_test(playwright) -> dict:
     })''')
     assert final['textTasksDone'] and final['formatsQueued'] > 0 and final['formatsApplied'] >= final['formatsQueued'], final
     assert final['formatPending'] == 0 and final['copyRenderCount'] == 0, final
+    assert any(link['stage'] == 'link-attached' and link['committed'] for link in final['linkReviews']), final
+    assert final['sourceHrefs'] == result['sourceHrefs'] and final['sourceHrefs'], final
     assert not errors, errors
     page.close(); browser.close()
     return {'duringNativeTyping': result, 'afterTextCommit': final, 'errors': errors}
 
+
+def native_typography_test(playwright) -> dict:
+    """Verify the complete live-DOM typography sequence, not just counters."""
+    browser = playwright.chromium.launch(**launch_options())
+    page = browser.new_page(viewport={'width': 1100, 'height': 800})
+    errors = attach_errors(page)
+    page.set_content(NATIVE_TYPOGRAPHY_FIXTURE, wait_until='load')
+    page.add_script_tag(content=ENGINE)
+    page.wait_for_function("window.EveristeNoirSwarm?.version === '6.0.8'", timeout=10000)
+    page.wait_for_function('''() => {
+      const highlight = CSS.highlights?.get('everisteNoirSourceTyping');
+      return !!highlight && highlight.size > 0
+        && EveristeNoirSwarm.taskStates.some(task => task.kind === 'text'
+          && task.state === 'active' && task.sourceVisibleCount > 0);
+    }''', timeout=18000)
+    typing = page.evaluate('''() => {
+      const api = EveristeNoirSwarm;
+      const bodyFont = getComputedStyle(document.body).fontFamily;
+      const siteDefaultFont = getComputedStyle(document.querySelector('[data-site-shell]')).fontFamily;
+      const owners = [...document.querySelectorAll('[data-everiste-source-text-owner-id]')];
+      const styleSamples = owners.map(owner => ({
+        tag: owner.tagName,
+        family: getComputedStyle(owner).fontFamily,
+        weight: getComputedStyle(owner).fontWeight,
+        style: getComputedStyle(owner).fontStyle
+      }));
+      const ranges = [...(CSS.highlights.get('everisteNoirSourceTyping') || [])];
+      return {
+        version: api.version,
+        bodyFont,
+        siteDefaultFont,
+        styleSamples,
+        highlightedText: ranges.map(range => range.toString()).join(''),
+        highlightedRangeCount: ranges.length,
+        activeText: api.taskStates.filter(task => task.kind === 'text' && task.state === 'active')
+          .map(task => ({ visible: task.sourceVisibleCount, caretInline: task.typingCaretInline })),
+        sourceDomMode: api.metrics.sourceDomMode,
+        sourceCanvasContentPaintCount: api.metrics.sourceCanvasContentPaintCount
+      };
+    }''')
+    assert typing['highlightedText'] and typing['highlightedRangeCount'] > 0, typing
+    assert typing['activeText'] and any(row['visible'] > 0 and row['caretInline'] for row in typing['activeText']), typing
+    assert typing['styleSamples'], typing
+    assert typing['siteDefaultFont'] != typing['bodyFont'], typing
+    assert all(row['family'] == typing['siteDefaultFont'] and row['weight'] == '400' and row['style'] == 'normal'
+      for row in typing['styleSamples']), typing
+    assert typing['sourceDomMode'] and typing['sourceCanvasContentPaintCount'] == 0, typing
+    page.screenshot(path=str(ROOT / 'previews' / 'typography-site-default-typing.png'))
+
+    selections = []
+    for label, phrase in [('plain', 'Plain text,'), ('bold', 'bold text'), ('italic', 'italic text')]:
+        page.wait_for_function("(phrase) => [...(CSS.highlights?.get('everisteNoirSourceFormatSelection') || [])].some(range => range.toString().includes(phrase))", arg=phrase, timeout=45000)
+        snapshot = page.evaluate('''() => {
+          const ranges = [...(CSS.highlights.get('everisteNoirSourceFormatSelection') || [])];
+          const first = ranges[0];
+          const owner = first?.startContainer?.parentElement;
+          return {
+            selectedText: ranges.map(range => range.toString()).join(''),
+            selectedRangeCount: ranges.length,
+            selectedFamily: owner ? getComputedStyle(owner).fontFamily : null,
+            bodyFont: getComputedStyle(document.body).fontFamily,
+            siteDefaultFont: getComputedStyle(document.querySelector('[data-site-shell]')).fontFamily,
+            selectedWeight: owner ? getComputedStyle(owner).fontWeight : null,
+            selectedStyle: owner ? getComputedStyle(owner).fontStyle : null
+          };
+        }''')
+        assert phrase in snapshot['selectedText'], {'label': label, **snapshot}
+        assert snapshot['selectedFamily'] == snapshot['siteDefaultFont'], {'label': label, **snapshot}
+        assert snapshot['selectedWeight'] == '400' and snapshot['selectedStyle'] == 'normal', {'label': label, **snapshot}
+        page.screenshot(path=str(ROOT / 'previews' / f'typography-{label}-selection.png'))
+        selections.append({'label': label, **snapshot})
+    selected = selections
+
+    page.wait_for_function('''() => {
+      const tasks = EveristeNoirSwarm.taskStates.filter(task => task.kind === 'text');
+      return tasks.length > 0 && tasks.every(task => task.state === 'done'
+        && task.formatRuns.every(run => run.applied))
+        && EveristeNoirSwarm.metrics.formatAppliedCount >= EveristeNoirSwarm.metrics.formatRunCount;
+    }''', timeout=55000)
+    final = page.evaluate('''() => {
+      const heading = document.querySelector('#test-heading');
+      const bold = document.querySelector('#bold-run');
+      const italic = document.querySelector('#italic-run');
+      const style = element => ({ family: getComputedStyle(element).fontFamily,
+        weight: getComputedStyle(element).fontWeight, fontStyle: getComputedStyle(element).fontStyle });
+      return {
+        heading: style(heading), bold: style(bold), italic: style(italic),
+        queued: EveristeNoirSwarm.metrics.formatRunCount,
+        applied: EveristeNoirSwarm.metrics.formatAppliedCount,
+        selectionCleared: !CSS.highlights.get('everisteNoirSourceFormatSelection')
+          || CSS.highlights.get('everisteNoirSourceFormatSelection').size === 0,
+        sourceCanvasContentPaintCount: EveristeNoirSwarm.metrics.sourceCanvasContentPaintCount,
+        sourceDomMode: EveristeNoirSwarm.metrics.sourceDomMode,
+        formatEvents: window.__nativeFormatEvents || [],
+        originalTextNodeSame: window.__nativeTextNode === heading.firstChild
+      };
+    }''')
+    assert 'Georgia' in final['heading']['family'], final
+    assert final['bold']['weight'] == '700', final
+    assert final['italic']['fontStyle'] == 'italic', final
+    assert final['queued'] > 0 and final['applied'] >= final['queued'], final
+    format_flags = {flag for event in final['formatEvents'] for flag in (event.get('flags') or [])}
+    assert {'FONT', 'BOLD', 'ITALIC'}.issubset(format_flags), final
+    assert final['originalTextNodeSame'], final
+    assert final['selectionCleared'] and final['sourceDomMode'] and final['sourceCanvasContentPaintCount'] == 0, final
+    assert not errors, errors
+    page.screenshot(path=str(ROOT / 'previews' / 'typography-formatted-final.png'))
+    page.close(); browser.close()
+    return {'duringSiteDefaultTyping': typing, 'formatSelectionSequence': selected, 'afterAuthoredFormatting': final, 'errors': errors}
 
 def copy_paste_tool_test(playwright) -> dict:
     browser = playwright.chromium.launch(**launch_options())
@@ -482,7 +636,7 @@ def copy_paste_tool_test(playwright) -> dict:
       };
     }""")
     page.add_script_tag(content=ENGINE)
-    page.wait_for_function("!!window.EveristeNoirSwarm && EveristeNoirSwarm.version === '6.0.5'", timeout=10000)
+    page.wait_for_function("!!window.EveristeNoirSwarm && EveristeNoirSwarm.version === '6.0.8'", timeout=10000)
     page.wait_for_function("""() => {
       const task = EveristeNoirSwarm.taskStates.find(t => t.elementId === 'copy-target' && t.kind === 'frame');
       return task && task.duplicateMasterElementId === 'copy-master' && task.duplicateIndex === 1
@@ -569,6 +723,166 @@ def structure_recognition_test(playwright) -> dict:
     return {'textTaskCount': len(result), 'semanticHeadings': len(semantic), 'namedStructureHeadings': len(named), 'ordinaryParagraphs': len(paragraph), 'tasks': result, 'errors': errors}
 
 
+def dynamic_lifecycle_test(playwright) -> dict:
+    browser = playwright.chromium.launch(**launch_options())
+    page = browser.new_page(viewport={'width': 1100, 'height': 920})
+    errors = attach_errors(page)
+    page.set_content(DYNAMIC_FIXTURE, wait_until='load')
+    page.evaluate("window.__rootRef = document.querySelector('#site'); window.__headerRef = document.querySelector('#original-header'); window.__headingTextRef = document.querySelector('#original-heading').firstChild;")
+    page.add_script_tag(content=ENGINE)
+    page.wait_for_function('!!window.EveristeNoirSwarm', timeout=10000)
+    page.wait_for_function("EveristeNoirSwarm.state === 'ambient' && EveristeNoirSwarm.completedCount === EveristeNoirSwarm.taskCount && EveristeNoirSwarm.ambientMoteCount > 0", timeout=60000)
+    initial = page.evaluate('''() => ({
+      version: EveristeNoirSwarm.version,
+      state: EveristeNoirSwarm.state,
+      taskCount: EveristeNoirSwarm.taskCount,
+      completedCount: EveristeNoirSwarm.completedCount,
+      refreshCount: EveristeNoirSwarm.metrics.refreshCount,
+      ambientMoteCount: EveristeNoirSwarm.ambientMoteCount,
+      overlayConnected: EveristeNoirSwarm.overlayConnected,
+      renderMode: EveristeNoirSwarm.metrics.renderMode,
+      originalHref: document.querySelector('#original-link').getAttribute('href'),
+      rootSame: window.__rootRef === document.querySelector('#site'),
+      headerSame: window.__headerRef === document.querySelector('#original-header'),
+      textNodeSame: window.__headingTextRef === document.querySelector('#original-heading').firstChild,
+      agents: EveristeNoirSwarm.agents.map(a => ({x:a.x,y:a.y})),
+      motes: EveristeNoirSwarm.motes.map(m => ({x:m.x,y:m.y}))
+    })''')
+    assert initial['version'] == '6.0.8' and initial['state'] == 'ambient', initial
+    assert initial['taskCount'] > 0 and initial['completedCount'] == initial['taskCount'], initial
+    assert initial['ambientMoteCount'] > 0 and initial['overlayConnected'], initial
+    assert initial['renderMode'] == 'ambient-agents-only', initial
+    assert initial['rootSame'] and initial['headerSame'] and initial['textNodeSame'], initial
+    assert initial['originalHref'] == 'https://example.com/reference', initial
+    page.wait_for_timeout(700)
+    ambient_motion = page.evaluate('''(before) => {
+      const afterAgents = EveristeNoirSwarm.agents.map(a => ({x:a.x,y:a.y}));
+      const afterMotes = EveristeNoirSwarm.motes.map(m => ({x:m.x,y:m.y}));
+      const distances = [];
+      before.agents.forEach((p,i) => { const q=afterAgents[i]; if(q) distances.push(Math.hypot(q.x-p.x,q.y-p.y)); });
+      before.motes.forEach((p,i) => { const q=afterMotes[i]; if(q) distances.push(Math.hypot(q.x-p.x,q.y-p.y)); });
+      return { maxParticleDelta: Math.max(0,...distances), agentCount: afterAgents.length, moteCount: afterMotes.length };
+    }''', initial)
+    assert ambient_motion['maxParticleDelta'] > .15, ambient_motion
+
+    page.evaluate('''() => {
+      window.__reactivated = null;
+      window.addEventListener('everiste:swarm:buildreactivated', e => { window.__reactivated = {taskCount:e.detail.taskCount,pendingCount:e.detail.pendingCount}; }, {once:true});
+      const section = document.createElement('section');
+      section.className = 'card'; section.id = 'dynamic-added';
+      section.innerHTML = '<h2 id="dynamic-heading">A newly inserted section</h2><p id="dynamic-copy">The observer must discover and build this content without a reload or a replacement page.</p><a id="dynamic-link" href="https://example.com/dynamic">Dynamic destination</a>';
+      document.querySelector('#site').append(section);
+      window.__dynamicSectionRef = section;
+      window.__dynamicHeadingRef = section.querySelector('#dynamic-heading');
+      window.__dynamicTextRef = section.querySelector('#dynamic-copy').firstChild;
+    }''')
+    page.wait_for_function('EveristeNoirSwarm.metrics.refreshCount > 0 && EveristeNoirSwarm.taskStates.some(t => t.elementId === "dynamic-heading")', timeout=15000)
+    discovered = page.evaluate('''() => ({
+      state:EveristeNoirSwarm.state,
+      refreshCount:EveristeNoirSwarm.metrics.refreshCount,
+      taskCount:EveristeNoirSwarm.taskCount,
+      completedCount:EveristeNoirSwarm.completedCount,
+      reactivated:window.__reactivated,
+      dynamicTasks:EveristeNoirSwarm.taskStates.filter(t => ['dynamic-added','dynamic-heading','dynamic-copy'].includes(t.elementId)).map(t => ({id:t.id,elementId:t.elementId,state:t.state,hidden:t.hiddenByEngine})),
+      rootSame:window.__rootRef === document.querySelector('#site'),
+      sectionSame:window.__dynamicSectionRef === document.querySelector('#dynamic-added'),
+      headingSame:window.__dynamicHeadingRef === document.querySelector('#dynamic-heading'),
+      textNodeSame:window.__dynamicTextRef === document.querySelector('#dynamic-copy').firstChild,
+      originalHeaderSame:window.__headerRef === document.querySelector('#original-header'),
+      originalTextNodeSame:window.__headingTextRef === document.querySelector('#original-heading').firstChild,
+      copyRenderCount:EveristeNoirSwarm.metrics.copyRenderCount,
+      canvasContentPaints:EveristeNoirSwarm.metrics.sourceCanvasContentPaintCount,
+      morphTransitionCount:EveristeNoirSwarm.metrics.morphTransitionCount
+    })''')
+    assert discovered['refreshCount'] >= 1 and discovered['taskCount'] > initial['taskCount'], discovered
+    assert discovered['rootSame'] and discovered['sectionSame'] and discovered['headingSame'] and discovered['textNodeSame'], discovered
+    assert discovered['originalHeaderSame'] and discovered['originalTextNodeSame'], discovered
+    assert discovered['copyRenderCount'] == 0 and discovered['canvasContentPaints'] == 0 and discovered['morphTransitionCount'] == 0, discovered
+    page.wait_for_function("EveristeNoirSwarm.state === 'ambient' && EveristeNoirSwarm.completedCount === EveristeNoirSwarm.taskCount", timeout=60000)
+    final = page.evaluate('''() => ({
+      state:EveristeNoirSwarm.state,
+      finished:EveristeNoirSwarm.finished,
+      ambientMode:EveristeNoirSwarm.ambientMode,
+      taskCount:EveristeNoirSwarm.taskCount,
+      completedCount:EveristeNoirSwarm.completedCount,
+      refreshCount:EveristeNoirSwarm.metrics.refreshCount,
+      renderMode:EveristeNoirSwarm.metrics.renderMode,
+      dynamicVisible:getComputedStyle(document.querySelector('#dynamic-added')).visibility !== 'hidden',
+      dynamicText:document.querySelector('#dynamic-copy').textContent,
+      dynamicHref:document.querySelector('#dynamic-link').getAttribute('href'),
+      rootSame:window.__rootRef === document.querySelector('#site'),
+      sectionSame:window.__dynamicSectionRef === document.querySelector('#dynamic-added'),
+      overlayConnected:EveristeNoirSwarm.overlayConnected,
+      ambientMoteCount:EveristeNoirSwarm.ambientMoteCount,
+      copyRenderCount:EveristeNoirSwarm.metrics.copyRenderCount,
+      canvasContentPaints:EveristeNoirSwarm.metrics.sourceCanvasContentPaintCount,
+      morphTransitionCount:EveristeNoirSwarm.metrics.morphTransitionCount
+    })''')
+    assert final['state'] == 'ambient' and final['finished'] and final['ambientMode'], final
+    assert final['taskCount'] > initial['taskCount'] and final['completedCount'] == final['taskCount'], final
+    assert final['dynamicVisible'] and 'without a reload' in final['dynamicText'], final
+    assert final['dynamicHref'] == 'https://example.com/dynamic', final
+    assert final['rootSame'] and final['sectionSame'] and final['overlayConnected'] and final['ambientMoteCount'] > 0, final
+    assert final['renderMode'] == 'ambient-agents-only', final
+    assert final['copyRenderCount'] == 0 and final['canvasContentPaints'] == 0 and final['morphTransitionCount'] == 0, final
+
+    # Public lifecycle contract: pause freezes the renderer without changing
+    # the real DOM; resume returns to ambient motion; destroy removes only the
+    # overlay/runtime styles and leaves original source nodes visible.
+    page.evaluate('EveristeNoirSwarm.pause()')
+    page.wait_for_function("EveristeNoirSwarm.state === 'paused'", timeout=3000)
+    paused = page.evaluate('''() => ({
+      state:EveristeNoirSwarm.state,
+      frames:EveristeNoirSwarm.metrics.frames,
+      agentPositions:EveristeNoirSwarm.agents.map(a => [a.x,a.y]),
+      rootSame:window.__rootRef === document.querySelector('#site'),
+      headerSame:window.__headerRef === document.querySelector('#original-header'),
+      textNodeSame:window.__headingTextRef === document.querySelector('#original-heading').firstChild
+    })''')
+    page.wait_for_timeout(260)
+    paused_after = page.evaluate('''() => ({
+      state:EveristeNoirSwarm.state,
+      frames:EveristeNoirSwarm.metrics.frames,
+      agentPositions:EveristeNoirSwarm.agents.map(a => [a.x,a.y])
+    })''')
+    assert paused['state'] == 'paused' and paused_after['frames'] == paused['frames'], {'before':paused,'after':paused_after}
+    assert paused['rootSame'] and paused['headerSame'] and paused['textNodeSame'], paused
+
+    page.evaluate('EveristeNoirSwarm.resume()')
+    page.wait_for_function("EveristeNoirSwarm.state === 'ambient'", timeout=5000)
+    page.wait_for_timeout(220)
+    resumed = page.evaluate('''(before) => ({
+      state:EveristeNoirSwarm.state,
+      frames:EveristeNoirSwarm.metrics.frames,
+      agentPositions:EveristeNoirSwarm.agents.map(a => [a.x,a.y]),
+      rootSame:window.__rootRef === document.querySelector('#site')
+    })''', paused_after)
+    movement = max((abs(a[0]-b[0])+abs(a[1]-b[1]) for a,b in zip(paused_after['agentPositions'],resumed['agentPositions'])), default=0)
+    assert resumed['state'] == 'ambient' and resumed['frames'] > paused_after['frames'] and movement > .05, {'resumed':resumed,'movement':movement}
+    assert resumed['rootSame'], resumed
+
+    page.evaluate('EveristeNoirSwarm.destroy()')
+    destroyed = page.evaluate('''() => ({
+      overlayPresent:!!document.querySelector('.noir-swarm-overlay-host'),
+      rootSame:window.__rootRef === document.querySelector('#site'),
+      headerSame:window.__headerRef === document.querySelector('#original-header'),
+      textNodeSame:window.__headingTextRef === document.querySelector('#original-heading').firstChild,
+      rootVisibility:getComputedStyle(document.querySelector('#site')).visibility,
+      rootOpacity:getComputedStyle(document.querySelector('#site')).opacity,
+      headerVisibility:getComputedStyle(document.querySelector('#original-header')).visibility,
+      linkHref:document.querySelector('#original-link').getAttribute('href'),
+      dynamicHref:document.querySelector('#dynamic-link').getAttribute('href'),
+      engineBuildingClass:document.documentElement.classList.contains('swarm-building')
+    })''')
+    assert not destroyed['overlayPresent'] and destroyed['rootSame'] and destroyed['headerSame'] and destroyed['textNodeSame'], destroyed
+    assert destroyed['rootVisibility'] == 'visible' and destroyed['rootOpacity'] == '1' and destroyed['headerVisibility'] == 'visible', destroyed
+    assert destroyed['linkHref'] == 'https://example.com/reference' and destroyed['dynamicHref'] == 'https://example.com/dynamic', destroyed
+    assert not destroyed['engineBuildingClass'], destroyed
+    assert not errors, errors
+    page.close(); browser.close()
+    return {'initialAmbient': initial, 'ambientMotion': ambient_motion, 'dynamicDiscovery': discovered, 'dynamicAmbientAgain': final, 'paused': paused, 'pausedAfter': paused_after, 'resumed': resumed, 'resumeMovement': movement, 'destroyed': destroyed, 'errors': errors}
+
+
 def ruler_test(playwright) -> dict:
     browser = playwright.chromium.launch(**launch_options())
     page = browser.new_page(viewport={'width': 1100, 'height': 820})
@@ -634,8 +948,8 @@ def ruler_test(playwright) -> dict:
     return {'duringMeasurement': active, 'afterSnapRetraction': retracted, 'afterScroll': final, 'errors': errors}
 
 
-parser = argparse.ArgumentParser(description='Run DOM-native v6.0.5 Chromium regressions.')
-parser.add_argument('--only', choices=['source-dom','source-elements','typing','copy-paste','desktop-top','desktop-bottom','mobile-top','mobile-bottom','structure','ruler','all'], default='source-dom')
+parser = argparse.ArgumentParser(description='Run DOM-native v6.0.8 Chromium regressions.')
+parser.add_argument('--only', choices=['source-dom','source-elements','typing','typography','copy-paste','desktop-top','desktop-bottom','mobile-top','mobile-bottom','structure','ruler','dynamic-lifecycle','all'], default='source-dom')
 args = parser.parse_args()
 
 with sync_playwright() as playwright:
@@ -643,22 +957,24 @@ with sync_playwright() as playwright:
       'sourceDomInPlace': lambda: source_dom_test(playwright),
       'sourceElementsInPlace': lambda: source_element_reveal_test(playwright),
       'wordLikeNativeTyping': lambda: typing_test(playwright),
+      'nativeTypographySequence': lambda: native_typography_test(playwright),
       'nativeCopyPasteTool': lambda: copy_paste_tool_test(playwright),
       'desktopTopFirst': lambda: viewport_test(playwright, 1280, 800, 'top'),
       'desktopBottomFirst': lambda: viewport_test(playwright, 1280, 800, 'bottom'),
       'mobileTopFirst': lambda: viewport_test(playwright, 390, 844, 'top'),
       'mobileBottomFirst': lambda: viewport_test(playwright, 390, 844, 'bottom'),
       'structureRecognition': lambda: structure_recognition_test(playwright),
-      'onDemandRuler': lambda: ruler_test(playwright)
+      'onDemandRuler': lambda: ruler_test(playwright),
+      'dynamicDomAndAmbientLifecycle': lambda: dynamic_lifecycle_test(playwright)
     }
     selected = {
-      'source-dom':['sourceDomInPlace'], 'source-elements':['sourceElementsInPlace'], 'typing':['wordLikeNativeTyping'],
+      'source-dom':['sourceDomInPlace'], 'source-elements':['sourceElementsInPlace'], 'typing':['wordLikeNativeTyping'], 'typography':['nativeTypographySequence'],
       'copy-paste':['nativeCopyPasteTool'],
       'desktop-top':['desktopTopFirst'], 'desktop-bottom':['desktopBottomFirst'],
       'mobile-top':['mobileTopFirst'], 'mobile-bottom':['mobileBottomFirst'],
-      'structure':['structureRecognition'], 'ruler':['onDemandRuler'], 'all':list(cases)
+      'structure':['structureRecognition'], 'ruler':['onDemandRuler'], 'dynamic-lifecycle':['dynamicDomAndAmbientLifecycle'], 'all':list(cases)
     }[args.only]
-    report = {'engine':'6.0.5'}
+    report = {'engine':'6.0.8'}
     for name in selected:
       print(f'Running {name}…', flush=True)
       report[name] = cases[name]()

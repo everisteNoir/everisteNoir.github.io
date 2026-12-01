@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EveristeNoir v6.0.8 — Dynamic DOM & Ambient Lifecycle</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#11110f;color:#f2eee5;font:16px/1.55 Arial,sans-serif}
+#site{width:min(900px,calc(100% - 48px));margin:0 auto;padding:28px 0 100px}
+.card{border:1px solid #514c43;border-radius:9px;background:#191815;padding:22px;margin:0 0 20px}
+h1{font:500 44px/1.05 Georgia,serif;margin:0 0 16px}h2{font:500 28px/1.1 Georgia,serif;margin:0 0 12px}
+p{margin:0 0 12px;color:#ddd6ca;max-width:70ch}a{color:#c8ad84}
+#lower{margin-top:24px;min-height:120px}
+</style>
+<script>
+window.EveristeNoirSwarmConfig={root:'#site',version:'6.0.8',workers:8,maxWorkers:10,speed:3.4,agentSpeed:3.6,typingSpeed:3.1,agentDots:8,typingFontFamily:'site-default',buildPolicy:'visible-viewport-only',buildViewportMargin:.035,workerBudgetMs:9,showHud:false,showInspector:false,showLiveStatus:false,showGuides:true,continuousIdle:true,glowIntensity:.16};
+</script>
+</head>
+<body>
+<main id="site">
+<header class="card" id="original-header">
+<p>ORIGINAL SOURCE HEADER</p>
+<h1 id="original-heading">Geometry, structure and <em>proof.</em></h1>
+<p>The original heading text node and header element must remain the exact same objects for the entire build.</p>
+<a id="original-link" href="https://example.com/reference">Original reference link</a>
+</header>
+<section class="card"><h2>Source section one</h2><p>Build this real paragraph in place and preserve the source layout anchors without painting duplicate content on a canvas.</p></section>
+<section class="card" id="lower"><h2>Viewport frontier section</h2><p>This long document provides a lower paint band for discovery while retaining the original browser scroll position.</p></section>
+</main>
+</body>
+</html>

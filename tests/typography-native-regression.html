@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>v6.0.8 Native typography regression</title>
+<style>
+html,body{margin:0;min-height:100%;background:#111;color:#fff;font:16px/1.5 Arial,sans-serif}
+main{width:min(850px,90vw);margin:60px auto;min-height:650px;font-family:"Trebuchet MS",sans-serif}
+h1{font:400 54px/1.05 Georgia,serif;margin:0 0 24px}
+strong{font-weight:700}em{font-style:italic;color:#d5c29a}
+p{font:400 18px/1.6 Arial,sans-serif;max-width:700px}
+</style>
+<script>
+window.__nativeFormatEvents=[];
+window.addEventListener("everiste:swarm:textformat", event => window.__nativeFormatEvents.push({text:event.detail.text,flags:event.detail.flags}));
+document.addEventListener("DOMContentLoaded", () => { window.__nativeTextNode=document.querySelector("#test-heading").firstChild; });
+window.EveristeNoirSwarmConfig={root:'main',workers:3,maxWorkers:4,speed:4,agentSpeed:3,typingSpeed:3,buildTextColor:'#fff',showHud:false,showInspector:false,showLiveStatus:false,showGuides:true,typingFontFamily:'site-default'};
+</script></head><body><main data-site-shell>
+<h1 id="test-heading">Plain text, <strong id="bold-run">bold text</strong>, and <em id="italic-run">italic text</em>.</h1>
+</main></body></html>

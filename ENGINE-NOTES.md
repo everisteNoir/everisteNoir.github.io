@@ -1,8 +1,8 @@
 # EveristeNoir Swarm Engine — ENGINE NOTES
 
-**Selected runtime:** `v6.0.5` · **Architecture:** source-DOM-native in-place reveal · **Implementation:** standalone browser JavaScript
+**Selected runtime:** `v6.0.8` · **Architecture:** source-DOM-native in-place reveal · **Implementation:** standalone browser JavaScript
 
-The v6.0.5 release adds a source-measured copy-tool gesture for repeated sibling frames. The v6.0.4 ruler and clip/mask behavior is retained. The historical v3–v5 subsystem notes are retained after this current architecture section. They are not instructions to re-enable the previous clone/canvas renderer.
+The v6.0.8 release resolves the initial typing font from the configured content root (or a ShadowRoot host), keeps the visible format-selection → authored font/bold/italic sequence, and exposes each hyperlink editor stage through task diagnostics. It preserves v6.0.7 geometry retention, v6.0.5 repeated-frame copy gestures and v6.0.4 ruler/clip/mask behavior. The historical v3–v5 subsystem notes are retained after this current architecture section. They are not instructions to re-enable the previous clone/canvas renderer.
 
 ## 1. The original website is the renderer
 
@@ -77,7 +77,41 @@ Do not force synchronous layout from render code. Source element boxes, grapheme
 
 Reuse worker/editor/team-coordination scratch collections. Iterate bounded trail/guide registries directly. Avoid per-frame `filter().sort().slice()` chains and new arrays/maps. Do not improve frame cost by dropping geometry, omitting dependencies, reducing source typography or revealing unseen content early.
 
-## 10. Repeated-frame copy tool (v6.0.5)
+
+## 10. Native typography editor pass (v6.0.6)
+
+Text typography is a two-phase operation over the live page's original text nodes:
+
+- `resolveTypingFontFamily()` resolves `site-default` from the configured content root's computed `font-family`; for a ShadowRoot it uses the host. If the root has no local declaration, its computed inherited value naturally falls back to the website's body font. Explicit site config can override it.
+- `ensureSourceTextOwnerRule()` captures the original computed family, weight, font style and variable-font attributes for each source owner.
+- `setOwnerTypographyRule(record, 'typing')` applies the temporary site font, regular 400 weight, upright style and neutral variants. It does not replace font size, line-height or the text node.
+- `updateSourceTextReveal()` progressively adds the measured DOM Ranges to the white typing highlight and places the caret at the current measured source boundary.
+- `updateTextFormatting()` resolves one currently active format run after evaluating all runs. This selection update occurs once per frame (not inside the per-run loop), avoiding a later queued run clearing the selected run.
+- `updateSourceFormatSelection()` adds a native CSS Custom Highlight range for the authored run; the selection is visible while the source owner is still in the site-default, upright/regular typing style.
+- At the apply threshold, `applySourceTextFormatting()` restores the original computed family/weight/style on the exact source owners represented by that run. The format selection is cleared only after the apply action.
+- `measureTasks()` recognizes active engine-managed text typography overrides. Font-transition ResizeObserver measurements are accepted and update the source Range geometry instead of resetting the text task's progress. Genuine content/DOM mutations continue through the existing observer/refresh path.
+
+The independent regression fixture uses a body font of Arial, a content root that sets Trebuchet MS, an authored Georgia heading, a `<strong>` run and an `<em>` run. It asserts Trebuchet MS/400/normal during typing and visible selection, then Georgia, weight 700 and italic after commit. This proves the engine follows the configured website content root rather than assuming `body` always owns the base typeface.
+
+## 11. v6.0.6 telemetry additions
+
+- `metrics.typingFontMode`, `metrics.typingDefaultFontFamily`
+- `metrics.sourceFormatSelectionCount`, `metrics.sourceFormattedOwnerCount`
+- Per task: `sourceVisibleCount`, `sourceOwnerTypography`, `sourceFormatSelected`, `sourceFormattedOwnerCount`, and each format run's flags/stage/applied state.
+
+
+## 12. DOM-native geometry and signature retention (v6.0.7)
+
+A page's computed grid tracks, flex sizing and element rectangles are live layout results, not content identity. A typeface change can legitimately alter a grid row from (for example) 320 px to 347 px without changing the source section or its semantics. Treating that result as a new task caused a completed frame to be reset and replayed after scrolling.
+
+- `taskSignature()` omits measured width/height and resolved `gridTemplateColumns` / `gridTemplateRows` from DOM-native task identity. It continues to track semantic content, media sources, authored paint/style values and explicit build hints.
+- `measureTasks()` always refreshes original document geometry, but a pure geometry delta never resets a source-DOM task. The reveal mask/caret/ruler can use the newly measured bounds while the task's progress and completion remain intact.
+- Genuine text, child, media-source and relevant attribute changes continue through the indexed mutation/blueprint refresh and can reset the affected task. This change is not a blanket suppression of content updates.
+- `taskStates[].sourceTypographyCommitted` and `metrics.sourceTypographyCommittedCount` expose text tasks that have completed the temporary site-default → authored typography commit.
+
+Chromium verification retains all initially completed viewport tasks in top-first and bottom-first runs on desktop and mobile.
+
+## 13. Repeated-frame copy tool (v6.0.5)
 
 Repeated sibling frame tasks retain a master/copy dependency. The DOM-native renderer now visualizes the copy action explicitly:
 
@@ -90,18 +124,31 @@ The wireframe contains no copied text, media, backgrounds, borders or page pixel
 
 New diagnostics: `metrics.copyToolPaintCount`, `metrics.duplicateFrameCount`, and `taskStates[].duplicateMasterElementId`, `duplicateIndex`, `copyToolStage`, `copyToolProgress`.
 
-## 11. Runtime diagnostics
+## 14. Runtime diagnostics
 
 - Render/handoff: `metrics.renderMode`, `sourceDomMode`, `copyRenderCount`, `sourceCanvasContentPaintCount`, `finishSnapshotValid`, `morphTransitionCount`, `handoffMode`.
 - Performance: `averageFrameMs`, `lastFrameCostMs`, `geometryMeasureCount`, `initialViewportBuildDurationMs`, `refreshCount`.
-- Ruler: `rulerMode`, `rulerVisible`, `rulerProgress`, `rulerGeometry`, `rulerShellMeasureCount` (always zero in v6.0.5).
-- Tasks: `taskStates[].elementId`, `sourceMaskMode`, `duplicateMasterElementId`, `duplicateIndex`, `copyToolStage`, `copyToolProgress`, `sourceLayoutCaptured`, `sourceAnchorCount`, `typingAnchorErrorPx`, `typingFontSizeLocked`, `typingFrontier`, `caretFrontier`, `hyperlinkCount`, `formatRuns` and `deps`.
+- Ruler: `rulerMode`, `rulerVisible`, `rulerProgress`, `rulerGeometry`, `rulerShellMeasureCount` (always zero in v6.0.7 and later).
+- Tasks: `taskStates[].elementId`, `sourceMaskMode`, `duplicateMasterElementId`, `duplicateIndex`, `copyToolStage`, `copyToolProgress`, `linkReview.stage`, `linkReview.progress`, `linkReview.committed`, `sourceLayoutCaptured`, `sourceAnchorCount`, `typingAnchorErrorPx`, `typingFontSizeLocked`, `typingFrontier`, `caretFrontier`, `hyperlinkCount`, `formatRuns` and `deps`.
 
-## 12. Compatibility boundaries
+## 19. Dynamic DOM and API lifecycle (v6.0.8)
+
+The dynamic-lifecycle fixture covers the complete post-build runtime, not only the initial reveal:
+
+- Build all content in the initial viewport and enter `ambient` with the overlay still connected. Ambient agents/motes continue moving when the visitor is not scrolling.
+- Insert a new semantic section into the original content root. MutationObserver/index discovery increments `refreshCount` once, adds the new frame/text tasks, and reactivates the renderer without reloading the page.
+- Reveal the original inserted section and text nodes, then settle back to `ambient`. Existing root/header/text node identities and original link destinations remain unchanged.
+- `pause()` changes state to `paused` and cancels the animation frame; the frame counter remains stable while paused.
+- `resume()` restarts the frame loop and returns the completed page to ambient motion.
+- `destroy()` disconnects observers, removes the overlay and engine-owned style/visibility state, and restores visible source DOM without replacing original nodes or rewriting links.
+
+The regression asserts `copyRenderCount === 0`, `sourceCanvasContentPaintCount === 0`, and `morphTransitionCount === 0` through dynamic discovery and the second ambient handoff. The fixture keeps its initial tasks in view because the scheduler intentionally does not complete offscreen pending work until the visitor reaches that viewport band; four separate viewport-first scenarios cover top/bottom entry on desktop/mobile.
+
+## 15. Compatibility boundaries
 
 Native text Range reveal requires CSS Custom Highlight. If unavailable, leave source text visible; do not switch to a cloned page renderer. Existing author `mask-image` is not overwritten; if a clipped element also owns a mask that cannot be safely composed, preserve the source-visible state. Closed Shadow DOM, cross-origin iframe internals, protected media and arbitrary Canvas/WebGL drawing commands cannot be inspected through ordinary page JavaScript. Keep the original element and report the limitation instead of inventing an imitation.
 
-## 13. Test workflow
+## 16. Test workflow
 
 Run from the package root:
 
@@ -112,6 +159,7 @@ python -m py_compile tests/run-playwright-regressions.py
 python tests/run-playwright-regressions.py --only source-dom
 python tests/run-playwright-regressions.py --only source-elements
 python tests/run-playwright-regressions.py --only typing
+python tests/run-playwright-regressions.py --only typography
 python tests/run-playwright-regressions.py --only copy-paste
 python tests/run-playwright-regressions.py --only desktop-top
 python tests/run-playwright-regressions.py --only desktop-bottom
@@ -119,13 +167,14 @@ python tests/run-playwright-regressions.py --only mobile-top
 python tests/run-playwright-regressions.py --only mobile-bottom
 python tests/run-playwright-regressions.py --only structure
 python tests/run-playwright-regressions.py --only ruler
+python tests/run-playwright-regressions.py --only dynamic-lifecycle
 ```
 
 Each Chromium scenario should run in its own process. Fixture passes are not a substitute for testing on the live target branch.
 
-## 14. Repository and deployment status
+## 17. Repository and deployment status
 
-This v6.0.5 package was built locally from the source available in this session and the supplied `swarm-site` reference archive. The user's GitHub `draft` branch could not be fetched or modified here. The package has not been committed or deployed to GitHub Pages.
+This v6.0.8 package was built locally from the source available in this session and the supplied `swarm-site` reference archive. The user's GitHub `draft` branch could not be fetched or modified here. The package has not been committed or deployed to GitHub Pages.
 
 # Historical Architecture Appendix
 
@@ -596,3 +645,11 @@ Palette candidates are drawn from the existing page text colors and the engine t
 During preview, shaped text runs are repainted with the active swatch on the reconstruction canvas. On commit, the engine creates a stylesheet rule scoped to the text-bearing parent nodes using a unique `data-everiste-swarm-colors` token. Original computed colors and prior marker attributes are tracked separately. No authored inline style is overwritten. `destroy()` removes every color rule and marker and restores the original rendering. Links and interactive controls are excluded from broad recoloring to preserve semantic contrast and affordance.
 
 The marker attribute is intentionally excluded from content-significant mutation handling. Color commits therefore do not cause a blueprint refresh. `taskStates[].colorReview` exposes stage, active/selected state, progress, preview and chosen colors, options, applied/preserved status and contrast before/after. `textColorReviewCount`, `textColorAppliedCount` and `textColorPreservedCount` are available through the API and metrics. Each decision emits `everiste:swarm:textcolor`.
+
+
+## 18. Root-default typography and hyperlink action diagnostics (v6.0.8)
+
+- `site-default` is now resolved from the configured page content root's computed font stack. This supports design systems where `body` uses one fallback family but the actual site shell sets a different typography family. A ShadowRoot resolves through its host; an unstyled root inherits the normal body stack.
+- The visible typing pass still forces white, regular (400), upright text only for the temporary entry phase. It does not replace source font size, line-height, text nodes or measured source anchors. Authored font family/bold/italic styles still return only after each run is visibly selected.
+- `taskStates[].linkReview` exposes `{ stage, progress, display, committed }`. The hyperlink choreography has observable states: `select-link-text`, `insert---link`, `paste-destination`, `apply-hyperlink`, and `link-attached`. This is a rendering/interaction audit of the actual source anchor; the engine preserves the original `href` rather than guessing or rewriting destinations.
+- Regression fixture intentionally differs the body and root fonts (Arial vs Trebuchet MS) and verifies typing and format selection use the root font, then checks final Georgia / bold / italic styles. The long-copy fixture waits for a committed `link-attached` state and confirms the source `href` is unchanged.

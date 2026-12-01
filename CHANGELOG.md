@@ -1,8 +1,8 @@
-# EveristeNoir Swarm Engine — Complete Changelog (v3.1 – v6.0.5)
+# EveristeNoir Swarm Engine — Complete Changelog (v3.1 – v6.0.8)
 
 ---
 
-Historical release entries from `v3.1` through `v5.9.1` are preserved. The selected v5.8 maintenance line is retained as a historical branch; the current distributable is the v6.0.5 DOM-native line.
+Historical release entries from `v3.1` through `v5.9.1` are preserved. The selected v5.8 maintenance line is retained as a historical branch; the current distributable is the v6.0.8 DOM-native line.
 
 ---
 
@@ -539,3 +539,97 @@ The v5.8.9 entry above accurately records removal of its final snapshot crossfad
 - Source DOM remains the sole source of page text, surfaces and media. No page snapshot, page clone, DOM clone, canvas text or copied media is created.
 - Visible-viewport-only scheduling, source-text Range reveal, inline caret, authored clip/mask handling, edge rulers and ambient particle motion.
 - No `prefers-reduced-motion` integration; the requested build animation remains active on each page load.
+
+
+---
+
+## v6.0.6 — Site-default typing and native format selection
+
+### Fixed
+- Replaced the forced Arial typing override with `typingFontFamily: 'site-default'`, resolved from the website's computed body font stack. Explicit font-family overrides remain supported.
+- The actual source text owner is temporarily normalized to regular/upright typography during entry: `font-weight: 400`, `font-style: normal`, normal variants, with the original font size and source text nodes preserved.
+- Fixed a multi-run selection bug: an unselected queued style run no longer clears the highlight created by the currently selected run in the same frame. Exactly one active authored run can remain visibly selected until its format commit.
+- ResizeObserver geometry updates caused by the engine's own site-default/authored-font switch no longer reset an active text task to zero. The current source Range geometry is remeasured and retained for caret/ruler alignment.
+
+### Added
+- A real DOM-native font/style apply pass after typing. Each selected run restores its authored font family, weight, italic style and other recorded font attributes on the original owner element; font family is now a first-class `FONT` format flag.
+- New metrics and task diagnostics for typing font mode, resolved site-default font, native format-selection ranges, and formatted source owners.
+- `typography-native-regression.html` and a Playwright scenario that verifies the visible typing phase, body-font matching, regular/upright state, blue format selection, authored Georgia, bold 700, italic, selection cleanup, source-DOM integrity and zero page errors.
+
+### Preserved
+- Source-DOM-native text and element reveal; no cloned page, detached paragraph, cloned glyph tree or canvas-rendered content.
+- Existing hyperlink, color-review, repeated-frame copy, copy-target geometry, viewport-first scheduler, on-demand rulers, clip-path/mask composition, continuous ambient agents and no `prefers-reduced-motion` integration.
+
+### Validation
+- `node --check js/everisteNoir-engine.js` — PASS.
+- `node tests/engine-invariants.test.cjs` — PASS (12 invariant groups plus the v6.0.6 typography invariant).
+- `python -m py_compile tests/run-playwright-regressions.py` — PASS.
+- Chromium `--only typography` — PASS: site-default typing owners were Arial / weight 400 / normal; selected range `Plain text, ` remained in the body font; final heading returned to Georgia, `<strong>` to weight 700 and `<em>` to italic; 5/5 format runs applied; selection cleared; 0 console/page errors.
+- Chromium `--only typing` — PASS: 5 active native text tasks, 5 inline carets, 0 cloned glyph nodes, 6/6 format runs applied, 1 hyperlink task, 0 source-canvas content paints, 0 errors.
+- Visual captures are included under `previews/`.
+
+### Known scope
+- `site-default` currently resolves the computed font-family stack on `document.body`. Sites with an intentionally different base font scoped only to a nested content shell should set `typingFontFamily` explicitly to that stack.
+- Applying a genuinely different authored typeface can change normal browser line wrapping. The engine accepts that as the visible format operation and updates its measured geometry; it does not fabricate a second page layout or suppress the authored font change.
+
+
+---
+
+## v6.0.7 — DOM-native geometry retention after typography commits
+
+### Fixed
+- Removed resolved element width/height and computed grid track sizes from `SOURCE_DOM_MODE` task signatures. These are browser layout outputs and can change when the site's authored font is restored; they are not proof that the section's content or identity changed.
+- DOM-native geometry refreshes now remeasure source boxes, text ranges, ruler anchors and reveal targets without restarting completed layers. The actual source elements stay visible and task progress is retained.
+- Kept real content invalidation separate: text/child mutations, media-source changes, relevant author style attributes and explicit build hints still flow through the indexed blueprint refresh.
+- Exposed `taskStates[].sourceTypographyCommitted` and `metrics.sourceTypographyCommittedCount` for diagnosing the authored-font commit lifecycle.
+
+### Preserved
+- v6.0.6's site-default white/regular/upright typing phase, source-inline caret, visible format selection, font-family apply, bold and italic commits.
+- Hyperlink action, text-color review, repeated-frame copy gesture, on-demand rulers, authored clip/mask composition, visible-viewport-only scheduling and continuous ambient particles.
+- No page clone, no page screenshot, no canvas-rendered text/media, no root morph and no `prefers-reduced-motion` handling.
+
+### Validation
+- `node --check js/everisteNoir-engine.js` — PASS.
+- `node tests/engine-invariants.test.cjs` — PASS (13 invariant checks including typography and geometry-signature retention).
+- `python -m py_compile tests/run-playwright-regressions.py` — PASS.
+- Chromium `--only typography` and `--only typing` — PASS: actual source ranges appear during white regular/upright typing in the body font; plain/bold/italic selections precede authored style application; 5/5 style runs applied in the dedicated fixture and 6/6 in the long-copy fixture; 0 cloned glyph nodes; original text nodes retained.
+- Chromium `--only desktop-top`, `desktop-bottom`, `mobile-top`, `mobile-bottom` — PASS: 17/17, 23/23, 19/19 and 29/29 initially completed tasks retained after scrolling away and back; average sampled frame cost 1.40–1.87 ms in these local fixtures; 0 browser errors.
+- Chromium `--only source-dom`, `source-elements`, `copy-paste`, `structure`, `ruler` — PASS: source identity, original image/frame reveal, repeated-frame copy stages, structure classification and on-demand viewport-edge rulers retained; 0 browser errors.
+
+Frame costs are local Chromium fixture measurements, not performance guarantees for arbitrary sites or hardware. The live GitHub `draft` branch has not been fetched, committed or deployed.
+
+
+---
+
+## v6.0.8 — Content-root typography and hyperlink action verification
+
+### Fixed
+- Resolved `typingFontFamily: 'site-default'` from the configured content root's computed font family, rather than assuming `document.body` owns the site's base typography. A ShadowRoot uses its host; an unstyled root inherits the normal body font. Explicit font configuration remains authoritative.
+- Kept the complete typing → visible format selection → authored font/bold/italic apply sequence while supporting sites whose body and content shell intentionally use different font stacks.
+
+### Added
+- Exposed `taskStates[].linkReview` with target index, stage, progress, display text and commit state so the editor-like hyperlink action can be regression-tested instead of inferred from a queued-link counter.
+- Added checks for the complete select-link-text → insert/link → paste-destination → apply-hyperlink → link-attached choreography and for preservation of the original source `href`.
+- Updated the dedicated typography fixture so `body` uses Arial while the content root uses Trebuchet MS; the initial typing and visible pre-format selections must follow Trebuchet MS, then the heading/bold/italic runs restore their authored Georgia styles.
+
+### Preserved
+- v6.0.7 geometry remeasurement without replaying completed tasks; original source DOM identity; original text nodes; native caret and CSS Highlight typing; copy/paste tool; clip/mask composition; on-demand viewport-edge rulers; visible-viewport-only scheduling; continuous idle swarm; no page clone, root morph or `prefers-reduced-motion` integration.
+
+### Validation
+- `node --check js/everisteNoir-engine.js` — PASS.
+- `node tests/engine-invariants.test.cjs` — PASS (14 invariant assertions/groups).
+- `python -m py_compile tests/run-playwright-regressions.py` — PASS.
+- Chromium `--only typography` — PASS: body Arial / content root Trebuchet MS; all source text owners use Trebuchet MS, 400, normal during typing and selection; final heading Georgia, bold 700, italic; 5/5 format runs applied; source text node identity retained.
+- Chromium `--only typing` — PASS: 5/5 active native text tasks have inline carets; 0 cloned glyph nodes; 6/6 format runs applied; hyperlink reaches `link-attached` with the original `href` unchanged; 0 browser errors.
+- Chromium `--only source-dom`, `source-elements`, `copy-paste`, `structure`, `ruler` — PASS.
+- Chromium `--only desktop-top`, `desktop-bottom`, `mobile-top`, `mobile-bottom` — PASS: 17/17, 23/23, 19/19 and 29/29 initial tasks retained respectively; 0 browser errors.
+
+Frame-cost values are local fixture measurements, not guarantees for arbitrary hardware. All browser scenarios were run in isolated Chromium processes because the combined runner can occasionally hit a process-level EPIPE/timeout while reusing the browser between mobile cases.
+
+### v6.0.8 lifecycle hardening
+
+
+- Chromium `--only dynamic-lifecycle` — PASS: initial viewport build completed 11/11 tasks and entered ambient mode; particles moved without scroll; a MutationObserver insertion raised the graph to 15 tasks and all 15/15 returned to ambient; root/header/text-node identity and both original `href` values remained unchanged; copy render, page-content canvas paint and morph counters remained zero.
+- Runtime API lifecycle — PASS within the same isolated fixture: `pause()` froze the frame counter (933 → 933 over 260 ms); `resume()` returned to ambient and particle movement resumed; `destroy()` removed the overlay and engine-owned building state while keeping original source nodes, visible content and links intact.
+
+Frame-cost values are local fixture measurements, not guarantees for arbitrary hardware. The complete current Chromium matrix contains 12 isolated scenarios; the package has not been deployed to the live GitHub branch.

@@ -1,8 +1,8 @@
-# EveristeNoir Swarm Engine — Consolidated Test Report (v3.4.1 – v6.0.5)
+# EveristeNoir Swarm Engine — Consolidated Test Report (v3.4.1 – v6.0.8)
 
-Historical verification from `v3.4.1` through `v5.9.1`, the selected v5.8 maintenance line and the current v6.0.5 DOM-native release.
+Historical verification from `v3.4.1` through `v5.9.1`, the selected v5.8 maintenance line and the current v6.0.8 DOM-native release.
 
-> **Lineage note:** The historical v5.9.0–v5.9.1 reports describe an earlier experimental branch. The v5.8.8–v5.8.9 maintenance line is retained as an archive. The selected package is now v6.0.5; the v6.0.3 record is retained and the newest verification is appended below.
+> **Lineage note:** The historical v5.9.0–v5.9.1 reports describe an earlier experimental branch. The v5.8.8–v5.8.9 maintenance line is retained as an archive. The selected package is now v6.0.8; the v6.0.3 record is retained and the newest verification is appended below.
 
 ## Historical Release Verification Summary
 
@@ -961,7 +961,8 @@ The fixture verifies the visual copy gesture only. It does not copy a DOM node, 
 |---|---|---|---:|
 | Source DOM identity / style | PASS | Root, heading, text node, frame, image and clipped elements retained; original content/geometry unchanged | 0 |
 | Source element reveal | PASS | Frame and image reveal in place; authored clip preserved with independent mask; mask-owned fallback remains visible | 0 |
-| Word-like native typing | PASS | 5 active text tasks / 5 source carets; 0 cloned glyph nodes; 5/5 formatting passes; 1 hyperlink task | 0 |
+| Word-like native typing | PASS | 5 active text tasks / 5 source carets; 0 cloned glyph nodes; 6/6 formatting passes; 1 hyperlink task | 0 |
+| Native typography sequence | PASS | Site default → visible plain/bold/italic selection → authored Georgia / 700 bold / italic; 5/5 runs | 0 |
 | Repeated-frame copy tool | PASS | Master → copy association; active drag; source target masked before commit; 0 px geometry delta; no page painting | 0 |
 | Desktop top-first | PASS | 1280 × 800; 17/17 initial viewport tasks retained; average sampled frame 1.50 ms | 0 |
 | Desktop bottom-first | PASS | 1280 × 800; restored `scrollY=1734`; 23/23 initial tasks retained; average sampled frame 1.51 ms | 0 |
@@ -975,3 +976,163 @@ Frame costs are local fixture measurements, not guarantees for arbitrary website
 ## Release assessment
 
 The v6.0.5 copy-tool gap is closed at the renderer and regression-fixture level. The destination remains a measured original DOM element and is revealed only after the empty transfer outline reaches it. The historical v6.0.4 source-DOM, native typing, ruler, viewport retention and clip/mask behavior remained passing in the rerun matrix above.
+
+
+---
+
+# Current Package Verification — v6.0.6 Site-Default Typing & Authored Typography
+
+Date: 2026-12-01
+
+## Static checks
+
+- `node --check js/everisteNoir-engine.js` — PASS.
+- `node tests/engine-invariants.test.cjs` — PASS (12 existing invariant groups plus a dedicated assertion for site-default typing and authored font/bold/italic application).
+- `python -m py_compile tests/run-playwright-regressions.py` — PASS.
+
+## Chromium typography sequence fixture
+
+Environment: system Chromium, 1100 × 800 viewport, deterministic local fonts. The fixture contains one h1 with plain text, a `<strong>` segment and an `<em>` segment. `body` uses Arial; the h1 uses Georgia.
+
+| Phase | Observed result |
+|---|---|
+| Character typing | Actual original DOM Range appears progressively; inline caret present; 1 visible glyph at first capture |
+| Default face | H1, STRONG and EM owners all compute to Arial / 400 / normal while typing |
+| Format selection | Visible native highlight selects `Plain text, ` while the owner remains Arial / 400 / normal |
+| Typeface apply | H1 returns to Georgia |
+| Bold apply | STRONG returns to weight 700 |
+| Italic apply | EM returns to italic |
+| Format coverage | 5/5 style runs applied |
+| Cleanup | Selection highlight cleared; source DOM mode remains enabled; zero canvas text paints |
+| Browser errors | 0 page errors / 0 console errors |
+
+The scenario passed using the packaged Playwright runner: `python tests/run-playwright-regressions.py --only typography`. Selection sub-phases were observed for `Plain text, `, `bold text` and `italic text`; all three remained in the site-default font and regular/upright style until their format commit.
+
+## Chromium word-like native typing regression
+
+- 5 active native text tasks; 5 inline caret tasks and 5 caret DOM nodes.
+- 0 cloned glyph nodes; 0 page-canvas text/content paints.
+- Original source text remained unchanged.
+- 6 format runs queued and 6/6 applied; 1 hyperlink task preserved.
+- All text tasks reached `done`; all masks and carets were cleaned up.
+- 0 page/console errors.
+
+Command: `python tests/run-playwright-regressions.py --only typing` — PASS.
+
+## Regression interpretation
+
+An observed font-family/weight/style geometry change during the editor pass is expected, not a content mutation. v6.0.6 no longer restarts an active text task when its own typography transition triggers ResizeObserver. The engine still remeasures the original DOM Range rectangles so caret and ruler geometry can follow the new authored font. A genuine reflow caused by external page changes outside the temporary typography-owner set remains eligible for the normal reset/rebuild path.
+
+
+---
+
+# Current Package Verification — v6.0.7 DOM-Native Geometry Retention
+
+Date: 2026-12-01
+
+## Static checks
+
+- `node --check js/everisteNoir-engine.js` — PASS.
+- `node tests/engine-invariants.test.cjs` — PASS (13 assertions/groups, including source-DOM geometry-signature retention).
+- `python -m py_compile tests/run-playwright-regressions.py` — PASS.
+
+## Chromium regression matrix
+
+All cases below were run in isolated system-Chromium sessions against the v6.0.7 package.
+
+| Scenario | Result | Evidence | Browser errors |
+|---|---|---|---:|
+| Native typography | PASS | Arial site-default, weight 400, normal/upright while typing; plain/bold/italic selections visible before apply; final Georgia, 700 bold and italic restored; 5/5 format runs applied | 0 |
+| Word-like native typing | PASS | 5 active source-DOM text tasks / 5 inline carets; 0 cloned glyph nodes; 6/6 format runs; 1 hyperlink task | 0 |
+| Source DOM identity | PASS | Root, heading, text node, frame, image and clipped nodes retained; white typing highlight; default font/400/normal; no page canvas paint | 0 |
+| Source element reveal | PASS | Frame and image reveal in place; 0 px geometry drift; authored clip preserved; source mask fallback remains visible | 0 |
+| Repeated-frame copy tool | PASS | Master → duplicate drag → destination commit; 0 px geometry delta; original target and text unchanged; no page clone/render | 0 |
+| Structure recognition | PASS | Semantic heading, named Structure heading and ordinary paragraph classified correctly | 0 |
+| On-demand ruler | PASS | Top/left viewport-edge scales visible during measurement, retract after snap and re-enter on scroll | 0 |
+| Desktop top-first | PASS | 1280 × 800; 17/17 initial completed tasks retained after scroll; average frame 1.87 ms | 0 |
+| Desktop bottom-first | PASS | 1280 × 800; restored `scrollY=1734`; 23/23 retained; average frame 1.67 ms | 0 |
+| Mobile top-first | PASS | 390 × 844; 19/19 retained; average frame 1.40 ms | 0 |
+| Mobile bottom-first | PASS | 390 × 844; restored `scrollY=1528`; 29/29 retained; average frame 1.58 ms | 0 |
+
+## Geometry retention fix
+
+A regression surfaced during the editor-font change: the authored font altered a CSS Grid row's computed track size (for example, 320.672 px to 347.547 px). The old task signature included those resolved dimensions, so the section frame was incorrectly treated as a new task after scroll-triggered graph refresh.
+
+v6.0.7 excludes resolved dimensions and computed grid tracks from source-DOM task identity. `measureTasks()` still captures new live geometry for source masks, Ranges, caret and ruler alignment, but it does not replay the already-completed source task for a pure geometry change. Genuine content/signature mutations still use the existing targeted reset path.
+
+## Assessment
+
+The typography sequence and the viewport lifecycle now coexist: the website's actual body font is used for the initial white/regular/upright typing pass; authored family/bold/italic styles are applied only after visible selection; and geometry changes resulting from that operation no longer cause previously completed page sections to rebuild when the visitor scrolls. All 11 isolated Chromium scenarios passed with zero page/console errors.
+
+Frame-cost values are local fixture measurements only. The current branch of the user's live GitHub repository has not been fetched, changed, committed or deployed.
+
+
+---
+
+# Current Package Verification — v6.0.8 Root Typography & Hyperlink Lifecycle
+
+Date: 2026-12-01
+
+## Static checks
+
+- `node --check js/everisteNoir-engine.js` — PASS.
+- `node tests/engine-invariants.test.cjs` — PASS (14 invariant assertions/groups).
+- `python -m py_compile tests/run-playwright-regressions.py` — PASS.
+
+## Chromium regression matrix
+
+All cases below were run in isolated Chromium processes against v6.0.8.
+
+| Scenario | Result | Evidence | Errors |
+|---|---|---|---:|
+| Native typography | PASS | Body Arial / content root Trebuchet MS; H1, strong and em owners type in root font at 400/normal; visible plain/bold/italic selection; Georgia, bold 700 and italic restored after apply; 5/5 runs applied | 0 |
+| Word-like native typing | PASS | 5 native text tasks / 5 inline carets; 0 cloned glyph nodes; 6/6 format runs applied; hyperlink `link-attached` confirmed; original `href` unchanged | 0 |
+| Source DOM identity | PASS | Root, heading, text node, frame, image and clipped nodes retained; white typing highlight; source geometry unchanged during active sample; no canvas page-content paint | 0 |
+| Source element reveal | PASS | Original frame and image revealed in place; 0 px geometry drift; authored clip preserved; image count unchanged | 0 |
+| Repeated-frame copy tool | PASS | Master → duplicate drag → destination commit; original master/target nodes and geometry retained; no page clone/render | 0 |
+| Structure recognition | PASS | Semantic heading, named Structure heading and ordinary paragraph classified correctly | 0 |
+| On-demand ruler | PASS | Top/left viewport-edge scales visible during alignment, retract after snap, return on scroll; ruler shell measurement count 0 | 0 |
+| Desktop top-first | PASS | 1280 × 800; 17/17 initial completed tasks retained after scroll; average frame 1.59 ms | 0 |
+| Desktop bottom-first | PASS | 1280 × 800; restored `scrollY=1734`; 23/23 retained; average frame 1.86 ms | 0 |
+| Mobile top-first | PASS | 390 × 844; 19/19 retained; average frame 1.76 ms | 0 |
+| Mobile bottom-first | PASS | 390 × 844; restored `scrollY=1528`; 29/29 retained; average frame 1.71 ms | 0 |
+
+## Root-default typography resolution
+
+`typingFontFamily: 'site-default'` now resolves from the actual configured `root` element's computed `font-family`; a ShadowRoot uses its host. This avoids assuming `document.body` is always the page's content font owner. The typography fixture intentionally sets body to Arial and the content root to Trebuchet MS. The original H1, `<strong>` and `<em>` owners are all temporarily normalized to Trebuchet MS / 400 / normal while the source text is progressively shown white. Each authored run is visibly selected before the original Georgia, bold and italic style is committed. Original text-node identity is retained.
+
+## Hyperlink editor lifecycle
+
+The public task diagnostics now expose the currently active hyperlink target's stage/progress/commit state. The long-copy fixture waits for `link-attached` and verifies that the source anchor's `href` has not been changed. This confirms the visible editor choreography and protects the original destination. The engine does not invent a destination for unlinked text.
+
+## Scope and limitations
+
+The fixture checks are Chromium-local and do not certify identical results across all browsers, GPUs or third-party page frameworks. `CSS.highlights` support is required for the native progressive source-text highlight; the runtime exposes capability diagnostics and retains its source-DOM mode. Typography may legitimately change line wrapping after the authored font is committed; v6.0.7's geometry-retention fix remeasures those source results without replaying already completed layers.
+
+The live GitHub `draft` branch has not been fetched, changed, committed or deployed.
+
+## v6.0.8 — Dynamic DOM, ambient and runtime API lifecycle regression
+
+Date: 2026-12-01
+
+The previously missing `tests/dynamic-lifecycle-regression.html` fixture is included in this package and is executed with `python tests/run-playwright-regressions.py --only dynamic-lifecycle`.
+
+| Stage | Result | Evidence |
+|---|---|---|
+| Initial visible build | PASS | 11/11 tasks; state `ambient`; overlay remains connected; `renderMode=ambient-agents-only` |
+| Ambient motion | PASS | Maximum measured particle displacement 5.85 px over 700 ms without scroll; 8 agents and 10 motes |
+| Dynamic insertion | PASS | MutationObserver increments `refreshCount` to 1 and task graph 11 → 15; 4 new tasks are queued; original root/header/text-node identity retained |
+| Dynamic completion | PASS | 15/15 tasks; new section visible; state returns to `ambient`; original and inserted links preserve `href`; no page clone/content paint/morph |
+| `pause()` | PASS | State becomes `paused`; frame counter remains 933 → 933 over 260 ms; original DOM identity retained |
+| `resume()` | PASS | State returns to `ambient`; frame counter advances 933 → 941; agents move again |
+| `destroy()` | PASS | Overlay removed; root/header/text-node identity preserved; root/header visible, opacity 1; building class removed; both links unchanged |
+| Browser errors | PASS | 0 page errors / 0 console errors |
+
+The fixture deliberately keeps all initial sections within the viewport so it tests dynamic mutation and the ambient lifecycle without violating the engine's `visible-viewport-only` policy. Long-page/offscreen scheduling is covered separately by the four viewport-first cases.
+
+### Final v6.0.8 Chromium matrix
+
+All 12 scenarios pass when run in isolated Chromium processes: `source-dom`, `source-elements`, `typing`, `typography`, `copy-paste`, `desktop-top`, `desktop-bottom`, `mobile-top`, `mobile-bottom`, `structure`, `ruler`, and `dynamic-lifecycle`. Desktop/mobile initial completed-task retention is 17/17, 23/23, 19/19 and 29/29, respectively. The two bottom-first cases passed when run individually; a combined shell batch had an intermittent runner timeout, so the published test procedure explicitly runs each scenario as a separate process.
+
+Static verification: JavaScript syntax PASS; 14 invariant checks PASS; Python runner compilation PASS; zip/archive validation and SHA-256 verification are performed on the final distributable.
+

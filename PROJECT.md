@@ -31,7 +31,7 @@ When a requested effect conflicts with the scanned geometry, preserve the source
 - `js/main.js` — site behavior, separate from the swarm engine.
 - `tests/` — invariant tests, browser regression fixtures, and Chromium runner.
 
-The engine uses a viewport-first task frontier, task dependency graph, an adaptive 12/20 desktop or 8/14 compact worker pool, scroll-velocity fan-out, per-task progress, and a final particle handoff. Text tasks use source-anchored grapheme spans. The renderer is separate from the site DOM; it does not clone whole text blocks and let a second browser layout determine positions.
+The engine uses a viewport-first task frontier, a dependency-aware task graph, an adaptive 6/10 desktop or 4/6 compact worker pool, scroll-velocity fan-out, internal per-task clocks, and a final particle handoff. Ruler-guide rendering uses a small lifecycle registry rather than rescanning the complete task graph on every paint frame. Text tasks use source-anchored grapheme spans. The renderer is separate from the site DOM; it does not clone whole text blocks and let a second browser layout determine positions.
 
 ## 3. Source-anchored typography and Structure recognition
 
@@ -82,14 +82,16 @@ Current defaults in the site integration:
 | `speed` | `1.75` | Overall task/build pace |
 | `agentSpeed` | `1.88` | Worker movement multiplier |
 | `typingSpeed` | `2.50` | Character timing multiplier |
-| `workers` | `12 desktop / 8 mobile` | Base concurrent worker pool |
-| `maxWorkers` | `20 desktop / 14 mobile` | Adaptive concurrency ceiling; scroll velocity and queue depth may raise the active pool, while frame pressure limits fan-out |
-| `agentDots` | `14 desktop / 10 mobile` | Maximum concurrent detailed tool overlays; legacy `agentCursors` remains an alias |
+| `workers` | `6 desktop / 4 mobile` | Base concurrent worker pool |
+| `maxWorkers` | `10 desktop / 6 mobile` | Adaptive concurrency ceiling; scroll velocity and queue depth may raise the active pool, while frame pressure lowers the active budget |
+| `agentDots` | `8 desktop / 5 mobile` | Maximum concurrent detailed tool overlays; legacy `agentCursors` remains an alias |
 | `fontSizePolicy` | `source-size-from-first-glyph` | Source computed font size is locked from the first typed character; post-typing zoom is disabled |
 | `buildPolicy` | `visible-viewport-only` | Only build visible frontier tasks |
 | `buildViewportMargin` | `0.035` | Small viewport prefetch margin |
-| `workerBudgetMs` | `11.5 desktop / 10.5 mobile` | Adaptive worker frame-time budget |
+| `workerBudgetMs` | `8.5 desktop / 7.5 mobile` | Tighter adaptive worker frame-time budget |
 | `glowIntensity` | `0.18` | Restrained halo intensity |
+| `idleFps` | `40` | Idle animation cadence; active construction remains frame-driven |
+| `showHud` / `showInspector` / `showLiveStatus` | `false` | Hide decorative status panels and percentage readouts |
 
 Prefer changing site configuration first. Do not fork the engine merely to change a site-specific speed value.
 
@@ -116,16 +118,19 @@ python tests/run-playwright-regressions.py --only mobile-top
 python tests/run-playwright-regressions.py --only mobile-bottom
 ```
 
-The browser runner requires Python Playwright and an installed Chromium browser. Run each scenario in its own process to avoid carrying canvas/compositor state across cases. The current v5.8.7 verification was run this way. Initial reveal is gated by completion of the restored viewport only; a worker assigned to an offscreen layer cannot block that viewport handoff.
+Run each browser scenario in a fresh process. This avoids carrying Chromium canvas/compositor state between independent fixtures and keeps the measurements comparable.
+
+The browser runner requires Python Playwright and an installed Chromium browser. Run each scenario in its own process to avoid carrying canvas/compositor state across cases. The current v5.8.8 verification was run this way. Initial reveal is gated by completion of the restored viewport only; a worker assigned to an offscreen layer cannot block that viewport handoff.
 
 ## 7. External research and reuse boundaries
 
 Research notes below distinguish observed public behavior from code reuse:
 
-- **[gost1930/cursor-swarm-build](https://github.com/gost1930/cursor-swarm-build)** — MIT-licensed independent implementation. Its README describes curved cursor routes with natural speed profiles, subtle tremor/lean, click ripple, named cursor tags, critically damped auto-scroll springs, reading-order layers, route chains with pauses, and a 6–14 worker schedule. These are useful choreography ideas. EveristeNoir uses a larger adaptive pool (12 base / 20 maximum on desktop; 8 / 14 on compact viewports) while retaining a frame-time guard and source-order dependencies.
+- **[gost1930/cursor-swarm-build](https://github.com/gost1930/cursor-swarm-build)** — MIT-licensed independent implementation. Its README describes curved cursor routes with natural speed profiles, subtle tremor/lean, click ripple, named cursor tags, critically damped auto-scroll springs, reading-order layers, route chains with pauses, and a 6–14 worker schedule. These are useful choreography ideas. EveristeNoir deliberately uses a smaller adaptive pool (6 base / 10 maximum on desktop; 4 / 6 on compact viewports) to reduce contention and frame pressure while retaining task-selection breadth, source-order dependencies, and frame-time adaptation.
 - **[DhvanilPatel/swarm-cursors](https://github.com/DhvanilPatel/swarm-cursors)** — public README describes a DOM snapshot-to-blueprint pipeline, classification of boxes/text/lines/media/repeated siblings, parent/master dependencies, ruler snapping, crosshair boxes, pen lines, Alt-drag duplicates, viewport following, scroll-driven worker fan-out, and flocking. Its README credits substantial motion work to Joel Califa and the repository has no explicit license listed. Treat it as a behavioral reference only; do not copy code or artwork.
-- **[surfsky/swarm-cursors-js](https://github.com/surfsky/swarm-cursors-js)** — an independent public implementation that documents a two-row lookahead, row-based task unlocking, a clear/rebuild/restore lifecycle, repeated sibling master/copy recognition, and flocking with separation/alignment/cohesion/mouse avoidance. Its public API defaults to 8 concurrent cursors and documents a 2–12 range. This informs the scheduling roadmap; preserve EveristeNoir's source-geometry invariant rather than adopting any clear/reflow technique that creates a second layout.
-- **[califa/swarm-site](https://github.com/califa/swarm-site)** — original visual/motion reference previously identified in the project. Study the public demo and descriptions; do not copy source or assets unless an explicit license grants permission.
+- **[surfsky/swarm-cursors-js](https://github.com/surfsky/swarm-cursors-js)** — its public README/demo describes an 8-cursor default (2–12 supported), a DOM/computed-style blueprint, five task classes (boxes, text, lines, media, repeats), row-by-row unlocking, master-before-copy dependencies, and flocking with separation, attraction, and pointer avoidance. Its clear/rebuild/restore lifecycle is not adopted because EveristeNoir must keep the real source layout authoritative. The useful parts are bounded concurrency, row-frontier scheduling, repeat dependencies, and distinct tool actions.
+- **[yancongya/swarm-builder](https://github.com/yancongya/swarm-builder)** — describes a single `requestAnimationFrame` clock, an overlay that avoids changing the host DOM structure, and an automatic performance mode that removes decorative work on dense pages. EveristeNoir retains source measurements and functional task choreography; its v5.8.8 optimizations instead reduce worker contention, avoid empty neighbor scans, and lower decorative particle draw calls without discarding blueprint detail.
+- **[califa/swarm-site](https://github.com/califa/swarm-site)** — the uploaded `swarm-site-main(1).zip` contains a compiled production bundle, not the original modular source tree. Inspection of the bundle and public demo confirms viewport/distance-aware task picking, queue/dependency-aware task availability, curved task-specific travel, crosshair/text/path/duplicate actions, and flock steering. Use it as a behavioral reference; do not copy its minified code or assets.
 
 Research-derived techniques should be reimplemented independently and documented here. Do not present an unlicensed upstream animation engine as reusable source code.
 
@@ -138,12 +143,13 @@ Research-derived techniques should be reimplemented independently and documented
 - **v5.8.5** — codified the scan-first/source-of-truth principle; improved semantic + visual Structure detection and diagnostics; added an experimental baseline-locked heading step-up; changed all agent identities to glowing dots; added cubic Bezier approach routes and near-critically-damped spring steering; renamed the runtime asset to `js/everisteNoir-engine.js`; consolidated documentation into this file.
 - **v5.8.6** — embedded the source-of-truth principle in the runtime header; retained heading-recognition evidence from blueprint scan through typing diagnostics; added regressions for semantic headings, class-named Structure headings, and ordinary paragraphs; expanded research notes on row unlocking, lookahead, repeated-sibling dependencies, worker fan-out, and flocking.
 - **v5.8.7** — removed the 18px heading entry and post-typing zoom; every grapheme, including micro-copy below 7px, uses its source computed font size from the first character, with source Range anchoring and baseline locking. Increased the adaptive worker pool to 12/20 desktop and 8/14 compact viewports, increased the assignment candidate window, and raised build/agent/typing pace while retaining frame-budget throttling. Preserved lightweight font and geometry diagnostics after temporary overlay cleanup, corrected the font-audit key regression, and fixed viewport-local initial reveal so distant active tasks cannot block the visible frontier. Converted project documentation, comments, and test descriptions to English.
+- **v5.8.8** — reduced concurrency to 6/10 desktop and 4/6 mobile; reduced scroll/queue fan-out sensitivity and tightened frame-time budgets; retires only trailing idle workers after a cooldown; cuts decorative satellites and avoids empty neighbor scans during target-dominant approach; removes the task progress rail and hyperlink progress bar and disables HUD/inspector/live-status chrome. Internal task clocks, queue candidate breadth, blueprint, geometry, typography, dependency graph, and viewport frontier remain intact.
 
 ## 9. Verification record
 
-The package is syntax-checked, invariant-tested, and browser-tested against the included regression fixtures. These are fixture-level results, not a claim that GitHub Pages has been committed or deployed. The current release must pass the source-font-size lock regression (including a 6px micro-label), the higher-concurrency viewport checks, and viewport-local first-reveal gating.
+The package is syntax-checked, invariant-tested, and browser-tested against the included regression fixtures. These are fixture-level results, not a claim that GitHub Pages has been committed or deployed. The current release must pass the source-font-size lock regression (including a 6px micro-label), the lower-concurrency / frame-budget checks, progress-chrome absence, and viewport-local first-reveal gating.
 
-### v5.8.7 verification
+### v5.8.7 verification (historical)
 
 All checks below were rerun against the files in this package. The browser tests use the included Chromium fixtures; they are not a live GitHub Pages deployment test.
 
@@ -161,5 +167,30 @@ All checks below were rerun against the files in this package. The browser tests
 | Mobile bottom-first | PASS | scroll restored to y=1528 before boot; 27/27 initial completed tasks retained; average frame 6.48ms; 8 base / 14 maximum workers; 9 workers initialized; console errors 0 |
 
 The typing fixture includes a class-named, non-semantic `Structure` title and a normal paragraph as a negative control. The classification test asserts that the title is detected and the paragraph is not. The 6px micro-label is a minimum-size regression: its first glyph must remain 6px rather than being silently enlarged. Audit data persists after temporary overlay cleanup. Initial viewport exposure waits for visible tasks only and releases offscreen assignments first. Measured values are fixture-specific, not fixed predictions for every website or viewport.
+
+Do not mark the live site as verified until the package has been applied to the actual repository and tested on GitHub Pages.
+
+
+
+### v5.8.8 verification
+
+The v5.8.8 verification was run against the included package fixtures using a fresh Chromium process per scenario. Worker counts are asserted at 6/10 desktop and 4/6 mobile; status panels and visual progress bars are disabled; typing/anchor/font locks and original source scan invariants remain unchanged.
+
+| Check | Result | Recorded evidence |
+|---|---|---|
+| JavaScript syntax | PASS | `node --check js/everisteNoir-engine.js` |
+| Python runner syntax | PASS | `python -m py_compile tests/run-playwright-regressions.py` |
+| Engine invariants | PASS | All scan-first, source geometry, typing, caret, Structure, agent, worker, and progress-chrome assertions passed |
+| Typing / caret geometry | PASS | 5/5 text tasks source-anchored; maximum anchor error 0px; 5/5 inline carets; 0 detached carets; 5/5 format runs applied; 1/1 hyperlink completed; console errors 0 |
+| Source font-size lock | PASS | First glyphs match source: H1 104.5px, custom Structure heading 66px, body 18px, label 14px, micro-label 6px; no font-size zoom phase |
+| Progress UI | PASS | HUD, inspector, live-status panel, task progress rail, and hyperlink progress bar are disabled; internal task progress and completion state remain active |
+| Desktop top-first | PASS | 6 workers initialized (6 base / 10 max); 17/17 initial completed tasks retained after scrolling; average frame 3.45ms; console errors 0 |
+| Desktop bottom-first | PASS | Scroll restored to y=1734 before boot; 6 workers initialized; 22/22 initial completed tasks retained; average frame 4.60ms; console errors 0 |
+| Mobile top-first | PASS | 4 workers initialized (4 base / 6 max); 19/19 initial completed tasks retained; average frame 2.57ms; console errors 0 |
+| Mobile bottom-first | PASS | Scroll restored to y=1528 before boot; 4 workers initialized; 27/27 initial completed tasks retained; average frame 3.73ms; console errors 0 |
+
+The frame measurements are fixture observations on the test runner, not guarantees for every device. The task-guide registry and indexed worker loop pass source invariants; guide candidate selection no longer filters or sorts the full task list each animation frame. Compared with the v5.8.7 fixture record, the v5.8.8 averages were lower in all four tested viewport scenarios. The scheduler retains the full 128-task candidate window; the performance reduction comes from fewer concurrent workers, bounded worker fan-out, idle-worker retirement, reduced decorative draw work, skipping empty neighbor scans during target-dominant approach, a lifecycle-indexed guide renderer, removal of a per-frame worker-array allocation, and removal of non-essential status/progress rendering. No source measurements, typography, parent/child dependencies, queue candidate breadth, or viewport rules were reduced.
+
+The uploaded `swarm-site-main(1).zip` is a compiled production bundle rather than the original modular source tree. It was inspected directly and used as behavioral research. In the bundle, available tasks are gated by a moving viewport frontier and completed dependencies; `pick()` prioritizes tasks inside the viewport, then nearby tasks above it, and adds distance from the agent. Each cursor owns a short action generator for travel, click, wait, type, path, rectangle, guide, duplicate, or text-edit work. Travel uses eased progress plus a perpendicular sinusoidal bend, while the worker manager grows from scroll velocity and queue depth, rate-limits spawns, and retires idle surplus agents. The flock uses separation, velocity alignment, cohesion, and pointer avoidance around a moving target. EveristeNoir independently applies relevant scheduling and choreography concepts while retaining its own immutable source-geometry blueprint; no compiled source, code, or artwork was copied.
 
 Do not mark the live site as verified until the package has been applied to the actual repository and tested on GitHub Pages.

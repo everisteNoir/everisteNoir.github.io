@@ -29,23 +29,25 @@
   const smallViewport = !!window.matchMedia?.('(max-width: 700px)')?.matches;
   const config = Object.assign({
     root: '[data-site-shell], main, body',
-    workers: smallViewport ? 8 : 12,
-    maxWorkers: smallViewport ? 14 : 20,
+    workers: smallViewport ? 4 : 6,
+    maxWorkers: smallViewport ? 6 : 10,
     maxTasks: 5000,
     trigger: 0.88,
     speed: 1.75,
-    idleFps: 48,
-    workerBudgetMs: smallViewport ? 10.5 : 11.5,
-    showHud: true,
+    idleFps: 40,
+    workerBudgetMs: smallViewport ? 7.5 : 8.5,
+    showHud: false,
+    showInspector: false,
+    showLiveStatus: false,
     showGuides: true,
     continuousIdle: true,
-    version: '5.8.7',
+    version: '5.8.8',
     typingFontFamily: 'Arial, sans-serif',
     typingSpeed: 2.5,
     agentSpeed: 1.88,
     maxDpr: 1.75,
-    agentDots: smallViewport ? 10 : 14,
-    agentCursors: smallViewport ? 10 : 14, // Backward-compatible alias
+    agentDots: smallViewport ? 5 : 8,
+    agentCursors: smallViewport ? 5 : 8, // Backward-compatible alias
     typingFitPadding: 6,
     buildPolicy: 'visible-viewport-only',
     buildViewportMargin: 0.035,
@@ -297,8 +299,8 @@
   const BUILD_VIEWPORT_MARGIN = clamp(Number(config.buildViewportMargin) || .035, 0, .12);
   const INITIAL_MORPH_MS = clamp(Number(config.initialViewportMorphMs) || 360, 180, 800);
   const TASK_MORPH_MS = clamp(Number(config.taskMorphMs) || 190, 90, 420);
-  const BASE_WORKERS = clamp(Number(config.workers) || (smallViewport ? 8 : 12), 3, 14);
-  const MAX_WORKERS = clamp(Number(config.maxWorkers) || (smallViewport ? 14 : 20), BASE_WORKERS, 20);
+  const BASE_WORKERS = clamp(Number(config.workers) || (smallViewport ? 4 : 6), 2, smallViewport ? 6 : 8);
+  const MAX_WORKERS = clamp(Number(config.maxWorkers) || (smallViewport ? 6 : 10), BASE_WORKERS, smallViewport ? 8 : 12);
   const AGENT_SPEED_MULTIPLIER = clamp(Number(config.agentSpeed) || 1.88, .8, 2.4);
 
   let vw = innerWidth;
@@ -407,6 +409,10 @@
   let nestedScrollCount = 0;
   let geometryMeasureCount = 0;
   const regionLastStarted = new Map();
+  // Only tasks with an active or recently completed ruler guide enter this registry.
+  // This avoids filtering and sorting the entire (potentially 5,000-node) task graph
+  // on every paint frame while preserving newest-first guide selection.
+  const recentGuideTasks = new Set();
   let taskAncestors = new WeakSet();
   let engineApi = null;
   let lastReportedPhase = 'booting';
@@ -3215,6 +3221,9 @@
       if (task.state === 'active') { task.state = 'pending'; task.pendingSince = now(); }
     }
     tasks = [...liveSet];
+    for (const guideTask of recentGuideTasks) {
+      if (!liveSet.has(guideTask)) recentGuideTasks.delete(guideTask);
+    }
     sharedTextPalette = null;
     tasks.sort((a, b) => {
       if (a.el === b.el) return kindPriority(a.kind) - kindPriority(b.kind);
@@ -3449,7 +3458,7 @@
       history: [], task: null, idle: rand(0,1), supervisorId: null,
       approachCurve: null, approachStartedAt: 0, approachDuration: 0, approachProgress: 0,
       lastClickAt: 0, commitMark: null, editStage: 'idle', editStageAt: 0,
-      satellites: Array.from({ length: 7 }, (_, j) => ({ x, y, phase: j * 1.05 + angle, size: j === 0 ? 2.25 : j < 3 ? 1.5 : j < 5 ? 1.1 : .75 }))
+      satellites: Array.from({ length: 4 }, (_, j) => ({ x, y, phase: j * 1.05 + angle, size: j === 0 ? 2.0 : j === 1 ? 1.35 : j === 2 ? 1.0 : .75 }))
     };
   }
 
@@ -3461,12 +3470,13 @@
   }
 
   function desiredWorkerCount() {
-    const scrollBoost = Math.floor(scrollVelocity / 230);
-    const queueBoost = Math.floor(Math.sqrt(availableQueue.length) / 2.0);
-    const targetBudget = clamp(Number(config.workerBudgetMs) || 11.5, 7, 18);
+    const scrollBoost = Math.floor(scrollVelocity / 360);
+    const queueBoost = Math.floor(Math.sqrt(availableQueue.length) / 3.2);
+    const targetBudget = clamp(Number(config.workerBudgetMs) || (smallViewport ? 7.5 : 8.5), 5.5, 14);
     const framePressure = Math.max(0, lastFrameCost - targetBudget);
-    const pressurePenalty = Math.min(5, Math.floor(framePressure / 2.4));
-    return clamp(BASE_WORKERS + scrollBoost + queueBoost - pressurePenalty, BASE_WORKERS, MAX_WORKERS);
+    const pressurePenalty = Math.min(BASE_WORKERS - 2, Math.floor(framePressure / 1.8));
+    const pressureFloor = Math.max(2, BASE_WORKERS - Math.min(BASE_WORKERS - 2, pressurePenalty));
+    return clamp(BASE_WORKERS + scrollBoost + queueBoost - pressurePenalty, pressureFloor, MAX_WORKERS);
   }
 
   function taskRole(task) {
@@ -3494,17 +3504,26 @@
       + regionPenalty + supervisorPenalty - semanticBonus - ageBonus;
   }
 
+  let lastWorkerTrimAt = 0;
   function ensureWorkers() {
     const desired = desiredWorkerCount();
     while (workers.length < desired) workers.push(makeWorker(workers.length));
+    const last = workers[workers.length - 1];
+    const t = now();
+    if (workers.length > BASE_WORKERS && workers.length > desired
+      && last && !last.task && t - lastWorkerTrimAt > 900) {
+      workers.pop();
+      lastWorkerTrimAt = t;
+    }
   }
 
   function assignTasks(t) {
     if (queueDirty) rebuildAvailableQueue();
     ensureWorkers();
     const tNow = now();
-    const activeBudget = desiredWorkerCount();
-    for (const worker of workers.slice(0, activeBudget)) {
+    const activeBudget = Math.min(workers.length, desiredWorkerCount());
+    for (let workerIndex = 0; workerIndex < activeBudget; workerIndex++) {
+      const worker = workers[workerIndex];
       if (worker.task || !availableQueue.length) continue;
       let bestIndex = 0;
       let bestScore = Infinity;
@@ -3541,6 +3560,8 @@
       worker.editStage = 'selecting'; worker.editStageAt = t;
       worker.history.length = 0;
       task.guide = { startedAt: t, snappedAt: 0, origin: 'edge' };
+      recentGuideTasks.delete(task);
+      recentGuideTasks.add(task);
       task.pendingSince = 0;
       regionLastStarted.set(task.regionNode, t);
       activeCount++;
@@ -3561,6 +3582,7 @@
       // state; it resumes from saved progress when the visitor returns.
       setTaskLayerHidden(task, true);
       destroyTypingMirror(task);
+      recentGuideTasks.delete(task);
       adjustSupervisorTask(task, 'active', 'pending');
       task.state = 'pending';
       task.worker = null;
@@ -3591,19 +3613,22 @@
     // Separation and local alignment produce a coherent team without drawing
     // pointer silhouettes. The small swarm particles are the workers' trail.
     let sx = 0, sy = 0, avx = 0, avy = 0, cx = 0, cy = 0, neighbours = 0;
-    for (const other of workers) {
-      if (other === worker) continue;
-      const dx = worker.x - other.x;
-      const dy = worker.y - other.y;
-      const d2 = dx * dx + dy * dy;
-      const neighbourRadius = limits?.neighbourRadius ?? 94;
-      if (d2 < neighbourRadius * neighbourRadius && d2 > .01) {
-        const d = Math.sqrt(d2);
-        const f = (neighbourRadius - d) / neighbourRadius;
-        const separation = limits?.separation ?? 610;
-        sx += dx / d * f * separation;
-        sy += dy / d * f * separation;
-        avx += other.vx; avy += other.vy; cx += other.x; cy += other.y; neighbours++;
+    const neighbourRadius = limits?.neighbourRadius ?? 94;
+    if (neighbourRadius > 0) {
+      const neighbourRadius2 = neighbourRadius * neighbourRadius;
+      for (const other of workers) {
+        if (other === worker) continue;
+        const dx = worker.x - other.x;
+        const dy = worker.y - other.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < neighbourRadius2 && d2 > .01) {
+          const d = Math.sqrt(d2);
+          const f = (neighbourRadius - d) / neighbourRadius;
+          const separation = limits?.separation ?? 610;
+          sx += dx / d * f * separation;
+          sy += dy / d * f * separation;
+          avx += other.vx; avy += other.vy; cx += other.x; cy += other.y; neighbours++;
+        }
       }
     }
     if (neighbours) {
@@ -5259,8 +5284,8 @@
     for (let i = 0; i < worker.satellites.length; i++) {
       const sat = worker.satellites[i];
       const ax = sat.x - scrollX, ay = sat.y - scrollY;
-      const particleAlpha = (.18 + (1 - i / worker.satellites.length) * .30) * visibility;
-      drawGlow(ax, ay, worker.color, i < 2 ? 3.3 : 2.2, particleAlpha * .18);
+      const particleAlpha = (.20 + (1 - i / worker.satellites.length) * .28) * visibility;
+      if (i === 0) drawGlow(ax, ay, worker.color, 2.8, particleAlpha * .15);
       ctx.save(); ctx.fillStyle = worker.color; ctx.globalAlpha = particleAlpha;
       ctx.beginPath(); ctx.arc(ax, ay, Math.max(.55, sat.size * .48), 0, Math.PI * 2); ctx.fill(); ctx.restore();
     }
@@ -5340,9 +5365,22 @@
 
     // The active worker pulls a guide directly out of the nearest ruler edge.
     // Recently completed guides linger briefly and then settle into the shared grid.
-    const guideCandidates = tasks.filter((task) => task.guide &&
-      (task.state === 'active' || task.state === 'done' && task.guide.snappedAt && t - task.guide.snappedAt < 1150))
-      .sort((a, b) => (b.guide.startedAt || 0) - (a.guide.startedAt || 0)).slice(0, 4);
+    const guideCandidates = [];
+    const guideHistory = [...recentGuideTasks];
+    // Match the former stable sort: newest guide first, DOM order for same-frame starts.
+    guideHistory.sort((a, b) => (b.guide?.startedAt || 0) - (a.guide?.startedAt || 0)
+      || a.domOrder - b.domOrder);
+    for (const task of guideHistory) {
+      const guide = task.guide;
+      const active = task.state === 'active';
+      const recentlyDone = task.state === 'done' && guide?.snappedAt > 0 && t - guide.snappedAt < 1150;
+      if (!active && !recentlyDone) {
+        recentGuideTasks.delete(task);
+        continue;
+      }
+      guideCandidates.push(task);
+      if (guideCandidates.length >= 4) break;
+    }
 
     for (const task of guideCandidates) {
       const r = worldToScreen(task.docRect);
@@ -5433,6 +5471,7 @@
   }
 
   function drawInspector(t) {
+    if (config.showInspector === false) return;
     const active = workers.find((worker) => worker.task)?.task || null;
     const candidate = active || visiblePaintTasks.find((task) => task.state === 'pending') || null;
     const width = Math.min(192, Math.max(152, vw * .34));
@@ -5540,6 +5579,7 @@
   }
 
   function drawLiveEditStatus() {
+    if (config.showLiveStatus === false) return;
     ctx.save();
     const label = `${activeCount} AGENT${activeCount === 1 ? '' : 'S'}  /  LIVE EDIT`;
     const width = Math.max(108, label.length * 4.15 + 16);
@@ -5715,9 +5755,7 @@
     ctx.fillStyle = '#e8e5de'; ctx.font = `400 6.1px ${cssVar('--mono','monospace')}`;
     const address = target.display.length > 34 ? `${target.display.slice(0, 31)}…` : target.display;
     ctx.fillText(address, x + 9, y + 25);
-    const barX = x + 9, barY = y + 34, barW = width - 18;
-    ctx.fillStyle = 'rgba(180,192,198,.18)'; ctx.fillRect(barX, barY, barW, 2);
-    ctx.fillStyle = '#9dbdce'; ctx.fillRect(barX, barY, barW * local, 2);
+    // Link-action state is communicated by the label and link glyph, not a progress bar.
     // Link glyph: two joined rounded strokes, then an outbound arrow on commit.
     ctx.strokeStyle = '#b6d2e2'; ctx.lineWidth = 1.05;
     ctx.beginPath(); ctx.arc(x + width - 16, y + 13, 3.3, -.8, 2.35); ctx.stroke();
@@ -5781,7 +5819,6 @@
     const appear = easeOut(clamp(age / 190)) * Math.max(.12, proximity);
     const inset = 2 + (1 - appear) * 5;
     const x = frameRect.x - inset, y = frameRect.y - inset, w = frameRect.w + inset * 2, h = frameRect.h + inset * 2;
-    const progress = clamp(task.progress || 0);
     const phase = worker.editStage || (task.kind === 'text' ? 'typing' : 'dragging');
     ctx.save();
     ctx.globalAlpha = (.62 + appear * .34) * Math.max(.18, proximity);
@@ -5843,11 +5880,7 @@
         : `${round(r.w)} × ${round(r.h)}`;
       drawLabel(measure, clamp(x + w - 90, 25, vw - 94), clamp(y + h + 8, 35, vh - 10), palette.selection, 5.4);
     }
-    // A slim task progress rail makes the agent's editing operation legible.
-    ctx.save(); ctx.globalAlpha = .72; ctx.fillStyle = 'rgba(155,145,207,.18)';
-    ctx.fillRect(x, y + h + 3, Math.max(0, w), 1.4);
-    ctx.fillStyle = palette.selection; ctx.fillRect(x, y + h + 3, Math.max(0, w) * progress, 1.4);
-    ctx.restore();
+    // Task progress stays internal; no progress rail is drawn over the source page.
   }
 
   function drawAgentCursor(worker, t) {
@@ -6590,7 +6623,7 @@
         } catch (_) {}
       }
       engineApi = {
-        get version() { return '5.8.7'; },
+        get version() { return '5.8.8'; },
         get state() { return phaseName(); },
         get progress() { return tasks.length ? completed / tasks.length : 1; },
         get taskCount() { return tasks.length; },

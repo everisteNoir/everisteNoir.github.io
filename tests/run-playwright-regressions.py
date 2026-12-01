@@ -1,4 +1,4 @@
-"""Portable Chromium regression runner for EveristeNoir Swarm Engine v5.8.7.
+"""Portable Chromium regression runner for EveristeNoir Swarm Engine v5.8.8.
 
 Requirements:
   pip install playwright
@@ -81,11 +81,11 @@ def viewport_test(playwright, width: int, height: int, start: str) -> dict:
       workerCount: EveristeNoirSwarm.workerCount,
       tasks: EveristeNoirSwarm.taskStates.map(t => ({id:t.id,y:t.y,state:t.state,hidden:t.hiddenByEngine}))
     })''')
-    assert initial['version'] == '5.8.7'
+    assert initial['version'] == '5.8.8'
     assert initial['metrics']['initialViewportTaskCount'] > 0
     assert initial['metrics']['refreshCount'] == 0
-    expected_base = 8 if width < 700 else 12
-    expected_max = 14 if width < 700 else 20
+    expected_base = 4 if width < 700 else 6
+    expected_max = 6 if width < 700 else 10
     assert initial['workerConfig']['base'] == expected_base, initial
     assert initial['workerConfig']['max'] == expected_max, initial
     assert initial['workerCount'] >= expected_base, initial
@@ -193,7 +193,10 @@ def typing_test(playwright) -> dict:
         structureHeadingDetected: EveristeNoirSwarm.taskStates.find(t => t.id === 'structure-test-heading')?.visual?.heading === true,
         normalProseDetectedAsHeading: EveristeNoirSwarm.taskStates.find(t => t.id === 'normal-prose')?.visual?.heading === true,
         configuredAgentSpeed: EveristeNoirSwarm.config.agentSpeed,
-        configuredBuildSpeed: EveristeNoirSwarm.config.speed
+        configuredBuildSpeed: EveristeNoirSwarm.config.speed,
+        progressChromeDisabled: EveristeNoirSwarm.config.showHud === false
+          && EveristeNoirSwarm.config.showInspector === false
+          && EveristeNoirSwarm.config.showLiveStatus === false
       };
     }''')
     assert result['inlineTypingTasks'] > 0, result
@@ -214,8 +217,10 @@ def typing_test(playwright) -> dict:
                and fit['fontSizeMode'] == 'source-size-from-first-glyph'
                and fit['zoomMode'] == 'disabled-source-size-locked' for fit in result['headingFontFit']), result
     assert all(speed and speed >= 2.3 for speed in result['typingSpeedProfiles']), result
-    assert result['configuredWorkers'] >= 10 and result['configuredMaxWorkers'] >= 18, result
-    assert result['configuredAgentDots'] >= 12, result
+    assert result['progressChromeDisabled'], result
+    assert result['configuredWorkers'] == (4 if page.viewport_size['width'] < 700 else 6), result
+    assert result['configuredMaxWorkers'] == (6 if page.viewport_size['width'] < 700 else 10), result
+    assert result['configuredAgentDots'] == (5 if page.viewport_size['width'] < 700 else 8), result
     assert result['configuredAgentSpeed'] >= 1.85, result
     assert result['configuredBuildSpeed'] >= 1.7, result
     assert result['typoTasks'] > 0, result
@@ -285,7 +290,7 @@ def structure_recognition_test(playwright) -> dict:
     return {'textTaskCount': len(result), 'semanticHeadings': len(semantic), 'namedStructureHeadings': len(named), 'ordinaryParagraphs': len(paragraph), 'tasks': result, 'errors': errors}
 
 
-parser = argparse.ArgumentParser(description='Run one or all v5.8.7 Chromium regressions.')
+parser = argparse.ArgumentParser(description='Run one or all v5.8.8 Chromium regressions.')
 parser.add_argument('--only', choices=['desktop-top', 'desktop-bottom', 'mobile-top', 'mobile-bottom', 'typing', 'structure', 'all'], default='desktop-bottom')
 args = parser.parse_args()
 
@@ -307,7 +312,7 @@ with sync_playwright() as playwright:
       'structure': ['structureRecognition'],
       'all': list(cases)
     }[args.only]
-    report = {'engine': '5.8.7'}
+    report = {'engine': '5.8.8'}
     for name in selected:
       print(f'Running {name}…', flush=True)
       report[name] = cases[name]()

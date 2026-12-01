@@ -23,18 +23,21 @@
     maxWorkers: smallViewport ? 7 : 12,
     maxTasks: 5000,
     trigger: 0.88,
-    speed: 1.45,
+    speed: 1.58,
     idleFps: 48,
     workerBudgetMs: 9.5,
     showHud: true,
     showGuides: true,
     continuousIdle: true,
-    version: '5.8.2',
+    version: '5.8.4',
     typingFontFamily: 'Arial, sans-serif',
     typingSpeed: 2.35,
-    agentSpeed: 1.58,
+    agentSpeed: 1.72,
     maxDpr: 1.75,
-    agentCursors: 3,
+    agentCursors: 8,
+    typingInitialFontSize: 18,
+    typingFontGrowMs: 520,
+    typingFitPadding: 6,
     buildPolicy: 'visible-viewport-only',
     buildViewportMargin: 0.035,
     initialViewportMorphMs: 360,
@@ -283,7 +286,7 @@
   const TASK_MORPH_MS = clamp(Number(config.taskMorphMs) || 190, 90, 420);
   const BASE_WORKERS = clamp(Number(config.workers) || 6, 2, 12);
   const MAX_WORKERS = clamp(Number(config.maxWorkers) || 12, BASE_WORKERS, 16);
-  const AGENT_SPEED_MULTIPLIER = clamp(Number(config.agentSpeed) || 1.58, .8, 2.2);
+  const AGENT_SPEED_MULTIPLIER = clamp(Number(config.agentSpeed) || 1.72, .8, 2.2);
 
   let vw = innerWidth;
   let vh = innerHeight;
@@ -305,6 +308,9 @@
   // band transition and caused completed layers to blink or re-enter the queue.
   const discoveredBands = new Set([lastDiscoveryBand]);
   let scrollVelocity = 0;
+  let pointerClientX = -1;
+  let pointerClientY = -1;
+  let pointerLastAt = 0;
   let scrollDirection = 1;
   let frontier = scrollY + vh * VIEWPORT_TRIGGER + LOOKAHEAD_MIN;
   let tempo = 1;
@@ -457,24 +463,29 @@
     });
     typingCss = document.createElement('style');
     typingCss.textContent = `
-      .noir-typing-wrap { position: fixed; left: 0; top: 0; pointer-events: none;
-        overflow: visible; z-index: 2; color: #fff; }
-      .noir-typing-mirror { pointer-events: none !important; }
-      .noir-typing-mirror, .noir-typing-mirror * {
+      .noir-typing-wrap { position: fixed; inset: 0; width: 100vw; height: 100vh;
+        pointer-events: none; overflow: visible; z-index: 2; color: #fff; }
+      /* Every typed grapheme is anchored to its source Range captured during
+         the initial page scan. No cloned paragraph is allowed to reflow. */
+      .noir-typing-glyph { position: absolute !important; display: block !important;
+        box-sizing: content-box !important; margin: 0 !important; padding: 0 !important;
+        border: 0 !important; outline: 0 !important; white-space: pre !important;
+        width: max-content !important; max-width: none !important; min-width: 0 !important;
+        overflow: visible !important; pointer-events: none !important;
         color: #fff !important; -webkit-text-fill-color: #fff !important;
         font-family: var(--noir-typing-font, Arial, sans-serif) !important;
         font-weight: 400 !important; font-style: normal !important;
         text-decoration: none !important; text-shadow: none !important;
         font-variant: normal !important; font-variation-settings: normal !important;
-      }
-      /* Inline zero-width border: caret occupies the real insertion line box. */
-      .noir-typing-caret { display: inline-block !important; box-sizing: content-box !important;
+        text-transform: none !important; transform-origin: left center !important; }
+      /* Absolute caret is placed at the measured source insertion boundary. */
+      .noir-typing-caret { display: block !important; box-sizing: content-box !important;
         width: 0 !important; min-width: 0 !important; max-width: 0 !important;
-        height: .82em !important; padding: 0 !important; margin: 0 0 -.12em -1px !important;
+        height: .82em; padding: 0 !important; margin: 0 !important;
         border: 0 !important; border-left: 2px solid #fff !important; border-radius: 0 !important;
         background: transparent !important; color: #fff !important; opacity: 1;
-        vertical-align: baseline !important; line-height: 1 !important;
-        pointer-events: none !important; position: relative !important; z-index: 5 !important;
+        line-height: 1 !important; pointer-events: none !important;
+        position: absolute !important; z-index: 5 !important;
         box-shadow: none !important; transform: none !important; }
       .noir-typing-caret.is-blinking { animation: noir-word-caret-blink 1060ms steps(1, end) infinite !important; }
       @keyframes noir-word-caret-blink {
@@ -506,242 +517,219 @@
     glowSpriteCache.clear();
   }
 
-  function copyComputedTree(sourceRoot, cloneRoot) {
-    const sourceNodes = [sourceRoot, ...sourceRoot.querySelectorAll('*')];
-    const cloneNodes = [cloneRoot, ...cloneRoot.querySelectorAll('*')];
-    const count = Math.min(sourceNodes.length, cloneNodes.length);
-    for (let i = 0; i < count; i++) {
-      const source = sourceNodes[i], clone = cloneNodes[i];
-      if (!(source instanceof Element) || !(clone instanceof Element)) continue;
-      const cs = getComputedStyle(source);
-      const hiddenOnlyForReconstruction = !livePageExposed && !incrementalBuildMode
-        && (root.hasAttribute('data-everiste-swarm-hidden') || html.classList.contains('swarm-building'));
-      const engineMasked = !!source.closest('[data-everiste-swarm-layer-hidden="true"],[data-everiste-swarm-hidden="true"]');
-      const explicitlyHidden = source.style?.getPropertyValue('visibility') === 'hidden'
-        || source.hasAttribute('hidden') || !!source.closest('[hidden],[aria-hidden="true"]');
-      for (let j = 0; j < cs.length; j++) {
-        const property = cs[j];
-        if (/^(animation|transition)(-|$)/.test(property)) continue;
-        let value = cs.getPropertyValue(property);
-        // The source page is intentionally hidden while its blueprint is being
-        // rebuilt. Do not bake that engine-owned visibility:hidden into clones.
-        if (property === 'visibility' && value === 'hidden' && (hiddenOnlyForReconstruction || engineMasked) && !explicitlyHidden) value = 'visible';
-        if (value) clone.style.setProperty(property, value, 'important');
-      }
-      clone.removeAttribute('id');
-      clone.removeAttribute('for');
-      clone.removeAttribute('autofocus');
-      clone.removeAttribute('data-everiste-swarm-hidden');
-      clone.removeAttribute('data-everiste-swarm-layer-hidden');
-      clone.removeAttribute('data-everiste-swarm-frame-hidden');
-      clone.removeAttribute('data-everiste-swarm-handoff');
-      clone.style.setProperty('animation', 'none', 'important');
-      clone.style.setProperty('transition', 'none', 'important');
-      clone.style.setProperty('caret-color', 'transparent', 'important');
+  function applyTypingMirrorFontScale(mirror, scale) {
+    if (!mirror?.glyphEntries?.length) return;
+    const value = clamp(scale, .08, 1.08);
+    if (Number.isFinite(mirror.currentFontScale) && Math.abs(mirror.currentFontScale - value) < .003) return;
+    for (const entry of mirror.glyphEntries) {
+      if (!entry?.el?.isConnected) continue;
+      entry.el.style.setProperty('font-size', `${Math.max(7, entry.fontSize * value)}px`, 'important');
+      // Keep the captured source line-height fixed. This pins the baseline while
+      // the input face grows, instead of making each line jump vertically.
     }
-    return { sourceNodes, cloneNodes };
+    mirror.currentFontScale = value;
   }
-  function mirrorTextNodeMap(task, cloneRoot) {
-    const sourceNodes = [];
-    const cloneNodes = [];
-    const sourceWalker = document.createTreeWalker(task.el, NodeFilter.SHOW_TEXT);
-    const cloneWalker = document.createTreeWalker(cloneRoot, NodeFilter.SHOW_TEXT);
-    let node;
-    while ((node = sourceWalker.nextNode())) sourceNodes.push(node);
-    while ((node = cloneWalker.nextNode())) cloneNodes.push(node);
-    const map = new Map();
-    for (let i = 0; i < Math.min(sourceNodes.length, cloneNodes.length); i++) map.set(sourceNodes[i], cloneNodes[i]);
-    return { map, cloneNodes };
+
+  function sourceAnchorRect(task, mirror, index) {
+    const part = task.parts?.[index];
+    if (!part) return null;
+    const captured = mirror?.anchorRects?.[index];
+    const live = (task.sticky || task.scrollAncestors?.length)
+      ? (part.rect || part.fallbackRect || captured)
+      : captured;
+    if (!live) return null;
+    return {
+      x: live.x - scrollX,
+      y: live.y - scrollY,
+      w: Math.max(0, live.w || 0),
+      h: Math.max(1, live.h || 1)
+    };
+  }
+
+  function sourceGlyphText(part) {
+    const raw = String(part?.text || '');
+    const mode = part?.style?.textTransform || 'none';
+    if (mode === 'uppercase') return raw.toLocaleUpperCase();
+    if (mode === 'lowercase') return raw.toLocaleLowerCase();
+    if (mode === 'capitalize') return raw.replace(/(^|[\s\u00a0])([\p{L}])/gu, (_, lead, letter) => lead + letter.toLocaleUpperCase());
+    return raw;
+  }
+
+  function measureSourceGlyphAdvance(part) {
+    const size = Math.max(8, Number(part?.style?.fontSize) || 16);
+    const text = sourceGlyphText(part);
+    if (!text || /^\s+$/u.test(text)) return 0;
+    const family = String(config.typingFontFamily || 'Arial, sans-serif');
+    try {
+      ctx.save();
+      ctx.font = `400 ${size}px ${family}`;
+      const width = ctx.measureText(text).width;
+      ctx.restore();
+      return Math.max(.1, Number(width) || 0);
+    } catch (_) {
+      try { ctx.restore(); } catch (_) {}
+      return Math.max(.1, size * .55);
+    }
+  }
+
+  function createTypingGlyph(task, mirror, index, text = null) {
+    const part = task.parts[index];
+    const anchor = sourceAnchorRect(task, mirror, index);
+    if (!part || !anchor) return null;
+    let node = mirror.glyphNodes[index];
+    if (!node) {
+      node = document.createElement('span');
+      node.className = 'noir-typing-glyph';
+      node.setAttribute('aria-hidden', 'true');
+      node.dataset.noirSourceIndex = String(index);
+      const fontSize = Math.max(8, Number(part.style?.fontSize) || 16);
+      const lineHeight = Math.max(1, Number(part.style?.lineHeight) || fontSize * 1.2);
+      const advance = measureSourceGlyphAdvance(part);
+      const fitX = anchor.w > .1 && advance > .1 ? clamp(anchor.w / advance, .45, 2.2) : 1;
+      Object.assign(node.style, {
+        left: `${anchor.x}px`, top: `${anchor.y}px`,
+        fontSize: `${fontSize * mirror.initialFontScale}px`,
+        lineHeight: `${lineHeight}px`, height: `${lineHeight}px`,
+        fontFamily: String(config.typingFontFamily || 'Arial, sans-serif'),
+        fontWeight: '400', fontStyle: 'normal', letterSpacing: '0px', wordSpacing: '0px',
+        whiteSpace: 'pre', textTransform: 'none', visibility: 'visible',
+        transform: `scaleX(${fitX})`, transformOrigin: 'left center'
+      });
+      node.textContent = '';
+      mirror.wrapper.append(node);
+      mirror.glyphNodes[index] = node;
+      mirror.glyphEntries.push({ el: node, fontSize, index, fitX });
+      const actualBox = node.getBoundingClientRect();
+      mirror.anchorErrorPx = Math.max(mirror.anchorErrorPx || 0,
+        Math.abs(actualBox.left - anchor.x), Math.abs(actualBox.top - anchor.y));
+    } else {
+      const left = `${anchor.x}px`, top = `${anchor.y}px`;
+      if (node.style.left !== left) node.style.left = left;
+      if (node.style.top !== top) node.style.top = top;
+    }
+    node.textContent = text == null ? sourceGlyphText(part) : String(text);
+    return node;
+  }
+
+  function anchoredCaretPosition(task, mirror, boundary) {
+    const count = task.parts.length;
+    if (!count) return null;
+    const nextIndex = Math.min(count - 1, Math.max(0, boundary));
+    const previousIndex = Math.min(count - 1, Math.max(0, boundary - 1));
+    const next = sourceAnchorRect(task, mirror, nextIndex);
+    const previous = boundary > 0 ? sourceAnchorRect(task, mirror, previousIndex) : null;
+    const nextPart = task.parts[nextIndex];
+    const previousPart = task.parts[previousIndex];
+    const direction = (boundary > 0 ? previousPart : nextPart)?.style?.direction || 'ltr';
+
+    // Prefer the next grapheme's measured leading edge. It is the exact source
+    // insertion point between two characters, including kerning and wrapping.
+    if (boundary < count && next) {
+      const rtl = direction === 'rtl';
+      return {
+        x: rtl ? next.x + next.w : next.x,
+        y: next.y, h: next.h,
+        fontSize: Number(nextPart?.style?.fontSize) || 16,
+        direction
+      };
+    }
+    if (!previous) return null;
+    return {
+      x: direction === 'rtl' ? previous.x : previous.x + previous.w,
+      y: previous.y, h: previous.h,
+      fontSize: Number(previousPart?.style?.fontSize) || 16,
+      direction
+    };
   }
 
   function createTypingMirror(task) {
     if (task.typingMirror || !typingLayer) return task.typingMirror || null;
     const rect = task.el.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-    let clone;
-    try { clone = task.el.cloneNode(true); copyComputedTree(task.el, clone); }
-    catch (_) { return null; }
+    if (rect.width <= 0 || rect.height <= 0 || !task.parts?.length) return null;
+
+    // The source page has already been scanned by rebuildTaskGraph()/setDocRect.
+    // Freeze the measured document-space Range rects now, before any typing,
+    // font substitutions or worker choreography can create a second layout.
+    const anchorRects = task.parts.map((part) => {
+      const source = part.rect || part.fallbackRect;
+      return source ? { x: source.x, y: source.y, w: source.w, h: source.h } : null;
+    });
+    const validAnchors = anchorRects.filter(Boolean);
+    if (!validAnchors.length) return null;
+
     const wrapper = document.createElement('div');
     wrapper.className = 'noir-typing-wrap';
-    wrapper.style.left = `${rect.left}px`;
-    wrapper.style.top = `${rect.top}px`;
-    wrapper.style.width = `${rect.width}px`;
-    wrapper.style.height = `${rect.height}px`;
+    wrapper.setAttribute('aria-hidden', 'true');
     wrapper.style.setProperty('--noir-typing-font', String(config.typingFontFamily || 'Arial, sans-serif'));
-    clone.classList.add('noir-typing-mirror');
-    clone.style.setProperty('position', 'relative', 'important');
-    clone.style.setProperty('left', 'auto', 'important');
-    clone.style.setProperty('top', 'auto', 'important');
-    clone.style.setProperty('right', 'auto', 'important');
-    clone.style.setProperty('bottom', 'auto', 'important');
-    clone.style.setProperty('margin', '0', 'important');
-    clone.style.setProperty('width', '100%', 'important');
-    clone.style.setProperty('height', 'auto', 'important');
-    clone.style.setProperty('max-width', 'none', 'important');
-    clone.style.setProperty('max-height', 'none', 'important');
-    clone.style.setProperty('transform', 'none', 'important');
-    clone.style.setProperty('background', 'transparent', 'important');
-    clone.style.setProperty('border-color', 'transparent', 'important');
-    clone.style.setProperty('box-shadow', 'none', 'important');
-    clone.style.setProperty('outline', 'none', 'important');
-    const all = [clone, ...clone.querySelectorAll('*')];
-    for (const el of all) {
-      el.style.setProperty('font-family', String(config.typingFontFamily || 'Arial, sans-serif'), 'important');
-      el.style.setProperty('font-weight', '400', 'important');
-      el.style.setProperty('font-style', 'normal', 'important');
-      el.style.setProperty('font-variant', 'normal', 'important');
-      el.style.setProperty('font-variation-settings', 'normal', 'important');
-      el.style.setProperty('text-decoration', 'none', 'important');
-      el.style.setProperty('text-shadow', 'none', 'important');
-      el.style.setProperty('color', '#fff', 'important');
-      el.style.setProperty('-webkit-text-fill-color', '#fff', 'important');
-      el.style.setProperty('caret-color', 'transparent', 'important');
-      el.style.setProperty('animation', 'none', 'important');
-      el.style.setProperty('transition', 'none', 'important');
-      el.style.setProperty('pointer-events', 'none', 'important');
-      if (el.hasAttribute('id')) el.removeAttribute('id');
-      if (el.hasAttribute('for')) el.removeAttribute('for');
-    }
-    wrapper.append(clone);
+    const maxFont = Math.max(8, ...task.parts.map((part) => Number(part.style?.fontSize) || 16));
+    const initialPx = clamp(Number(config.typingInitialFontSize) || 18, 14, 24);
+    const initialFontScale = maxFont > 30 ? clamp(initialPx / maxFont, .08, 1) : 1;
+    const left = Math.min(...validAnchors.map((r) => r.x));
+    const top = Math.min(...validAnchors.map((r) => r.y));
+    const right = Math.max(...validAnchors.map((r) => r.x + r.w));
+    const bottom = Math.max(...validAnchors.map((r) => r.y + r.h));
+
     typingLayer.append(wrapper);
-    const { map, cloneNodes } = mirrorTextNodeMap(task, clone);
-    const partsByNode = new Map();
-    task.parts.forEach((part, index) => {
-      const list = partsByNode.get(part.node) || [];
-      list.push({ part, index });
-      partsByNode.set(part.node, list);
-    });
-    // Detach the live href while the agent is typing. The visible link is
-    // committed later by the link-tool action, not present from the first frame.
-    const sourceAnchors = [ ...(task.el.tagName === 'A' ? [task.el] : []), ...task.el.querySelectorAll('a[href]') ];
-    const cloneAnchors = [ ...(clone.tagName === 'A' ? [clone] : []), ...clone.querySelectorAll('a[href]') ];
-    const linkPairs = [];
-    sourceAnchors.forEach((sourceAnchor, index) => {
-      const cloneAnchor = cloneAnchors[index];
-      const href = sourceAnchor.getAttribute('href');
-      if (!cloneAnchor || !href) return;
-      cloneAnchor.removeAttribute('href');
-      cloneAnchor.dataset.noirLinkPending = 'true';
-      linkPairs.push({ source: sourceAnchor, clone: cloneAnchor, href });
-    });
     task.typingUsedInlineDOM = true;
     task.typingMirror = {
-      wrapper, clone, map, cloneNodes, partsByNode, linkPairs, caret: null,
+      wrapper, clone: null, map: new Map(), cloneNodes: [], partsByNode: new Map(), linkPairs: [],
+      caret: null, glyphNodes: new Array(task.parts.length).fill(null), glyphEntries: [],
+      anchorRects, sourceAnchored: true, sourceLayoutCapturedAt: now(),
+      sourceLayoutBounds: { x: left, y: top, width: right - left, height: bottom - top },
+      fontFit: {
+        boxWidth: Number((task.docRect?.w || rect.width).toFixed(2)),
+        boxHeight: Number((task.docRect?.h || rect.height).toFixed(2)),
+        measuredWidth: Number((right - left).toFixed(2)),
+        measuredHeight: Number((bottom - top).toFixed(2)),
+        initialFontPx: Number((maxFont * initialFontScale).toFixed(2)),
+        targetFontPx: Number(maxFont.toFixed(2)),
+        fitScale: 1, sourceTargetFontPx: Number(maxFont.toFixed(2)),
+        sourceAnchored: true, anchoredGlyphCount: validAnchors.length
+      },
+      initialFontScale, targetFontScale: 1, currentFontScale: NaN,
+      fontGrowStartedAt: 0, fontGrowProgress: 0,
       lastStepIndex: -1, lastVisibleCount: -1, lastCaretBoundary: -1, lastMistake: '',
-      lastInputToken: -1, lastInputAt: now(), lastPositionAt: 0, lastStateKey: '',
-      caretBeforeNode: null, caretAfterNode: null, splitSourceNode: null, splitSourceOffset: -1,
+      lastInputToken: -1, lastInputAt: now(), lastPositionAt: 0, lastScrollX: NaN, lastScrollY: NaN, lastStateKey: '',
       caretState: 'typing', ended: false,
-      plainText: task.parts.map((part) => part.text).join('')
+      plainText: task.parts.map((part) => part.text).join(''),
+      anchorErrorPx: 0
     };
     return task.typingMirror;
   }
 
   function removeTypingHighlight(mirror) {
-    // v5.9.1 reveals text by updating real cloned Text nodes; no highlight mask
-    // is required, so this remains as a harmless compatibility hook.
     if (!mirror) return;
+    mirror.highlightRule?.remove();
+    mirror.highlightRule = null;
   }
 
-  function findMirrorBoundary(task, mirror, boundary) {
-    const parts = task.parts;
-    if (!parts.length) return null;
-    if (boundary <= 0) {
-      const part = parts[0];
-      const node = mirror.map.get(part.node);
-      return node ? { node, offset: part.start } : null;
-    }
-    if (boundary >= parts.length) {
-      const part = parts[parts.length - 1];
-      const node = mirror.map.get(part.node);
-      return node ? { node, offset: part.end } : null;
-    }
-    const part = parts[boundary];
-    const node = mirror.map.get(part.node);
-    return node ? { node, offset: part.start } : null;
-  }
-
-  // Removing an inline caret splits one cloned Text node into two. Join only
-  // those two sibling fragments, keeping the source->clone map stable. Calling
-  // normalize() on the entire mirror can merge unrelated adjacent source text
-  // nodes and shift every subsequent mapping.
   function removeInlineCaret(mirror) {
     const caret = mirror?.caret;
-    if (!caret) return;
-    const before = caret.previousSibling;
-    const after = caret.nextSibling;
-    if (before?.nodeType === Node.TEXT_NODE && after?.nodeType === Node.TEXT_NODE) {
-      before.appendData(after.data || '');
-      after.remove();
-    }
-    caret.remove();
+    if (caret?.isConnected) caret.remove();
+    if (!mirror) return;
     mirror.caret = null;
-    mirror.caretBeforeNode = null;
-    mirror.caretAfterNode = null;
-    mirror.splitSourceNode = null;
-    mirror.splitSourceOffset = -1;
-  }
-
-  // Resolve a source text offset to the correct half of the cloned Text node
-  // after the inline caret has split that node. This lets fractional caret
-  // motion use the actual Arial mirror's glyph geometry, not source-font metrics.
-  function mirrorTextPoint(mirror, sourceNode, offset, bias = 'start') {
-    const base = mirror?.map?.get(sourceNode);
-    if (!base) return null;
-    if (mirror.splitSourceNode === sourceNode && mirror.caretAfterNode?.isConnected
-      && (offset > mirror.splitSourceOffset || (offset === mirror.splitSourceOffset && bias === 'start'))) {
-      return { node: mirror.caretAfterNode, offset: clamp(offset - mirror.splitSourceOffset, 0, mirror.caretAfterNode.nodeValue?.length || 0) };
-    }
-    return { node: base, offset: clamp(offset, 0, base.nodeValue?.length || 0) };
-  }
-
-  function mirrorPartRect(task, mirror, partIndex) {
-    const part = task.parts?.[partIndex];
-    if (!part) return null;
-    const start = mirrorTextPoint(mirror, part.node, part.start, 'start');
-    const end = mirrorTextPoint(mirror, part.node, part.end, 'end');
-    if (!start || !end) return part.rect || part.fallbackRect || null;
-    try {
-      const range = document.createRange();
-      range.setStart(start.node, start.offset);
-      range.setEnd(end.node, end.offset);
-      const rect = range.getBoundingClientRect();
-      if (rect.width || rect.height) return { x: rect.left, y: rect.top, w: rect.width, h: rect.height };
-    } catch (_) {}
-    return part.rect || part.fallbackRect || null;
   }
 
   function updateTypingMirror(task, state, renderTime) {
-    let mirror = task.typingMirror || createTypingMirror(task);
+    const mirror = task.typingMirror || createTypingMirror(task);
     if (!mirror) return false;
-    const rect = task.el.getBoundingClientRect();
-    mirror.wrapper.style.left = `${rect.left}px`;
-    mirror.wrapper.style.top = `${rect.top}px`;
-    mirror.wrapper.style.width = `${rect.width}px`;
-    mirror.wrapper.style.height = `${rect.height}px`;
     mirror.wrapper.style.visibility = task.worker && task.worker.state === 'approach' ? 'hidden' : 'visible';
 
     const current = state?.current;
     const visibleCount = clamp(state?.visibleCount ?? 0, 0, task.parts.length);
     const mistake = state?.mistake || (current?.kind === 'mistake' ? current : null);
-    // The caret is anchored to the actual committed text frontier. It never
-    // races down a separate canvas track ahead of the characters.
     const caretBoundary = visibleCount;
     const mistakeKey = mistake ? `${mistake.charIndex}:${mistake.value}` : '';
     const nextStep = state?.step?.index ?? -1;
     const nextInputToken = state?.lastInputToken ?? -1;
-
     const keyActionInFlight = ['insert', 'mistake', 'backspace'].includes(current?.kind);
-    // While a key action is travelling/being pressed, keep the caret fully lit
-    // and continually hold the idle clock. The clock starts only after the
-    // final frame of a key action, when the script enters a genuine pause.
+
     if (keyActionInFlight) mirror.lastInputAt = renderTime;
     if (nextInputToken >= 0 && nextInputToken !== mirror.lastInputToken) {
       mirror.lastInputAt = renderTime;
       mirror.lastInputToken = nextInputToken;
     }
 
-    // A pause can advance the script index without changing the rendered text
-    // or the caret position. Do not tear down/reinsert the inline caret then.
     const rebuild = mirror.lastVisibleCount !== visibleCount
       || mirror.lastCaretBoundary !== caretBoundary
       || mirror.lastMistake !== mistakeKey;
@@ -749,71 +737,90 @@
     if (rebuild) {
       removeTypingHighlight(mirror);
       removeInlineCaret(mirror);
-
-      // Reveal committed graphemes by writing only their source substring into
-      // each cloned Text node. This is genuine left-to-right character insertion:
-      // untyped glyphs do not exist in the mirror yet (not merely transparent).
-      for (const [sourceNode, cloneNode] of mirror.map) {
-        const sourceValue = sourceNode.nodeValue || '';
-        const nodeParts = mirror.partsByNode.get(sourceNode) || [];
-        let visibleEnd = 0;
-        for (const entry of nodeParts) {
-          if (entry.index >= visibleCount) break;
-          visibleEnd = Math.max(visibleEnd, entry.part.end);
+      for (let index = 0; index < mirror.glyphNodes.length; index++) {
+        const node = mirror.glyphNodes[index];
+        if (index >= visibleCount) {
+          if (node) node.style.visibility = 'hidden';
+          continue;
         }
-        let visibleText = sourceValue.slice(0, visibleEnd);
-        if (mistake && mistake.charIndex < visibleCount) {
-          const wrongPart = task.parts[mistake.charIndex];
-          if (wrongPart?.node === sourceNode) {
-            visibleText = sourceValue.slice(0, wrongPart.start)
-              + (mistake.value || wrongPart.text)
-              + sourceValue.slice(wrongPart.end, visibleEnd);
-          }
-        }
-        if (cloneNode.nodeValue !== visibleText) cloneNode.nodeValue = visibleText;
+        const shownText = mistake && mistake.charIndex === index
+          ? (mistake.value || task.parts[index].text)
+          : sourceGlyphText(task.parts[index]);
+        const glyph = createTypingGlyph(task, mirror, index, shownText);
+        if (glyph) glyph.style.visibility = 'visible';
       }
 
-      // Place the caret at the end of the text that is already on screen.
-      // The empty inline border belongs to that same line box and wraps naturally.
-      const caretPoint = findMirrorBoundary(task, mirror, caretBoundary);
+      const caretPoint = anchoredCaretPosition(task, mirror, caretBoundary);
       if (caretPoint) {
         const caret = document.createElement('span');
         caret.className = 'noir-typing-caret';
         caret.setAttribute('aria-hidden', 'true');
-        try {
-          const range = document.createRange();
-          range.setStart(caretPoint.node, caretPoint.offset);
-          range.collapse(true);
-          range.insertNode(caret);
-          mirror.caret = caret;
-          mirror.caretBeforeNode = caret.previousSibling?.nodeType === Node.TEXT_NODE ? caret.previousSibling : null;
-          mirror.caretAfterNode = caret.nextSibling?.nodeType === Node.TEXT_NODE ? caret.nextSibling : null;
-          const sourcePart = task.parts[Math.max(0, Math.min(task.parts.length - 1, caretBoundary - 1))];
-          mirror.splitSourceNode = sourcePart?.node || null;
-          mirror.splitSourceOffset = caretPoint.offset;
-        } catch (_) { mirror.caret = null; }
+        const caretHeight = Math.max(8, Math.min(caretPoint.h * .82, caretPoint.fontSize * .92));
+        const caretTop = caretPoint.y + Math.max(0, (caretPoint.h - caretHeight) * .5);
+        Object.assign(caret.style, {
+          left: `${caretPoint.x}px`, top: `${caretTop}px`, height: `${caretHeight}px`,
+          borderLeftWidth: '2px', visibility: 'visible'
+        });
+        mirror.wrapper.append(caret);
+        mirror.caret = caret;
       }
       mirror.lastVisibleCount = visibleCount;
       mirror.lastCaretBoundary = caretBoundary;
       mirror.lastMistake = mistakeKey;
+    } else if (mirror.caret) {
+      // The source layout is immutable during a task; only viewport projection
+      // changes on scroll. Keep the caret attached to the same source boundary.
+      const caretPoint = anchoredCaretPosition(task, mirror, caretBoundary);
+      if (caretPoint) {
+        const caretHeight = Math.max(8, Math.min(caretPoint.h * .82, caretPoint.fontSize * .92));
+        mirror.caret.style.left = `${caretPoint.x}px`;
+        mirror.caret.style.top = `${caretPoint.y + Math.max(0, (caretPoint.h - caretHeight) * .5)}px`;
+        mirror.caret.style.height = `${caretHeight}px`;
+      }
+    }
+
+    // Keep all already-created glyphs pinned to the source scan coordinates.
+    // Window and nested-scroll changes only alter their viewport projection.
+    const dynamicAnchors = task.sticky || task.scrollAncestors?.length;
+    const scrollChanged = mirror.lastScrollX !== scrollX || mirror.lastScrollY !== scrollY;
+    if (dynamicAnchors || scrollChanged || mirror.lastPositionAt === 0 || renderTime - mirror.lastPositionAt > 100) {
+      for (let index = 0; index < mirror.glyphNodes.length; index++) {
+        const node = mirror.glyphNodes[index];
+        if (!node) continue;
+        const anchor = sourceAnchorRect(task, mirror, index);
+        if (!anchor) continue;
+        node.style.left = `${anchor.x}px`;
+        node.style.top = `${anchor.y}px`;
+      }
+      mirror.lastPositionAt = renderTime;
+      mirror.lastScrollX = scrollX;
+      mirror.lastScrollY = scrollY;
     }
 
     mirror.lastStepIndex = nextStep;
     if (mirror.caret) {
-      const current = state?.current;
       const activeKey = ['insert', 'mistake', 'backspace'].includes(current?.kind);
       const idleFor = Math.max(0, renderTime - mirror.lastInputAt);
       const caretState = state?.typingPhase === 'caret-lead' || activeKey
         ? 'typing'
         : idleFor < TYPE_CARET_IDLE_WAIT_MS ? 'idle-wait' : 'blinking';
       mirror.caretState = caretState;
-
-      // No free-running fractional transform: the insertion marker stays
-      // attached to the exact DOM text boundary while the next grapheme arrives.
-      mirror.caret.style.transform = 'none';
-      // Typing is solid; only a genuine 500 ms idle starts the hard 530/530 ms blink.
       mirror.caret.classList.toggle('is-blinking', caretState === 'blinking');
       if (caretState !== 'blinking') mirror.caret.style.opacity = '1';
+    }
+
+    const fullyTyped = visibleCount >= task.parts.length && !mistake
+      && state?.typingPhase === 'complete';
+    if (fullyTyped) {
+      if (!mirror.fontGrowStartedAt) mirror.fontGrowStartedAt = renderTime;
+      const growMs = clamp(Number(config.typingFontGrowMs) || 520, 260, 900);
+      mirror.fontGrowProgress = smooth(clamp((renderTime - mirror.fontGrowStartedAt) / growMs));
+      const scale = lerp(mirror.initialFontScale, mirror.targetFontScale, mirror.fontGrowProgress);
+      applyTypingMirrorFontScale(mirror, scale);
+    } else {
+      mirror.fontGrowStartedAt = 0;
+      mirror.fontGrowProgress = 0;
+      applyTypingMirrorFontScale(mirror, mirror.initialFontScale);
     }
     return true;
   }
@@ -3237,6 +3244,10 @@
 
   function taskStartPoint(task) {
     const r = task.docRect;
+    if (task.kind === 'frame' && task.groupMaster?.docRect) {
+      const master = task.groupMaster.docRect;
+      return { x: master.x + master.w * .5, y: master.y + master.h * .5 };
+    }
     if (task.kind === 'text') {
       const part = task.parts.find((p) => p.rect && p.text.trim());
       return part ? { x: part.rect.x + (part.style.direction === 'rtl' ? part.rect.w : 0), y: part.rect.y + part.rect.h * .7 } : { x: r.x, y: r.y };
@@ -3286,8 +3297,8 @@
 
   function makeWorker(i) {
     const angle = i / MAX_WORKERS * Math.PI * 2;
-    const x = scrollX + vw * (.5 + Math.cos(angle) * .18);
-    const y = scrollY + vh * (.38 + Math.sin(angle) * .15);
+    const x = scrollX + vw * (.5 + Math.cos(angle) * .045);
+    const y = scrollY + vh * (.42 + Math.sin(angle) * .04);
     const roles = ['layout', 'type', 'media'];
     const role = roles[i % roles.length];
     const personalities = ['rush', 'tidy', 'drift', 'steady'];
@@ -3321,7 +3332,7 @@
   }
 
   function desiredWorkerCount() {
-    const scrollBoost = Math.floor(scrollVelocity / 340);
+    const scrollBoost = Math.floor(scrollVelocity / 280);
     const queueBoost = Math.floor(Math.sqrt(availableQueue.length) / 2.4);
     const targetBudget = clamp(Number(config.workerBudgetMs) || 9.5, 5, 16);
     const framePressure = Math.max(0, lastFrameCost - targetBudget);
@@ -3444,22 +3455,40 @@
       const dx = worker.x - other.x;
       const dy = worker.y - other.y;
       const d2 = dx * dx + dy * dy;
-      const neighbourRadius = limits?.neighbourRadius ?? 78;
+      const neighbourRadius = limits?.neighbourRadius ?? 94;
       if (d2 < neighbourRadius * neighbourRadius && d2 > .01) {
         const d = Math.sqrt(d2);
         const f = (neighbourRadius - d) / neighbourRadius;
-        const separation = limits?.separation ?? 520;
+        const separation = limits?.separation ?? 610;
         sx += dx / d * f * separation;
         sy += dy / d * f * separation;
         avx += other.vx; avy += other.vy; cx += other.x; cy += other.y; neighbours++;
       }
     }
     if (neighbours) {
-      ax += sx + (avx / neighbours - worker.vx) * (limits?.alignment ?? .16);
-      ay += sy + (avy / neighbours - worker.vy) * (limits?.alignment ?? .16);
+      ax += sx + (avx / neighbours - worker.vx) * (limits?.alignment ?? .22);
+      ay += sy + (avy / neighbours - worker.vy) * (limits?.alignment ?? .22);
       // Cohesion can be increased for the compact end-state without affecting build work.
-      ax += (cx / neighbours - worker.x) * (limits?.cohesion ?? .018);
-      ay += (cy / neighbours - worker.y) * (limits?.cohesion ?? .018);
+      ax += (cx / neighbours - worker.x) * (limits?.cohesion ?? .026);
+      ay += (cy / neighbours - worker.y) * (limits?.cohesion ?? .026);
+    }
+    // Mouse avoidance is a soft personal-space field: active workers yield just
+    // enough to keep a moving pointer from colliding with their tool, while idle
+    // workers make a wider opening and then rejoin the flock when the pointer rests.
+    const pointerAge = pointerLastAt ? now() - pointerLastAt : Infinity;
+    if (pointerAge < 1800 && pointerClientX >= 0 && pointerClientY >= 0) {
+      const pointerX = pointerClientX + scrollX;
+      const pointerY = pointerClientY + scrollY;
+      const dx = worker.x - pointerX;
+      const dy = worker.y - pointerY;
+      const distance = Math.hypot(dx, dy) || 1;
+      const radius = worker.task ? 76 : 138;
+      if (distance < radius) {
+        const falloff = (radius - distance) / radius;
+        const strength = (worker.task ? 105 : 205) * falloff * falloff;
+        ax += dx / distance * strength;
+        ay += dy / distance * strength;
+      }
     }
     const maxForce = limits?.force ?? worker.force;
     const mag = Math.hypot(ax, ay) || 1;
@@ -4313,8 +4342,28 @@
     ctx.beginPath();
     if (horizontal) { ctx.moveTo(r.x, r.y + r.h / 2); ctx.lineTo(r.x + r.w * p, r.y + r.h / 2); }
     else { ctx.moveTo(r.x + r.w / 2, r.y); ctx.lineTo(r.x + r.w / 2, r.y + r.h * p); }
-    ctx.stroke(); ctx.restore();
-    return horizontal ? { x: r.x + r.w * p, y: r.y + r.h / 2 } : { x: r.x + r.w / 2, y: r.y + r.h * p };
+    ctx.stroke();
+    const start = horizontal ? { x: r.x, y: r.y + r.h / 2 } : { x: r.x + r.w / 2, y: r.y };
+    const tip = horizontal ? { x: r.x + r.w * p, y: r.y + r.h / 2 } : { x: r.x + r.w / 2, y: r.y + r.h * p };
+    // Pen-tool anchors: the fixed first node and the moving endpoint make line
+    // construction read as a traced path rather than a line simply fading in.
+    ctx.fillStyle = '#f2f0eb'; ctx.strokeStyle = palette.guide; ctx.lineWidth = .9;
+    ctx.beginPath(); ctx.arc(start.x, start.y, 2.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    if (task.state === 'active' && p < .995) {
+      ctx.beginPath(); ctx.arc(tip.x, tip.y, 3.2, 0, Math.PI * 2); ctx.stroke();
+      const worker = task.worker;
+      if (worker && worker.state === 'work') {
+        const wx = worker.x - scrollX, wy = worker.y - scrollY;
+        if (Math.hypot(wx - tip.x, wy - tip.y) > 4) {
+          ctx.setLineDash([2, 3]); ctx.globalAlpha = .48;
+          ctx.beginPath(); ctx.moveTo(tip.x, tip.y); ctx.lineTo(wx, wy); ctx.stroke();
+        }
+      }
+    } else {
+      ctx.beginPath(); ctx.arc(tip.x, tip.y, 2.2, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+    return tip;
   }
 
   function canvasStretchValue(value) {
@@ -5046,15 +5095,22 @@
     for (let i = 0; i < worker.satellites.length; i++) {
       const sat = worker.satellites[i];
       const ax = sat.x - scrollX, ay = sat.y - scrollY;
-      drawGlow(ax, ay, worker.color, i < 2 ? 4.6 : 3.1, (.24 + (1 - i / worker.satellites.length) * .40) * visibility * .26);
-      ctx.save(); ctx.translate(ax, ay); ctx.rotate(Math.PI / 4 + Math.sin(t * .002 + i) * .18);
-      ctx.fillStyle = worker.color; ctx.globalAlpha = (.24 + (1 - i / worker.satellites.length) * .40) * visibility;
-      ctx.fillRect(-sat.size, -sat.size, sat.size * 2, sat.size * 2); ctx.restore();
+      const particleAlpha = (.18 + (1 - i / worker.satellites.length) * .30) * visibility;
+      drawGlow(ax, ay, worker.color, i < 2 ? 3.3 : 2.2, particleAlpha * .18);
+      ctx.save(); ctx.fillStyle = worker.color; ctx.globalAlpha = particleAlpha;
+      ctx.beginPath(); ctx.arc(ax, ay, Math.max(.55, sat.size * .48), 0, Math.PI * 2); ctx.fill(); ctx.restore();
     }
-    drawGlow(sx, sy, worker.color, worker.task ? 7 : 5.2, .28 * visibility);
-    ctx.save(); ctx.translate(sx, sy); ctx.rotate(Math.PI / 4 + Math.atan2(worker.vy, worker.vx) * .12);
-    ctx.fillStyle = worker.color; ctx.globalAlpha = .98 * visibility;
-    ctx.scale(scale, scale); ctx.fillRect(-3, -3, 6, 6); ctx.restore();
+    drawGlow(sx, sy, worker.color, worker.task ? 5.8 : 4.8, .20 * visibility);
+    if (!worker.task) {
+      // Idle agents remain recognizable as cursors while their flock continues
+      // to orbit and regroup; active agents use the larger editor cursor below.
+      ctx.save(); ctx.translate(sx + 3, sy + 3); ctx.scale(.72 * scale, .72 * scale);
+      ctx.globalAlpha = .38 * visibility; ctx.fillStyle = '#f2f0eb';
+      ctx.strokeStyle = worker.color; ctx.lineWidth = 1.35;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, 18); ctx.lineTo(4.8, 13.3);
+      ctx.lineTo(8.7, 21); ctx.lineTo(11.4, 19.6); ctx.lineTo(7.7, 12.1);
+      ctx.lineTo(14.5, 11.6); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
+    }
     if (worker.task) {
       const pulse = (t - (worker.workStarted || t)) % 620 / 620;
       ctx.save(); ctx.strokeStyle = worker.color; ctx.globalAlpha = (1 - pulse) * .38;
@@ -5513,7 +5569,7 @@
     ctx.restore();
   }
   function drawEditorActions(t) {
-    const limit = clamp(Number(config.agentCursors) || 3, 1, 5);
+    const limit = clamp(Number(config.agentCursors) || 8, 1, MAX_WORKERS);
     const active = workers.filter((worker) => worker.task && worker.task.state === 'active' && taskInViewport(worker.task))
       .sort((a, b) => (b.task.priority || 0) - (a.task.priority || 0) || a.id - b.id)
       .slice(0, limit);
@@ -5613,7 +5669,7 @@
     }
     ctx.restore();
     const tool = task.kind === 'text' ? 'TEXT' : task.kind === 'media' ? 'CROP' : task.kind === 'line' ? 'PEN' : 'LAYOUT';
-    const stageNames = { selecting: 'SELECT', measuring: 'MEASURE', typing: 'TYPE', cropping: 'CROP', dragging: 'MOVE', resizing: motionActive ? (wrapMotion.mode === 'expanded' ? 'EXPAND' : 'NARROW') : 'RESIZE', 'selecting-text': 'HIGHLIGHT', 'selecting-format': 'SELECT FORMAT', 'applying-format': 'APPLY FORMAT', 'opening-palette': 'PALETTE', 'previewing-color': 'TRY COLOR', 'applying-color': 'APPLY COLOR', 'color-committed': 'COLOR OK', aligning: 'ALIGN', committing: 'COMMIT', committed: 'DONE' };
+    const stageNames = { selecting: 'SELECT', measuring: 'MEASURE', typing: 'TYPE', cropping: 'CROP', dragging: 'MOVE', resizing: motionActive ? (wrapMotion.mode === 'expanded' ? 'EXPAND' : 'NARROW') : 'RESIZE', 'selecting-text': 'HIGHLIGHT', 'selecting-format': 'SELECT FORMAT', 'applying-format': 'APPLY FORMAT', 'opening-palette': 'PALETTE', 'previewing-color': 'TRY COLOR', 'applying-color': 'APPLY COLOR', 'color-committed': 'COLOR OK', 'selecting-master': 'SELECT MASTER', 'duplicate-drag': 'OPTION-DRAG COPY', 'aligning-duplicate': 'ALIGN COPY', 'committing-copy': 'COMMIT COPY', aligning: 'ALIGN', committing: 'COMMIT', committed: 'DONE' };
     const stage = stageNames[phase] || 'EDIT';
     drawLabel(`${tool}  /  ${stage}  ·  ${String(worker.id + 1).padStart(2, '0')}`,
       clamp(x, 25, vw - 134), clamp(y - 19, 36, vh - 12), palette.selection, 5.8);
@@ -5665,25 +5721,32 @@
       ctx.beginPath(); ctx.moveTo(-8, 9); ctx.lineTo(8, 9); ctx.moveTo(-8, 9); ctx.lineTo(-4, 5);
       ctx.moveTo(-8, 9); ctx.lineTo(-4, 13); ctx.moveTo(8, 9); ctx.lineTo(4, 5); ctx.moveTo(8, 9); ctx.lineTo(4, 13);
       ctx.stroke(); ctx.restore();
-    } else if (kind === 'text') {
-      // The text's insertion caret is rendered inside the DOM mirror (or by
-      // the canvas text fallback). A second cursor glyph at the worker position
-      // looked like a detached/faint ghost '|', so text agents use a small
-      // geometric marker instead of an additional I-beam.
-      ctx.save(); ctx.translate(x, y); ctx.rotate(Math.PI / 4);
-      ctx.fillStyle = worker.color; ctx.globalAlpha = .96;
-      ctx.fillRect(-2.2, -2.2, 4.4, 4.4); ctx.restore();
-    } else if (kind === 'media') {
-      ctx.save(); ctx.translate(x, y); ctx.rotate(Math.PI / 4);
-      ctx.strokeStyle = '#f2f0eb'; ctx.lineWidth = 1;
-      ctx.strokeRect(-6, -6, 12, 12); ctx.beginPath(); ctx.arc(0, 0, 1.5, 0, Math.PI * 2); ctx.fillStyle = '#f2f0eb'; ctx.fill();
-      ctx.restore();
+    } else if (['frame','media','control'].includes(kind)) {
+      // Box/media workers use a drafting crosshair, matching the rect-tool
+      // gesture of the reference while retaining this engine's own geometry.
+      ctx.save(); ctx.translate(x, y); ctx.strokeStyle = '#f2f0eb'; ctx.lineWidth = .9;
+      ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(-3, 0); ctx.moveTo(3, 0); ctx.lineTo(10, 0);
+      ctx.moveTo(0, -10); ctx.lineTo(0, -3); ctx.moveTo(0, 3); ctx.lineTo(0, 10);
+      ctx.arc(0, 0, 2.1, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+    } else if (kind === 'line') {
+      // A distinct pen nib is reserved for line tasks; its endpoint is paired
+      // with the anchor nodes rendered by drawLine().
+      ctx.save(); ctx.translate(x, y); ctx.rotate(angle - .25);
+      ctx.fillStyle = '#f2f0eb'; ctx.strokeStyle = '#25231f'; ctx.lineWidth = .9;
+      ctx.beginPath(); ctx.moveTo(0, -1); ctx.lineTo(5, 13); ctx.lineTo(9, 8); ctx.lineTo(0, -1);
+      ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.arc(5, 13, 1.8, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
     } else {
       ctx.save(); ctx.translate(x, y); ctx.rotate(angle);
       ctx.fillStyle = '#f2f0eb'; ctx.strokeStyle = '#25231f'; ctx.lineWidth = 1.1;
       ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, 17); ctx.lineTo(4.3, 12.8);
       ctx.lineTo(8, 20); ctx.lineTo(11, 18.5); ctx.lineTo(7.1, 11.8);
       ctx.lineTo(13, 11.3); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
+    }
+    if (task?.groupMaster && worker.editStage === 'duplicate-drag') {
+      ctx.save(); ctx.translate(x + 9, y - 6); ctx.fillStyle = '#c56f64'; ctx.strokeStyle = '#211e1c'; ctx.lineWidth = .7;
+      ctx.beginPath(); ctx.arc(0, 0, 5.1, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.font = '600 7px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('+', 0, .3); ctx.restore();
+      drawLabel('ALT + DRAG', clamp(x + 18, 24, vw - 86), clamp(y - 18, 34, vh - 10), '#c56f64', 5.2);
     }
     const role = (worker.activeRole || worker.role).toUpperCase();
     drawLabel(`${role}  /  ${String(worker.id + 1).padStart(2, '0')}`,
@@ -5728,7 +5791,10 @@
     const formatReview = task.kind === 'text' ? updateTextFormatting(task, p, t) : null;
     const colorReview = task.kind === 'text' ? updateTextColorReview(task, p, t) : null;
     const specialStage = colorReview?.active ? colorReview.stage : formatReview?.active ? formatReview.stage : null;
-    const stage = wrapMotionActive ? 'resizing' : specialStage || (p < .12 ? 'selecting'
+    const duplicateStage = task.groupMaster
+      ? (p < .16 ? 'selecting-master' : p < .82 ? 'duplicate-drag' : p < .965 ? 'aligning-duplicate' : 'committing-copy')
+      : null;
+    const stage = wrapMotionActive ? 'resizing' : specialStage || duplicateStage || (p < .12 ? 'selecting'
       : p < .29 ? 'measuring'
       : p < .82 ? action
       : p < .965 ? 'aligning' : 'committing');
@@ -5992,6 +6058,13 @@
     }
     remeasureAfterFontSettlement();
     if (appliedLateFace && finished) reactivate();
+  }
+
+  function onPointerMove(event) {
+    if (!event || event.pointerType === 'touch') return;
+    pointerClientX = clamp(Number(event.clientX) || 0, 0, vw);
+    pointerClientY = clamp(Number(event.clientY) || 0, 0, vh);
+    pointerLastAt = now();
   }
 
   function onScroll() {
@@ -6311,6 +6384,7 @@
       completed = tasks.filter((task) => task.state === 'done').length;
       lastFrame = now();
       window.addEventListener('scroll', onScroll, { passive: true });
+      window.addEventListener('pointermove', onPointerMove, { passive: true });
       document.addEventListener('scroll', onNestedScroll, { passive: true, capture: true });
       window.addEventListener('resize', onResize, { passive: true });
       document.addEventListener('visibilitychange', onVisibilityChange);
@@ -6362,7 +6436,7 @@
         } catch (_) {}
       }
       engineApi = {
-        get version() { return '5.8.2'; },
+        get version() { return '5.8.4'; },
         get state() { return phaseName(); },
         get progress() { return tasks.length ? completed / tasks.length : 1; },
         get taskCount() { return tasks.length; },
@@ -6383,7 +6457,7 @@
         get overlayConnected() { return !!overlayHost?.isConnected; },
         get layerKinds() { return tasks.reduce((out, task) => (out[task.kind] = (out[task.kind] || 0) + 1, out), {}); },
         get buildModes() { return tasks.reduce((out, task) => (out[task.buildMode] = (out[task.buildMode] || 0) + 1, out), {}); },
-        get taskStates() { return tasks.map((task) => ({ id: task.id, kind: task.kind, mode: task.buildMode, y: Math.round(task.docRect.y), state: task.state, hiddenByEngine: !!task.layerHiddenByEngine, progress: Number(task.progress.toFixed(2)), duration: task.duration, typingFraction: task.typingFraction || null, typingPhase: task.typingPhase || null, typingModel: task.typingUsedInlineDOM ? 'inline-dom-character-mirror' : 'canvas-fallback', typingCaretInline: !!task.typingMirror?.caret?.isConnected, typingCaretBlinking: !!task.typingMirror?.caret?.classList?.contains('is-blinking'), typingCaretState: task.typingMirror?.caretState || null, typingCaretIdleMs: task.typingMirror ? Math.max(0, Math.round(now() - task.typingMirror.lastInputAt)) : 0, typingProfile: task.charTimeline?.profile ? { paceProfile: task.charTimeline.profile.paceProfile, scriptMs: task.charTimeline.total, typoCount: task.charTimeline.profile.mistakeCount, schedule: task.textPhaseSchedule ? { ...task.textPhaseSchedule } : null, audit: { ...(task.charTimeline.profile.audit || {}) } } : null, typingAction: task.typingAction ? { ...task.typingAction } : null, typingFrontier: task.typingFrontier ? { index: task.typingFrontier.index, fraction: Number(task.typingFrontier.fraction.toFixed(3)), complete: task.typingFrontier.complete } : null, caretFrontier: task.caretFrontier ? { index: task.caretFrontier.index, fraction: Number(task.caretFrontier.fraction.toFixed(3)) } : null, typoCount: task.typoCount || 0, formatRuns: (task.formatRuns || []).map((run) => ({ startIndex: run.startIndex, endIndex: run.endIndex, flags: [...run.flags], stage: run.stage, active: !!run.active, applied: !!run.applied })), formatAppliedCount: task.formatAppliedCount || 0, deps: task.dependencies?.length || 0, priority: task.priority, visual: task.visual ? { ...task.visual } : null, regionId: task.regionId, supervisorId: task.supervisorId, pageBand: task.pageBand, longPage: task.longPage, clipRect: task.clipRect ? { ...task.clipRect } : null, layout: task.layout ? { ...task.layout } : null, fontReady: !!task.fontReady, fontSettled: !!task.fontSettled, fontApplied: !!task.fontApplied, fontAppliedAt: task.fontAppliedAt || 0, fontWrapFit: task.fontWrapFit ? { ...task.fontWrapFit } : null, fontWrapMotion: task.fontWrapMotion ? { mode: task.fontWrapMotion.mode, played: !!task.fontWrapMotion.played, progress: task.fontWrapMotion.played ? Number(clamp((now() - task.fontWrapMotion.startedAt) / task.fontWrapMotion.duration).toFixed(3)) : 0 } : null, colorReview: task.colorReview ? { targetText: task.colorReview.targetText, startIndex: task.colorReview.startIndex, endIndex: task.colorReview.endIndex, stage: task.colorReview.stage, active: !!task.colorReview.active, selected: !!task.colorReview.selected, progress: Number((task.colorReview.progress || 0).toFixed(3)), previewColor: task.colorReview.previewColor, chosenColor: task.colorReview.bestColor, applied: !!task.colorReview.applied, preserved: !!task.colorReview.preserved, contrastBefore: task.colorReview.contrastBefore, contrastAfter: task.colorReview.contrastAfter, options: task.colorReview.options.map((entry) => ({ color: entry.color, label: entry.label, contrast: Number(entry.contrast.toFixed(2)) })) } : null, colorReviews: (task.colorReviews || []).map((review) => ({ targetText: review.targetText, startIndex: review.startIndex, endIndex: review.endIndex, explicit: !!review.explicit, forceAccent: !!review.forceAccent, baseColor: review.baseColor, stage: review.stage, active: !!review.active, selected: !!review.selected, applied: !!review.applied, bestColor: review.bestColor, preserved: !!review.preserved, contrastBefore: review.contrastBefore, contrastAfter: review.contrastAfter })) })); },
+        get taskStates() { return tasks.map((task) => ({ id: task.id, kind: task.kind, mode: task.buildMode, y: Math.round(task.docRect.y), state: task.state, hiddenByEngine: !!task.layerHiddenByEngine, progress: Number(task.progress.toFixed(2)), duration: task.duration, typingFraction: task.typingFraction || null, typingPhase: task.typingPhase || null, typingModel: task.typingUsedInlineDOM ? 'source-anchored-dom-glyphs' : 'canvas-fallback', typingCaretInline: !!task.typingMirror?.caret?.isConnected, typingFontFit: task.typingMirror?.fontFit ? { ...task.typingMirror.fontFit } : null, sourceLayoutCaptured: !!task.typingMirror?.sourceAnchored, sourceAnchorCount: task.typingMirror?.fontFit?.anchoredGlyphCount || 0, typingAnchorErrorPx: Number((task.typingMirror?.anchorErrorPx || 0).toFixed(3)), typingFontGrowProgress: Number((task.typingMirror?.fontGrowProgress || 0).toFixed(3)), typingFontScale: Number.isFinite(task.typingMirror?.currentFontScale) ? Number(task.typingMirror.currentFontScale.toFixed(4)) : null, typingCaretBlinking: !!task.typingMirror?.caret?.classList?.contains('is-blinking'), typingCaretState: task.typingMirror?.caretState || null, typingCaretIdleMs: task.typingMirror ? Math.max(0, Math.round(now() - task.typingMirror.lastInputAt)) : 0, typingProfile: task.charTimeline?.profile ? { paceProfile: task.charTimeline.profile.paceProfile, scriptMs: task.charTimeline.total, typoCount: task.charTimeline.profile.mistakeCount, schedule: task.textPhaseSchedule ? { ...task.textPhaseSchedule } : null, audit: { ...(task.charTimeline.profile.audit || {}) } } : null, typingAction: task.typingAction ? { ...task.typingAction } : null, typingFrontier: task.typingFrontier ? { index: task.typingFrontier.index, fraction: Number(task.typingFrontier.fraction.toFixed(3)), complete: task.typingFrontier.complete } : null, caretFrontier: task.caretFrontier ? { index: task.caretFrontier.index, fraction: Number(task.caretFrontier.fraction.toFixed(3)) } : null, typoCount: task.typoCount || 0, formatRuns: (task.formatRuns || []).map((run) => ({ startIndex: run.startIndex, endIndex: run.endIndex, flags: [...run.flags], stage: run.stage, active: !!run.active, applied: !!run.applied })), formatAppliedCount: task.formatAppliedCount || 0, deps: task.dependencies?.length || 0, priority: task.priority, visual: task.visual ? { ...task.visual } : null, regionId: task.regionId, supervisorId: task.supervisorId, pageBand: task.pageBand, longPage: task.longPage, clipRect: task.clipRect ? { ...task.clipRect } : null, layout: task.layout ? { ...task.layout } : null, fontReady: !!task.fontReady, fontSettled: !!task.fontSettled, fontApplied: !!task.fontApplied, fontAppliedAt: task.fontAppliedAt || 0, fontWrapFit: task.fontWrapFit ? { ...task.fontWrapFit } : null, fontWrapMotion: task.fontWrapMotion ? { mode: task.fontWrapMotion.mode, played: !!task.fontWrapMotion.played, progress: task.fontWrapMotion.played ? Number(clamp((now() - task.fontWrapMotion.startedAt) / task.fontWrapMotion.duration).toFixed(3)) : 0 } : null, colorReview: task.colorReview ? { targetText: task.colorReview.targetText, startIndex: task.colorReview.startIndex, endIndex: task.colorReview.endIndex, stage: task.colorReview.stage, active: !!task.colorReview.active, selected: !!task.colorReview.selected, progress: Number((task.colorReview.progress || 0).toFixed(3)), previewColor: task.colorReview.previewColor, chosenColor: task.colorReview.bestColor, applied: !!task.colorReview.applied, preserved: !!task.colorReview.preserved, contrastBefore: task.colorReview.contrastBefore, contrastAfter: task.colorReview.contrastAfter, options: task.colorReview.options.map((entry) => ({ color: entry.color, label: entry.label, contrast: Number(entry.contrast.toFixed(2)) })) } : null, colorReviews: (task.colorReviews || []).map((review) => ({ targetText: review.targetText, startIndex: review.startIndex, endIndex: review.endIndex, explicit: !!review.explicit, forceAccent: !!review.forceAccent, baseColor: review.baseColor, stage: review.stage, active: !!review.active, selected: !!review.selected, applied: !!review.applied, bestColor: review.bestColor, preserved: !!review.preserved, contrastBefore: review.contrastBefore, contrastAfter: review.contrastAfter })) })); },
         get agents() { return workers.map((worker) => ({ id: worker.id, role: worker.role, activeRole: worker.activeRole || worker.role, personality: worker.personality, state: worker.state, editStage: worker.editStage || null, supervisorId: worker.supervisorId, x: Number(worker.x.toFixed(2)), y: Number(worker.y.toFixed(2)), task: worker.task?.id || null, speed: Number(Math.hypot(worker.vx, worker.vy).toFixed(2)) })); },
         get motes() { const source = handoffMotes.length ? handoffMotes : ambientMotes; return source.map((mote, id) => ({ id, x: Number(mote.x.toFixed(2)), y: Number(mote.y.toFixed(2)), color: mote.color })); },
         get supervisors() { return supervisors.map((sup) => ({ id: sup.id, parentId: sup.parentId, childIds: [...sup.childIds], depth: sup.depth, label: sup.label, status: sup.status, taskCount: sup.taskCount, directTaskCount: sup.directTaskCount, pendingCount: sup.pendingCount, activeCount: sup.activeCount, doneCount: sup.doneCount, workerIds: [...sup.workerIds], priority: sup.priority, maxSalience: Number((sup.maxSalience || 0).toFixed(2)), visualRoles: { ...(sup.visualRoles || {}) }, layout: { ...sup.layout }, bounds: sup.bounds ? { ...sup.bounds } : null })); },
@@ -6421,6 +6495,7 @@
           if (finishRevealTimer) clearTimeout(finishRevealTimer);
           mutationObserver?.disconnect(); resizeObserver?.disconnect(); assetObserver?.disconnect();
           window.removeEventListener('scroll', onScroll);
+          window.removeEventListener('pointermove', onPointerMove);
           document.removeEventListener('scroll', onNestedScroll, true);
           window.removeEventListener('resize', onResize);
           document.removeEventListener('visibilitychange', onVisibilityChange);

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EveristeNoir v6.1.1 — DOM-native copy-tool regression</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: #11110f; color: #f2eee5; font: 15px/1.5 Arial, sans-serif; }
+    [data-site-shell] { width: min(820px, calc(100% - 48px)); margin: 0 auto; padding: 48px 0 120px; }
+    h1 { margin: 0 0 14px; font: 500 42px/1.05 Georgia, serif; }
+    .intro { color: #c7c0b4; margin: 0 0 28px; }
+    .copy-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+    .copy-card { min-height: 220px; padding: 22px; border: 1px solid #595247; border-radius: 10px; background: linear-gradient(145deg, #25221d, #171614); }
+    .copy-card h2 { margin: 0 0 12px; font: 500 25px/1.12 Georgia, serif; }
+    .copy-card p { margin: 0; color: #d1c9bc; max-width: 32ch; }
+    .copy-card .index { display: block; margin-top: 24px; color: #b6a58a; font: 11px/1.2 monospace; letter-spacing: .12em; }
+    @media (max-width: 620px) { .copy-grid { grid-template-columns: 1fr; } }
+  </style>
+  <script>
+    window.EveristeNoirSwarmConfig = {
+      root: '[data-site-shell]', version: '6.1.1', workers: 2, maxWorkers: 2,
+      speed: 0.62, agentSpeed: 1.25, typingSpeed: 2.5, agentDots: 4,
+      showHud: false, showInspector: false, showLiveStatus: false,
+      showGuides: true, buildPolicy: 'visible-viewport-only', buildViewportMargin: .035
+    };
+  </script>
+</head>
+<body>
+  <main data-site-shell>
+    <h1>Repeated components</h1>
+    <p class="intro">The second card should be constructed through a measured master-to-target copy gesture.</p>
+    <div class="copy-grid">
+      <article id="copy-master" class="copy-card" data-cs="frame">
+        <h2>Master component</h2>
+        <p>This original DOM element is selected as the reusable source component.</p>
+        <span class="index">COMPONENT / 001</span>
+      </article>
+      <article id="copy-target" class="copy-card" data-cs="frame">
+        <h2>Target component</h2>
+        <p>This original DOM element must be revealed at its own measured location.</p>
+        <span class="index">COMPONENT / 002</span>
+      </article>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EveristeNoir v6.1.1 — Suspend / Resume regression</title>
+<style>
+  html,body{margin:0;min-height:100%;overflow-x:hidden;background:#11110f;color:#f4f0e8;font:16px/1.55 Arial,sans-serif}
+  main{width:min(900px,88vw);margin:70px auto 0}
+  h1{font:500 clamp(28px,5vw,54px)/1.06 Georgia,serif;margin:0 0 28px}
+  p{font-size:17px;line-height:1.65;max-width:780px}
+  #resume-long-text{font-family:Georgia,serif;font-weight:600;font-style:italic;color:#e8e1d5}
+  #resume-frame{width:min(520px,92%);height:138px;margin:0 0 26px;border:1px solid #8d826e;background:linear-gradient(135deg,rgba(119,105,81,.24),rgba(30,29,27,.05));box-shadow:0 12px 30px rgba(0,0,0,.12)}
+  .spacer{height:2100px;pointer-events:none}
+  footer{min-height:340px;border-top:1px solid #554f45;padding:50px 0 120px}
+  footer h2{font:500 28px Georgia,serif}
+</style>
+<script>
+window.EveristeNoirSwarmConfig={
+  root:'main',workers:2,maxWorkers:3,speed:1.1,agentSpeed:1.45,typingSpeed:3.0,
+  maxTasks:80,trigger:1.05,showHud:false,showInspector:false,showLiveStatus:false,
+  showGuides:true,continuousIdle:true,buildPolicy:'visible-viewport-only',
+  buildViewportMargin:.02,workerBudgetMs:8.5
+};
+</script>
+</head>
+<body>
+<main data-site-shell>
+  <h1>Source anchored typing</h1>
+  <div id="resume-frame" data-cs="frame" role="presentation" aria-label="Measured frame task"></div>
+  <p id="resume-long-text" data-cs="type">An agent measures the original line before entering each grapheme. The caret follows the exact source insertion point while the original DOM and layout remain authoritative. If the visitor scrolls away halfway through, the task must pause at that exact character and preserve its progress, baseline, correction state, selection and source anchors. The text must not be typed again from the beginning. When the visitor returns, the same task resumes with the next character. This rule also applies to headings, inline emphasis and hyperlink text. The engine reveals the measured source element in place; it never creates a substitute page or shifts the original layout. A second scroll cycle verifies that the saved frontier can be reused without restarting.</p>
+  <div class="spacer"></div>
+  <footer>
+    <h2>Later in the same document</h2>
+    <p id="bottom-marker">The worker can continue here after the visitor reaches this page band.</p>
+  </footer>
+</main>
+</body>
+</html>
